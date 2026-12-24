@@ -43,6 +43,7 @@ type outFrame struct {
 	b            []byte
 	reserved     int64
 	notification bool
+	starts       *subscription // of which this is the answer
 }
 
 func (c *conn) close(reason error) {
@@ -68,6 +69,9 @@ func (c *conn) write() {
 			}
 			if f.notification {
 				c.s.stats.notifications.Add(1)
+			}
+			if f.starts != nil {
+				c.start(f.starts)
 			}
 		case <-c.ctx.Done():
 			c.drain()

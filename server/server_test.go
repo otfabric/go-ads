@@ -412,6 +412,7 @@ func TestHandlers(t *testing.T) {
 		}
 
 		// C1, C5, C6: blocked handlers keep their slots after the time limit.
+		synctest.Wait() // a slot is free a moment after the answer
 		var wg sync.WaitGroup
 		for range 2 {
 			wg.Go(func() { code(t, "blocked", read(6), adscodec.CodeDeviceTimeout) })
@@ -683,6 +684,29 @@ func TestErrorAnswerLength(t *testing.T) {
 			}
 			_, _ = r.Body()
 		}
+	})
+}
+
+// The pause before the first sample begins when the answer is on the
+// connection, not when it is queued: a client that reads late still gets it.
+func TestFirstSampleAfterAnswer(t *testing.T) {
+	run(t, nil, func(t *testing.T, b *bench) {
+		r := rawDial(t, b)
+		add, _ := adscodec.AddNotificationRequest{Group: server.SymbolGroup, Length: 2, Mode: adscodec.TransOnChange, Cycle: time.Second}.Append(nil)
+		_ = r.send(adscodec.CmdAddNotification, 4, add)
+		time.Sleep(5 * time.Second) // the answer waits
+		if c := r.code(); c != adscodec.CodeOK {
+			t.Fatal(c)
+		}
+		start := time.Now()
+		h, err := r.Next()
+		if err != nil || h.Command != adscodec.CmdNotification {
+			t.Fatal(h, err)
+		}
+		if d := time.Since(start); d != 20*time.Millisecond {
+			t.Errorf("the first sample came %v after the answer", d)
+		}
+		_, _ = r.Body()
 	})
 }
 

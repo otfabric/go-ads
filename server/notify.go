@@ -17,6 +17,7 @@ type subscription struct {
 	reg      region
 	cyclic   bool
 	cycle    time.Duration
+	started  bool // the client was sent the handle
 	due      time.Time
 	last     []byte // the value sent last; nil before the first
 	reserved int64
@@ -24,9 +25,11 @@ type subscription struct {
 
 const subscriptionOverhead = 128
 
-// firstSample is the longest time from the answer to the first sample. It is
-// not zero, because AdsLib and the .NET client drop a sample that arrives
-// before they have stored the handle of the answer (observed).
+// firstSample is the longest pause between the answer to a subscription, once
+// it is written, and the first sample. AdsLib drops a sample that arrives
+// before it has stored the handle of the answer (observed).
+// The protocol has no message that says when a client is ready, so this makes
+// the loss unlikely and cannot rule it out.
 const firstSample = 20 * time.Millisecond
 
 func (c *conn) subscribe(h ams.Header, r adscodec.AddNotificationRequest) {
@@ -60,7 +63,7 @@ func (c *conn) subscribe(h ams.Header, r adscodec.AddNotificationRequest) {
 		return
 	}
 	c.subMu.Lock()
-	if len(c.subs) >= c.s.cfg.limits.Subscriptions || c.ctx.Err() != nil {
+	if len(c.subs) >= c.s.cfg.limits.Subscriptions || c.subs == nil { // nil: the connection ended, and notify with it
 		c.subMu.Unlock()
 		c.s.memory.Add(-sub.reserved)
 		c.answer(h, adscodec.CodeNoMoreHandles, nil)
@@ -69,17 +72,17 @@ func (c *conn) subscribe(h ams.Header, r adscodec.AddNotificationRequest) {
 	for c.nextSub++; c.nextSub == 0 || c.subs[c.nextSub] != nil; c.nextSub++ {
 	}
 	sub.handle = c.nextSub
+	c.subs[sub.handle] = sub // not started: write does that behind the answer
 	c.subMu.Unlock()
-	// The answer goes first: the client has to know the handle before a sample.
-	c.answer(h, adscodec.CodeOK, adscodec.AppendHandle(nil, sub.handle))
+	b := adscodec.AppendResult(answerHeader(h, 0, 8), adscodec.CodeOK)
+	c.send(outFrame{b: adscodec.AppendHandle(b, sub.handle), starts: sub})
+}
+
+// start makes the first sample of sub due. write calls it when the answer with
+// the handle is on the connection.
+func (c *conn) start(sub *subscription) {
 	c.subMu.Lock()
-	if c.subs == nil { // the connection ended, and notify with it
-		c.subMu.Unlock()
-		c.s.memory.Add(-sub.reserved)
-		return
-	}
-	sub.due = time.Now().Add(min(sub.cycle, firstSample))
-	c.subs[sub.handle] = sub
+	sub.started, sub.due = true, time.Now().Add(min(sub.cycle, firstSample))
 	c.subMu.Unlock()
 	select {
 	case c.changed <- struct{}{}:
@@ -128,6 +131,9 @@ func (c *conn) sendDue(now time.Time) time.Duration {
 	c.subMu.Lock()
 	defer c.subMu.Unlock()
 	for _, sub := range c.subs {
+		if !sub.started {
+			continue
+		}
 		if !sub.due.After(now) {
 			c.sample(sub, now)
 			sub.due = now.Add(sub.cycle)
@@ -155,7 +161,7 @@ func (c *conn) sample(sub *subscription, now time.Time) {
 	}
 	h := ams.Header{Target: sub.client, Source: c.s.addr, Command: adscodec.CmdNotification, StateFlags: adscodec.FlagCommand, Length: uint32(len(data))}
 	select {
-	case c.out <- outFrame{append(h.Append(make([]byte, 0, ams.HeaderLen+len(data))), data...), reserved, true}:
+	case c.out <- outFrame{b: append(h.Append(make([]byte, 0, ams.HeaderLen+len(data))), data...), reserved: reserved, notification: true}:
 		sub.last = value
 		if c.ctx.Err() != nil {
 			c.drain()

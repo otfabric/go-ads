@@ -29,13 +29,21 @@ const subnet = "10.214.0."
 
 var clients = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client"}
 
-// image returns the image of an adapter: ADS_INTEROP_<ADAPTER>_IMAGE, or the
-// local build of ads-interop.
+// The images of ads-interop v0.1.0, from the manifest.json of its release.
+var images = map[string]string{
+	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:f0aa2e18f10f674e6ba5c52b2cb7c71f932ffa1531fcbad922d231f683d6e170",
+	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:c8faade2d3914163ca4caf7dd11f949a737497a54c15982d5c64877cc657455e",
+	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:f5ad9078d460bb2d8a4c67ef5b8204238adfb76cdb819e472ff9f729a2be9afc",
+	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:24e754fcfffef0655510fa3bfd9cabe6298490cb290efc2f66bc89d2d12824bc",
+}
+
+// image returns the image of an adapter: the pinned one, unless
+// ADS_INTEROP_<ADAPTER>_IMAGE names another.
 func image(adapter string) string {
 	if v := os.Getenv("ADS_INTEROP_" + strings.ToUpper(strings.ReplaceAll(adapter, "-", "_")) + "_IMAGE"); v != "" {
 		return v
 	}
-	return "ghcr.io/otfabric/ads-interop-" + adapter + ":dev"
+	return images[adapter]
 }
 
 func docker(t testing.TB, args ...string) string {
@@ -55,14 +63,21 @@ func docker(t testing.TB, args ...string) string {
 func require(t *testing.T) {
 	t.Helper()
 	for _, a := range clients {
-		if out, err := exec.Command("docker", "image", "inspect", image(a)).CombinedOutput(); err != nil {
-			if pull, err := exec.Command("docker", "pull", "-q", image(a)).CombinedOutput(); err != nil {
-				msg := fmt.Sprintf("image %s: %s%s", image(a), out, pull)
-				if os.Getenv("INTEROP_REQUIRED") != "" {
-					t.Fatal(msg)
-				}
-				t.Skip(msg)
+		if exec.Command("docker", "image", "inspect", image(a)).Run() == nil {
+			continue
+		}
+		var out []byte
+		err := errors.New("not pulled")
+		for try := 0; try < 4 && err != nil; try++ { // GHCR is slow or limits the rate at times
+			time.Sleep(time.Duration(try) * 5 * time.Second)
+			out, err = exec.Command("docker", "pull", "-q", image(a)).CombinedOutput()
+		}
+		if err != nil {
+			msg := fmt.Sprintf("image %s: %v: %s", image(a), err, out)
+			if os.Getenv("INTEROP_REQUIRED") != "" {
+				t.Fatal(msg)
 			}
+			t.Skip(msg)
 		}
 	}
 }

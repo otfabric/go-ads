@@ -8,13 +8,13 @@
 | `make fuzz` | Every fuzz target for `FUZZTIME` (10 s by default) | Yes; 5 minutes each in the Nightly workflow |
 | `make coverage-check coverage-pkg-check` | The coverage gates: 90 % in total, 80 % per package | Yes |
 | `make cross` | Compiles for the supported platforms, 32-bit ARM included | Yes |
-| `make interop` | Against other implementations, in Docker | Not yet: the images are not published |
+| `make interop` | Against other implementations, in Docker | Yes, on amd64 and arm64; also every night |
 
 No test needs hardware.
 
 ## Interoperability tests
 
-`make interop` uses the images `ghcr.io/otfabric/ads-interop-<adapter>:dev`, which the Makefile of ads-interop builds (target `images`). These variables name other ones: `ADS_INTEROP_BECKHOFF_DOTNET_IMAGE`, `ADS_INTEROP_ADSLIB_IMAGE`, `ADS_INTEROP_ADS_RS_IMAGE`, `ADS_INTEROP_ADS_CLIENT_IMAGE`. The tests use the Docker network 10.214.0.0/24.
+`make interop` uses the published images of ads-interop v0.1.0, pinned by digest in `interop/interop_test.go`. These variables name other ones, for example the `:dev` images that the Makefile of ads-interop builds (target `images`): `ADS_INTEROP_BECKHOFF_DOTNET_IMAGE`, `ADS_INTEROP_ADSLIB_IMAGE`, `ADS_INTEROP_ADS_RS_IMAGE`, `ADS_INTEROP_ADS_CLIENT_IMAGE`. The tests use the Docker network 10.214.0.0/24.
 
 ## Time and goroutines
 

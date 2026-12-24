@@ -1,0 +1,16 @@
+# CI uploads the coverage of the library packages; the total is gated in CI.
+coverage:
+  status:
+    project:
+      default:
+        target: 90%
+        threshold: 1%
+    patch:
+      default:
+        target: 90%
+
+ignore:
+  - "e2e/**"
+  - "interop/**"
+  - "internal/pipe/**"
+  - "internal/leakcheck/**"
