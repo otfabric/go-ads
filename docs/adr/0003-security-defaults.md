@@ -1,6 +1,6 @@
 # ADR 0003: Secure defaults for a protocol without security
 
-- Status: Proposed
+- Status: Accepted (maintainer, 2026-12-24), with the clarifications of the review
 - Date: 2026-12-24
 
 ## Context
@@ -19,7 +19,18 @@ Plain ADS has no encryption, and a device knows a client only by the AMS NetID a
 3. A server listens on loopback unless the application gives an address.
 4. A server answers only the AMS NetIDs the application lists, each with the IP address it may come from. Accepting any client is an explicitly named option. The documentation calls this a filter, not authentication.
 5. A server is read-only for a symbol unless the application marks it writable. WriteControl is refused unless the application supplies a handler.
-6. Passwords and values of symbols are not logged, at any level.
+6. The check is on what an operation does, not on its ADS command, and every path goes through the same one:
+
+   | Path | Rule |
+   |---|---|
+   | Write by address, by name or by handle | Every symbol the bytes touch must be writable, or nothing is written |
+   | Sum write, and sum read and write | Checked for each item |
+   | Write and ReadWrite to an index group of the application | Refused unless its handler is registered as one that changes state |
+   | WriteControl | Refused without a handler |
+   | Get a handle (ReadWrite), release a handle (Write), add or delete a notification | Allowed for readers: they change no application state |
+
+   An index group the server does not know is refused. A test tries to write a read-only symbol through every path.
+7. Passwords and values of symbols are not logged, at any level.
 
 ## Consequences
 

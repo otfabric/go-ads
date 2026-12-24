@@ -1,6 +1,6 @@
 # ADR 0001: Packages, one transport interface, no dependencies in the core module
 
-- Status: Proposed
+- Status: Accepted (maintainer, 2026-12-24)
 - Date: 2026-12-24
 
 ## Context
@@ -29,6 +29,7 @@ Applications differ too: a gateway needs only a client, a simulator only a serve
 - An application that does not use MQTT downloads no MQTT library.
 - The client is tested over an in-memory transport, without ports.
 - A change to the transport interface needs a release of this module before one of the nested module. The interface therefore stays unexported until the MQTT module needs it.
+- The interface deals in frames, not in TCP. Before it is exported, its documentation defines cancellation, who owns a frame's buffer, concurrent use and shutdown. MQTT may add needs for routing, peer identity and reconnecting that TCP does not show.
 
 ## Alternatives
 

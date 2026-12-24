@@ -1,35 +1,58 @@
 # ADR 0004: Limits on input, and callbacks outside protocol workers
 
 - Status: Proposed
-- Date: 2026-12-24
+- Date: 2026-12-24, amended the same day after review
 
 ## Context
 
 A peer controls several lengths: the AMS/TCP length, the AMS data length, the number and size of symbols and types, the items of a sum command, and the stamps and samples of a notification. Types can refer to each other, and so to themselves. All are 32-bit fields or smaller, so a frame can announce up to 4 GiB.
 
-Peers also get lengths wrong. In a notification of the .NET server (8.0.123), the stream length is 4 less than the bytes that follow. AdsLib and ads-client accept it. ads-rs 0.4.4 drops the notification without an error, so its user sees nothing.
+Peers also get lengths wrong. In a notification of the .NET server (8.0.123), the stream length is 4 less than the bytes that follow. AdsLib and ads-client accept it. ads-rs 0.4.4 drops the notification without an error, so its user sees nothing. ads-rs is written for TwinCAT, so real controllers probably send the right length; that has not been tested here.
 
 Notifications run application code. otfabric/engineering ADR-0020 asks that this code runs without internal locks, cannot stop the protocol, and has bounded queues.
 
 ## Decision
 
-1. Every limit has a default and an option: frame size, size of a symbol and of a type upload, number of symbols and types, depth of nested types, items of a sum command, and requests and notifications waiting.
+**Limits**
+
+1. Every limit has a default and an option:
+   - for one input: frame size, size of a symbol and of a type upload, number of symbols and types, depth of nested types, items of a sum command
+   - for one connection: requests waiting, symbol handles, subscriptions
+   - for one queue: samples and bytes
+   - for a client or a server as a whole: the bytes held in all its queues, uploads and waiting requests. A queue that needs more follows its overflow policy; anything else gets an error.
 2. A decoder checks a length against the bytes it has and the limit before it allocates. It has a fuzz target and a test with a hostile length.
-3. A recursive type is an error, found while the table is read.
+3. A type that contains itself by value is an error, found while the table is read. A type that refers to itself through a pointer or a reference is valid; its size is that of the pointer.
 4. An answer longer than the request asked for is an error.
-5. A field that contradicts the frame is an error, unless a named implementation is known to send it and the meaning is clear. Such an exception is written in STANDARDS.md as observed, with its source and a test. The stream length above is the first: the client accepts exactly that difference of 4, reads by the frame, and never reads past it.
-6. A frame that is dropped is counted and reported to the logger and the metrics hook. Nothing is dropped in silence.
-7. Each notification subscription has its own bounded queue and one goroutine that calls the application, in order and without locks. When the queue is full, the oldest sample is dropped, and the next one that is delivered carries the number lost.
-8. The reader of the connection never waits for application code. Close stops delivery, waits for a running callback up to the caller's context, and says so if it did not end.
-9. The same holds for the handlers of a server: a bounded number run at once, and further requests get the ADS error for a busy device.
+5. A frame that is dropped is counted and reported to the metrics hook and the logger. The log is rate limited, the counters are not.
+
+**Known deviations**
+
+6. Decoding is strict by default. A field that contradicts the frame is an error; the frame is dropped, and the connection stays.
+7. A deviation of a known implementation is accepted only when the application turns it on by name, for example `WithCompatibility(DotNetNotificationLength)`. Each one is listed in STANDARDS.md with its source and has tests. For the stream length above:
+   - only a difference of exactly 4 is accepted
+   - the AMS frame, every stamp and every sample are checked, and together they use up the payload exactly
+   - each use is counted
+   - the error of the strict decoder names the option, so that a user of that server finds it
+8. The server of this library never sends such a frame.
+
+**Notifications and callbacks**
+
+9. Each subscription has its own bounded queue and one goroutine that calls the application, in order and without locks.
+10. Each subscription has an overflow policy. `DropOldest` is the default and suits current values. `FailOnOverflow` ends the subscription with an error and suits events and sequences.
+11. Losses can be seen without another sample arriving: a subscription has a counter to read, and a channel that closes when it ends, with the reason. The next sample delivered also carries the number lost before it.
+12. The reader of the connection never waits for application code.
+13. Close stops delivery and waits for a running callback up to the caller's context, and says so if it did not end. Close or Unsubscribe from inside a callback does not wait for that callback: it starts the shutdown and returns.
+14. The same holds for the handlers of a server: a bounded number run at once, and further requests get the ADS error for a busy device.
 
 ## Consequences
 
-- A slow application loses old samples and knows it. One that needs every sample raises the queue length or copies faster.
+- A slow application loses old samples and knows it. One that needs every sample selects `FailOnOverflow` and a longer queue.
+- A client of the .NET server gets no notifications until it turns the option on. ads-interop runs with it on for that server, and once with it off to check the error.
 - One goroutine for each subscription is a cost; the limit on subscriptions bounds it.
 
 ## Alternatives
 
 - **Blocking the reader when a queue is full.** No sample is lost in the client, but answers to other requests wait too, and the device drops the samples instead.
 - **Dropping the newest sample.** The application would keep an old value while the current one is known.
-- **Strict decoding only.** Correct by the published layout, but notifications from Beckhoff's own .NET server would not work.
+- **Accepting the wrong length always.** The first draft did. It would weaken decoding for every device because of one server.
+- **Strict decoding without an option.** Notifications from Beckhoff's own .NET server would not work.

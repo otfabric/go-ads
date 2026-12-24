@@ -1,31 +1,53 @@
-# ADR 0005: Secure ADS with TLS 1.3 first, other modes on evidence
+# ADR 0005: Secure ADS: modern TLS first, support claimed only with evidence
 
 - Status: Proposed
-- Date: 2026-12-24
+- Date: 2026-12-24, amended the same day after review
 
 ## Context
 
 Secure ADS is ADS in TLS on TCP port 8016. Beckhoff describes three ways to authenticate: self-signed certificates, certificates of a shared CA, and a pre-shared key ([manual](https://download.beckhoff.com/download/document/automation/twincat3/Secure_ADS_EN.pdf)).
 
-- Beckhoff's sample code lists only `TLS_DHE_RSA_*` cipher suites with CBC for TwinCAT.
+- Beckhoff's documentation describes TLS 1.2, and its .NET sample for TwinCAT lists only `TLS_DHE_RSA_*` cipher suites with CBC.
 - `crypto/tls` of Go 1.27 has no DHE cipher suites and no pre-shared keys that an application supplies.
 - AdsLib also offers TLS 1.3, which Go has. Which TwinCAT versions accept it is not known here.
 
-Nothing about Secure ADS has been tested yet, by us or in ads-interop.
+So a correct TLS transport in Go may fail to connect to the devices it is meant for. Nothing about Secure ADS has been tested yet, by us or in ads-interop.
 
 ## Decision
 
-1. The first version supports certificates over TLS 1.3 with `crypto/tls`, in this module. It is released only after a run against a TwinCAT runtime, or it is marked unverified in LIMITATIONS.md.
-2. The application passes a `*tls.Config`. The library works on a copy, sets TLS 1.3 as the minimum, and refuses a configuration that skips verification without a verification function of its own. For self-signed certificates there is a helper that compares the fingerprint of the peer's certificate.
-3. DHE cipher suites and pre-shared keys need another TLS implementation. They get a nested module, and a record of their own, only when a runtime that matters is shown to need them. That record weighs the maintenance and security history of the implementation.
-4. The library never falls back from Secure ADS to plain ADS.
+1. What is supported:
+
+   | Capability | Decision |
+   |---|---|
+   | TLS 1.3 with certificates | Default |
+   | TLS 1.2 with the ECDHE and AEAD cipher suites of `crypto/tls` | An explicitly named option, added when a runtime is shown to accept it |
+   | DHE or CBC cipher suites | Deferred until a need is shown, then a security review |
+   | Pre-shared keys | Deferred |
+   | Another TLS implementation | Only as a nested module, with a record of its own |
+
+2. The peer's certificate is always verified. The application passes a `*tls.Config`; the library works on a copy and refuses one that skips verification without a verification of its own.
+3. For self-signed certificates the application gives the SHA-256 fingerprints it trusts, obtained through a trusted channel. The library has no "trust on first use".
+4. Verification runs in `VerifyConnection`, which Go also calls for resumed connections. `VerifyPeerCertificate` is not enough, because Go skips it then.
+5. The library never falls back from Secure ADS to plain ADS.
+
+**Before support is claimed**
+
+6. Until all of this is recorded, the documentation calls it an experimental TLS transport, not Secure ADS support:
+   - a run against a real TwinCAT runtime, with its exact version
+   - the TLS version and cipher suite that were negotiated
+   - authentication by certificate in the supported mode
+   - rejected certificates and failed connections
+   - proof that a failure sends nothing in plain ADS
+
+This does not hold up the rest of the library.
 
 ## Consequences
 
-- Secure ADS may not work with older TwinCAT versions. LIMITATIONS.md says which ones were tried.
+- Secure ADS may not work with some or all TwinCAT versions. LIMITATIONS.md says which ones were tried, and with what result.
 - The core module keeps to the TLS implementation of the standard library.
 
 ## Alternatives
 
 - **A TLS library with DHE and pre-shared keys now**, for example cB-Sigma/tlsx. It covers more of the manual, but adds a dependency for security code before we know that it is needed.
-- **cgo with OpenSSL.** Rule 4 forbids cgo.
+- **TLS 1.3 only.** The first draft. It leaves no way to a runtime that has TLS 1.2 with modern cipher suites.
+- **cgo with OpenSSL.** AGENTS.md rule 4 forbids cgo.
