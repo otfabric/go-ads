@@ -1,6 +1,6 @@
 # ADR 0004: Limits on input, and callbacks outside protocol workers
 
-- Status: Proposed
+- Status: Accepted (maintainer, 2026-12-24)
 - Date: 2026-12-24, amended the same day after review
 
 ## Context
@@ -27,7 +27,9 @@ Notifications run application code. otfabric/engineering ADR-0020 asks that this
 
 **Known deviations**
 
-6. Decoding is strict by default. A field that contradicts the frame is an error; the frame is dropped, and the connection stays.
+6. Decoding is strict by default. What an error does depends on whether the next frame can still be found:
+   - The AMS frame is complete and its payload is wrong: the frame is dropped, and the connection stays. A request that waited for it gets the error.
+   - The framing itself is wrong: a bad AMS/TCP header, a length over the limit, or an AMS length that contradicts the AMS/TCP length. The connection is closed, because nothing after that point can be trusted.
 7. A deviation of a known implementation is accepted only when the application turns it on by name, for example `WithCompatibility(DotNetNotificationLength)`. Each one is listed in STANDARDS.md with its source and has tests. For the stream length above:
    - only a difference of exactly 4 is accepted
    - the AMS frame, every stamp and every sample are checked, and together they use up the payload exactly
@@ -41,7 +43,7 @@ Notifications run application code. otfabric/engineering ADR-0020 asks that this
 10. Each subscription has an overflow policy. `DropOldest` is the default and suits current values. `FailOnOverflow` ends the subscription with an error and suits events and sequences.
 11. Losses can be seen without another sample arriving: a subscription has a counter to read, and a channel that closes when it ends, with the reason. The next sample delivered also carries the number lost before it.
 12. The reader of the connection never waits for application code.
-13. Close stops delivery and waits for a running callback up to the caller's context, and says so if it did not end. Close or Unsubscribe from inside a callback does not wait for that callback: it starts the shutdown and returns.
+13. Starting a shutdown and waiting for it are separate, because Go cannot tell whether a caller is inside a callback. `Close` and `Unsubscribe` stop delivery and never wait for application code, so a callback may call them. `Done` returns a channel that closes when the last callback has returned, and `Wait(ctx)` waits for that. A callback must not call `Wait`; the documentation says so.
 14. The same holds for the handlers of a server: a bounded number run at once, and further requests get the ADS error for a busy device.
 
 ## Consequences

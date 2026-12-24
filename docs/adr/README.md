@@ -7,5 +7,5 @@ One file per decision that is hard to reverse, numbered in order. The maintainer
 | [0001](0001-packages-and-transport.md) | Packages, one transport interface, no dependencies in the core module | Accepted |
 | [0002](0002-connections-and-retries.md) | One connection for each router, and no implicit retry | Accepted |
 | [0003](0003-security-defaults.md) | Secure defaults for a protocol without security | Accepted |
-| [0004](0004-bounded-input-and-callbacks.md) | Limits on input, strict decoding, and callbacks outside protocol workers | Proposed |
-| [0005](0005-secure-ads-tls.md) | Secure ADS: modern TLS first, support claimed only with evidence | Proposed |
+| [0004](0004-bounded-input-and-callbacks.md) | Limits on input, strict decoding, and callbacks outside protocol workers | Accepted |
+| [0005](0005-secure-ads-tls.md) | Secure ADS: modern TLS first, support claimed only with evidence | Accepted |

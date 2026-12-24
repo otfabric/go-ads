@@ -1,6 +1,6 @@
 # ADR 0005: Secure ADS: modern TLS first, support claimed only with evidence
 
-- Status: Proposed
+- Status: Accepted (maintainer, 2026-12-24)
 - Date: 2026-12-24, amended the same day after review
 
 ## Context
@@ -28,11 +28,12 @@ So a correct TLS transport in Go may fail to connect to the devices it is meant 
 2. The peer's certificate is always verified. The application passes a `*tls.Config`; the library works on a copy and refuses one that skips verification without a verification of its own.
 3. For self-signed certificates the application gives the SHA-256 fingerprints it trusts, obtained through a trusted channel. The library has no "trust on first use".
 4. Verification runs in `VerifyConnection`, which Go also calls for resumed connections. `VerifyPeerCertificate` is not enough, because Go skips it then.
-5. The library never falls back from Secure ADS to plain ADS.
+5. Authentication fits the mode. Where a mode has both sides present a certificate, a client without one is a configuration error, and a server requires and verifies the client's.
+6. The library never falls back from Secure ADS to plain ADS.
 
 **Before support is claimed**
 
-6. Until all of this is recorded, the documentation calls it an experimental TLS transport, not Secure ADS support:
+7. Until all of this is recorded, the documentation calls it an experimental TLS transport, not Secure ADS support:
    - a run against a real TwinCAT runtime, with its exact version
    - the TLS version and cipher suite that were negotiated
    - authentication by certificate in the supported mode
