@@ -29,13 +29,13 @@ const subnet = "10.214.0."
 
 var clients = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client"}
 
-// The images of ads-interop v0.2.0, from the manifest.json of its release.
+// The images of ads-interop v0.2.1, from the manifest.json of its release.
 var images = map[string]string{
-	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:09738542ac484c29ea69f5e6d1f8b135dcbc276a216f1991318a0e94bc568ff0",
-	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:551708a8b1fb4534a87d85c2eba4241603cf17f05bfbaed76f4a84a209cd59e8",
-	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:dbe9ee4afd8723d4296e4134775890b3879863daeef052141c06e3d7e68534ea",
-	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:2767290259969c61640d2aa8e15bae887e630ecb3d163b4283c2a26b49df7f4a",
-	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:e1749784e659699490577cc8d9398527303eae979492ea35b5389c3a5a9b746c",
+	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:f7b1df4c4f1bb1fb60f5924983a54f7ebe17fb77309f4b8e2eb819da122b6c91",
+	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:6898e87ff2ad43fd6cb410016c7818b9d8ab1d5f89b2617d75f0faf546d80e75",
+	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:7a2db44de921f6cf3a4365acb2393ead2f9395ddd2465b655d5c86eccdf16108",
+	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:f184b0a589e80fbd73d6d3dcf6021c586f2859731716933095649fbd7a847abe",
+	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:6de06c22d0cdd33d02b524a3e1d2b4cf41f9cb894d01de2486b26f500d9c0f35",
 }
 
 // image returns the image of an adapter: the pinned one, unless
@@ -549,8 +549,6 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 				switch adapter {
 				case "ads-rs": // its sum read is 0xF083, which the server does not have
 					refused("sum-read", adscodec.CodeServiceNotSupported, "--items", items[0])
-				case "ads-client": // the adapter of v0.2.0 fails when an item does
-					check("sum-read", fmt.Sprintf(`{"items":[%s,%s]}`, good, last), "--items", items[0]+","+items[2])
 				default:
 					check("sum-read", fmt.Sprintf(`{"items":[%s,{"adsError":1794,"data":""},%s]}`, good, last), "--items", strings.Join(items, ","))
 				}

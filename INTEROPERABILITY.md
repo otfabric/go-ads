@@ -2,7 +2,7 @@
 
 `make interop` tests this module against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop).
 
-**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.2.0, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
+**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.2.1, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
 
 | Implementation | Version |
 |---|---|
@@ -49,7 +49,7 @@ Sum commands, each with items that succeed and items that fail:
 | Client | Sum read | Sum write | Sum read-write |
 |---|---|---|---|
 | Beckhoff .NET | Works | Works | Works |
-| ads-client | Works for items that succeed; the adapter of ads-interop v0.2.0 cannot report one that fails | Works | Works |
+| ads-client | Works | Works | Works |
 | ads (Rust) | Refused: it uses 0xF083 | Works | Works |
 | AdsLib | Not offered by the adapter | the same | the same |
 
