@@ -175,6 +175,7 @@ func TestConnectionLost(t *testing.T) {
 		waiting := make(chan error)
 		go func() { waiting <- c.Device(plcAddr).Write(t.Context(), 1, 2, []byte{3}) }()
 		d.next()
+		synctest.Wait() // the write has returned
 		_ = d.Close()
 		err := <-waiting
 		want(t, err, ErrConnectionLost, ErrOutcomeUnknown, io.EOF)
@@ -221,6 +222,7 @@ func TestCancelAndLateAnswer(t *testing.T) {
 		err = <-waiting
 		want(t, err, context.Canceled, ErrOutcomeUnknown)
 		wantNot(t, err, ErrTimeout)
+		synctest.Wait() // the writer is done with the frame
 		if s := c.Stats(); s.Pending != 0 || s.Memory != 0 {
 			t.Errorf("%+v", s)
 		}
