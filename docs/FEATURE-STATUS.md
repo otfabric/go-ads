@@ -12,6 +12,9 @@ Levels: **tested** (in this repository), **independently verified** (against an 
 | Notifications on change | independently verified | independently verified |
 | Cyclic notifications | tested | tested |
 | Allow list of clients | n/a | independently verified for clients with a route; refusal tested |
-| Structures, arrays, sum commands | not implemented | not implemented |
+| Sum read (0xF080) | independently verified; with a failing item against recorded answers of devices only | independently verified, with a failing item too |
+| Sum write (0xF081), sum read-write (0xF082) | independently verified, with a failing item too | independently verified, with a failing item too |
+| Other sum commands (0xF083 to 0xF086) | not implemented | not implemented |
+| Structures, arrays | not implemented | not implemented |
 | Reconnection | not implemented | n/a |
 | Discovery, ADS over MQTT, Secure ADS | not implemented | not implemented |

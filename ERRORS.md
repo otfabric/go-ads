@@ -12,6 +12,8 @@ A failed request matches `client.ErrNotSent`, `client.ErrOutcomeUnknown` or an `
 | `client.ErrOutcomeUnknown` | Unknown: it may have carried the request out. Read back before you repeat a write |
 | an `adscodec.ReturnCode`, such as `adscodec.CodeSymbolNotFound` | It answered with this code |
 
+A sum command has two levels: the error of the call is for the command as a whole, and `adscodec.SumResult.Err` for one item. Check both.
+
 The reason comes with the first two:
 
 | Error | Returned when |

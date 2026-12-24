@@ -27,6 +27,8 @@ Every subscription has a goroutine that calls its handler, and a queue bounded i
 
 Every connection has a goroutine that reads requests, one that writes answers, and one that sends notifications. Requests for symbols are answered by the reader. A request for application code runs on a goroutine of its own, with a time limit; the number of those is bounded for the whole server, and a handler that ignores its time limit keeps its place until it returns.
 
+A sum command runs its items in order, each through the code of a single request. If one of them is for application code, the whole command takes one handler place and has one time limit; items that have not begun when it passes are left out. The answer is bounded by what the items ask for, and its memory is reserved before the first item runs.
+
 All writes of clients to symbols go through one function, which checks every symbol that the range touches before it changes a byte.
 
 ## Memory

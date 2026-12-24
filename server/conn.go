@@ -30,7 +30,8 @@ type conn struct {
 	once   sync.Once
 	out    chan outFrame
 
-	handles    map[uint32]region // used by read only
+	handleMu   sync.Mutex
+	handles    map[uint32]region
 	nextHandle uint32
 
 	changed chan struct{} // capacity 1: wakes notify
@@ -159,11 +160,6 @@ func (c *conn) data(h ams.Header, size int, limit uint32, add func(b []byte) []b
 	c.send(outFrame{b: add(b), reserved: int64(size)})
 }
 
-// region answers with the bytes of symbols.
-func (c *conn) region(h ams.Header, r region, limit uint32) {
-	c.data(h, int(r.size), limit, func(b []byte) []byte { return c.s.table.appendTo(b, r) })
-}
-
 func (c *conn) counted(h ams.Header, data []byte, limit uint32) {
 	c.data(h, len(data), limit, func(b []byte) []byte { return append(b, data...) })
 }
@@ -281,77 +277,124 @@ func (c *conn) command(h ams.Header, body []byte) bool {
 	return false
 }
 
+// outcome is what a request to an index group of the server gives: a return
+// code and, for CodeOK, size bytes that add appends.
+type outcome struct {
+	code adscodec.ReturnCode
+	size int
+	add  func(b []byte) []byte
+}
+
+func failed(code adscodec.ReturnCode) outcome { return outcome{code: code} }
+
+func bytesOutcome(data []byte) outcome {
+	return outcome{size: len(data), add: func(b []byte) []byte { return append(b, data...) }}
+}
+
+func (c *conn) regionOutcome(r region) outcome {
+	return outcome{size: int(r.size), add: func(b []byte) []byte { return c.s.table.appendTo(b, r) }}
+}
+
+// reply answers a Read or ReadWrite with an outcome.
+func (c *conn) reply(h ams.Header, o outcome, limit uint32) {
+	if o.code != adscodec.CodeOK {
+		c.answer(h, o.code, nil)
+		return
+	}
+	c.data(h, o.size, limit, o.add)
+}
+
 func (c *conn) readRequest(h ams.Header, r adscodec.ReadRequest) bool {
+	if o, ok := c.readOwn(r); ok {
+		c.reply(h, o, r.Length)
+		return false
+	}
+	return c.handle(h, c.s.group(r.Group).read, c.noHandler(r.Group), false, Request{Group: r.Group, Offset: r.Offset, ReadLength: c.readLength(r.Length)})
+}
+
+// readLength is what a handler may return for a request of n bytes.
+func (c *conn) readLength(n uint32) int { return int(min(n, uint32(c.s.cfg.limits.FrameData))) }
+
+// readOwn reads from an index group of the server. It returns false for any
+// other.
+func (c *conn) readOwn(r adscodec.ReadRequest) (outcome, bool) {
 	t := &c.s.table
 	switch r.Group {
 	case SymbolGroup:
 		reg, code := t.at(r.Offset, r.Length)
 		if code != adscodec.CodeOK {
-			c.answer(h, code, nil)
-			return false
+			return failed(code), true
 		}
-		c.region(h, reg, r.Length)
+		return c.regionOutcome(reg), true
 	case adscodec.GroupValueByHandle:
-		reg, ok := c.handles[r.Offset]
+		reg, ok := c.byHandle(r.Offset)
 		if !ok {
-			c.answer(h, adscodec.CodeSymbolNotFound, nil)
-			return false
+			return failed(adscodec.CodeSymbolNotFound), true
 		}
 		reg.size = min(reg.size, r.Length)
-		c.region(h, reg, r.Length)
+		return c.regionOutcome(reg), true
 	case adscodec.GroupSymbolVersion:
-		c.counted(h, []byte{t.currentVersion()}, r.Length)
+		return bytesOutcome([]byte{t.currentVersion()}), true
 	case adscodec.GroupUploadInfo:
-		c.counted(h, t.uploadInfo().Append(nil)[:8], r.Length)
+		return bytesOutcome(t.uploadInfo().Append(nil)[:8]), true
 	case adscodec.GroupUploadInfo2:
 		// Clients ask for 24 bytes or for the 64 that newer devices have.
 		b := t.uploadInfo().Append(nil)
 		if r.Length >= adscodec.UploadInfoLen {
 			b = append(b, make([]byte, adscodec.UploadInfoLen-len(b))...)
 		}
-		c.counted(h, b, r.Length)
+		return bytesOutcome(b), true
 	case adscodec.GroupSymbolUpload:
-		c.counted(h, t.uploadBytes(), r.Length)
+		return bytesOutcome(t.uploadBytes()), true
 	case adscodec.GroupTypeUpload:
-		c.counted(h, nil, r.Length) // no type but the elementary ones
-	default:
-		return c.handle(h, c.s.group(r.Group).read, c.noHandler(r.Group), false, Request{Group: r.Group, Offset: r.Offset, ReadLength: int(min(r.Length, uint32(c.s.cfg.limits.FrameData)))})
+		return bytesOutcome(nil), true // no type but the elementary ones
 	}
-	return false
+	return outcome{}, false
+}
+
+func (c *conn) byHandle(handle uint32) (region, bool) {
+	c.handleMu.Lock()
+	defer c.handleMu.Unlock()
+	r, ok := c.handles[handle]
+	return r, ok
 }
 
 func (c *conn) writeRequest(h ams.Header, r adscodec.WriteRequest) bool {
+	if code, ok := c.writeOwn(h, r); ok {
+		c.answer(h, code, nil)
+		return false
+	}
+	return c.handle(h, c.s.group(r.Group).change, c.noHandler(r.Group), true, Request{Group: r.Group, Offset: r.Offset, Data: r.Data})
+}
+
+// writeOwn writes to an index group of the server, and reports it as an event
+// if it can change a symbol. It returns false for any other group.
+func (c *conn) writeOwn(h ams.Header, r adscodec.WriteRequest) (adscodec.ReturnCode, bool) {
+	code := adscodec.CodeSymbolNotFound
 	switch r.Group {
 	case SymbolGroup:
-		c.decided(h, r.Group, r.Offset, c.s.table.write(r.Offset, r.Data))
+		code = c.s.table.write(r.Offset, r.Data)
 	case adscodec.GroupValueByHandle:
-		reg, ok := c.handles[r.Offset]
-		code := adscodec.CodeSymbolNotFound
-		if ok {
+		if reg, ok := c.byHandle(r.Offset); ok {
 			code = adscodec.CodeInvalidSize
 			if uint64(len(r.Data)) <= uint64(reg.size) {
 				code = c.s.table.write(reg.offset, r.Data)
 			}
 		}
-		c.decided(h, r.Group, r.Offset, code)
 	case adscodec.GroupReleaseHandle:
 		handle, err := adscodec.ParseHandle(r.Data)
-		code := adscodec.CodeOK
-		if _, ok := c.handles[handle]; err != nil || !ok {
-			code = adscodec.CodeSymbolNotFound
+		c.handleMu.Lock()
+		defer c.handleMu.Unlock()
+		if _, ok := c.handles[handle]; err == nil && ok {
+			delete(c.handles, handle)
+			code = adscodec.CodeOK
 		}
-		delete(c.handles, handle)
-		c.answer(h, code, nil)
+		return code, true
 	default:
-		return c.handle(h, c.s.group(r.Group).change, c.noHandler(r.Group), true, Request{Group: r.Group, Offset: r.Offset, Data: r.Data})
+		return 0, false
 	}
-	return false
-}
-
-// decided answers a write that the server decided itself, and reports it.
-func (c *conn) decided(h ams.Header, group, offset uint32, code adscodec.ReturnCode) {
-	c.changeEvent(h, group, offset, code, "")
-	c.answer(h, code, nil)
+	c.changeEvent(h, r.Group, r.Offset, code, "")
+	return code, true
 }
 
 func (c *conn) changeEvent(h ams.Header, group, offset uint32, code adscodec.ReturnCode, reason string) {
@@ -364,44 +407,54 @@ func (c *conn) changeEvent(h ams.Header, group, offset uint32, code adscodec.Ret
 
 func (c *conn) readWriteRequest(h ams.Header, r adscodec.ReadWriteRequest) bool {
 	switch r.Group {
+	case adscodec.GroupSumRead, adscodec.GroupSumWrite, adscodec.GroupSumReadWrite:
+		return c.sumRequest(h, r)
+	}
+	if o, ok := c.readWriteOwn(r); ok {
+		c.reply(h, o, r.ReadLength)
+		return false
+	}
+	return c.handle(h, c.s.group(r.Group).change, c.noHandler(r.Group), true, Request{Group: r.Group, Offset: r.Offset, ReadLength: c.readLength(r.ReadLength), Data: r.Data})
+}
+
+// readWriteOwn carries out a ReadWrite to an index group of the server. None of
+// them changes a symbol. It returns false for any other group.
+func (c *conn) readWriteOwn(r adscodec.ReadWriteRequest) (outcome, bool) {
+	switch r.Group {
 	case adscodec.GroupHandleByName, adscodec.GroupValueByName, adscodec.GroupInfoByName, adscodec.GroupInfoByNameEx:
 	default:
-		return c.handle(h, c.s.group(r.Group).change, c.noHandler(r.Group), true,
-			Request{Group: r.Group, Offset: r.Offset, ReadLength: int(min(r.ReadLength, uint32(c.s.cfg.limits.FrameData))), Data: r.Data})
+		return outcome{}, false
 	}
 	e, ok := c.s.table.find(decodeName(r.Data))
 	if !ok {
-		c.answer(h, adscodec.CodeSymbolNotFound, nil)
-		return false
+		return failed(adscodec.CodeSymbolNotFound), true
 	}
 	switch r.Group {
 	case adscodec.GroupValueByName:
-		c.region(h, region{e.Offset, min(e.Size, r.ReadLength)}, r.ReadLength)
+		return c.regionOutcome(region{e.Offset, min(e.Size, r.ReadLength)}), true
 	case adscodec.GroupInfoByName:
 		b := binary.LittleEndian.AppendUint32(nil, e.Group)
 		b = binary.LittleEndian.AppendUint32(b, e.Offset)
-		c.counted(h, binary.LittleEndian.AppendUint32(b, e.Size), r.ReadLength)
+		return bytesOutcome(binary.LittleEndian.AppendUint32(b, e.Size)), true
 	case adscodec.GroupInfoByNameEx:
 		b, _ := e.Append(nil) // AddSymbol has checked it
-		c.counted(h, b, r.ReadLength)
-	default:
-		if r.ReadLength < 4 {
-			c.answer(h, adscodec.CodeInvalidSize, nil)
-			return false
-		}
-		if len(c.handles) >= c.s.cfg.limits.Handles {
-			c.answer(h, adscodec.CodeNoMoreHandles, nil)
-			return false
-		}
-		for c.nextHandle++; ; c.nextHandle++ {
-			if _, used := c.handles[c.nextHandle]; !used && c.nextHandle != 0 {
-				break
-			}
-		}
-		c.handles[c.nextHandle] = region{e.Offset, e.Size}
-		c.counted(h, adscodec.AppendHandle(nil, c.nextHandle), r.ReadLength)
+		return bytesOutcome(b), true
 	}
-	return false
+	if r.ReadLength < 4 {
+		return failed(adscodec.CodeInvalidSize), true
+	}
+	c.handleMu.Lock()
+	defer c.handleMu.Unlock()
+	if len(c.handles) >= c.s.cfg.limits.Handles {
+		return failed(adscodec.CodeNoMoreHandles), true
+	}
+	for c.nextHandle++; ; c.nextHandle++ {
+		if _, used := c.handles[c.nextHandle]; !used && c.nextHandle != 0 {
+			break
+		}
+	}
+	c.handles[c.nextHandle] = region{e.Offset, e.Size}
+	return bytesOutcome(adscodec.AppendHandle(nil, c.nextHandle)), true
 }
 
 func decodeName(b []byte) string {
@@ -423,7 +476,7 @@ func (c *conn) noHandler(id uint32) adscodec.ReturnCode {
 	switch {
 	case g.read != nil || g.change != nil:
 		return adscodec.CodeInvalidAccess
-	case id >= 0xF080 && id <= 0xF086: // sum commands
+	case id >= 0xF080 && id <= 0xF086: // sum commands, as items or not implemented
 		return adscodec.CodeServiceNotSupported
 	}
 	return adscodec.CodeInvalidIndexGroup
@@ -432,35 +485,50 @@ func (c *conn) noHandler(id uint32) adscodec.ReturnCode {
 // handle runs a handler for a request, or answers with none when there is no
 // handler. It returns true when the handler took over the body.
 func (c *conn) handle(h ams.Header, fn Handler, none adscodec.ReturnCode, change bool, r Request) bool {
-	refuse := func(code adscodec.ReturnCode) bool {
+	event := func(code adscodec.ReturnCode, reason string) {
 		if change {
-			c.changeEvent(h, r.Group, r.Offset, code, "")
+			c.changeEvent(h, r.Group, r.Offset, code, reason)
 		}
-		c.answer(h, code, nil)
-		return false
 	}
 	if fn == nil {
-		return refuse(none)
+		event(none, "")
+		c.answer(h, none, nil)
+		return false
 	}
+	r.ConnID, r.Remote, r.Source, r.Command = c.id, c.remote, h.Source, h.Command
+	return c.run(h, r.ReadLength, int64(h.Length), event, func(ctx context.Context) (adscodec.ReturnCode, []byte) {
+		out, err := fn(ctx, r)
+		if h.Command != adscodec.CmdRead && h.Command != adscodec.CmdReadWrite {
+			out = nil // the client gets a return code only
+		}
+		return result(out, err, r.ReadLength)
+	})
+}
+
+// run calls fn, which calls the application, in one of the handler slots, and
+// answers with its result of at most limit bytes. held is the memory the
+// request has reserved, its body included. run returns true when fn took it
+// over. event gets the return code of the request, and a reason when fn
+// returned after the request had ended.
+func (c *conn) run(h ams.Header, limit int, held int64, event func(adscodec.ReturnCode, string), fn func(context.Context) (adscodec.ReturnCode, []byte)) bool {
 	s := c.s
 	select {
 	case s.handlers <- struct{}{}:
 	default:
 		s.stats.busy.Add(1)
-		return refuse(adscodec.CodeBusy)
+		event(adscodec.CodeBusy, "")
+		c.answer(h, adscodec.CodeBusy, nil)
+		return false
 	}
-	r.ConnID, r.Remote, r.Source, r.Command = c.id, c.remote, h.Source, h.Command
 	ctx, cancel := context.WithCancel(c.ctx)
 	var answered atomic.Bool
 	finish := func(code adscodec.ReturnCode, data []byte) bool {
 		if c.ctx.Err() != nil || !answered.CompareAndSwap(false, true) {
 			return false
 		}
-		if change {
-			c.changeEvent(h, r.Group, r.Offset, code, "")
-		}
+		event(code, "")
 		if code == adscodec.CodeOK && (h.Command == adscodec.CmdRead || h.Command == adscodec.CmdReadWrite) {
-			c.counted(h, data, uint32(r.ReadLength))
+			c.counted(h, data, uint32(limit))
 		} else {
 			c.answer(h, code, nil)
 		}
@@ -489,22 +557,18 @@ func (c *conn) handle(h ams.Header, fn Handler, none adscodec.ReturnCode, change
 			_ = recover() // code is still CodeDeviceError
 			if !finish(code, data) {
 				s.stats.late.Add(1)
-				if change {
-					c.changeEvent(h, r.Group, r.Offset, code, "the request had ended")
-				}
+				event(code, lateReason)
 			}
 			cancel()
-			s.memory.Add(-int64(h.Length))
+			s.memory.Add(-held)
 			<-s.handlers
 		}()
-		out, err := fn(ctx, r)
-		if h.Command != adscodec.CmdRead && h.Command != adscodec.CmdReadWrite {
-			out = nil // the client gets a return code only
-		}
-		code, data = result(out, err, r.ReadLength)
+		code, data = fn(ctx)
 	})
 	return true
 }
+
+const lateReason = "the request had ended"
 
 func result(data []byte, err error, limit int) (adscodec.ReturnCode, []byte) {
 	var code adscodec.ReturnCode

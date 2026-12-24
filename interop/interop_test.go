@@ -29,12 +29,13 @@ const subnet = "10.214.0."
 
 var clients = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client"}
 
-// The images of ads-interop v0.1.0, from the manifest.json of its release.
+// The images of ads-interop v0.2.1, from the manifest.json of its release.
 var images = map[string]string{
-	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:f0aa2e18f10f674e6ba5c52b2cb7c71f932ffa1531fcbad922d231f683d6e170",
-	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:c8faade2d3914163ca4caf7dd11f949a737497a54c15982d5c64877cc657455e",
-	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:f5ad9078d460bb2d8a4c67ef5b8204238adfb76cdb819e472ff9f729a2be9afc",
-	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:24e754fcfffef0655510fa3bfd9cabe6298490cb290efc2f66bc89d2d12824bc",
+	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:f7b1df4c4f1bb1fb60f5924983a54f7ebe17fb77309f4b8e2eb819da122b6c91",
+	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:6898e87ff2ad43fd6cb410016c7818b9d8ab1d5f89b2617d75f0faf546d80e75",
+	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:7a2db44de921f6cf3a4365acb2393ead2f9395ddd2465b655d5c86eccdf16108",
+	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:f184b0a589e80fbd73d6d3dcf6021c586f2859731716933095649fbd7a847abe",
+	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:6de06c22d0cdd33d02b524a3e1d2b4cf41f9cb894d01de2486b26f500d9c0f35",
 }
 
 // image returns the image of an adapter: the pinned one, unless
@@ -62,7 +63,7 @@ func docker(t testing.TB, args ...string) string {
 // skips otherwise.
 func require(t *testing.T) {
 	t.Helper()
-	for _, a := range clients {
+	for a := range images {
 		if exec.Command("docker", "image", "inspect", image(a)).Run() == nil {
 			continue
 		}
@@ -135,6 +136,7 @@ func TestInterop(t *testing.T) {
 	}
 	t.Run("client", func(t *testing.T) { t.Parallel(); testClient(t, net, f, target) })
 	t.Run("server", func(t *testing.T) { t.Parallel(); testServer(t, net, f, raw) })
+	t.Run("sum", func(t *testing.T) { t.Parallel(); testSum(t, net, f, target) })
 }
 
 // testClient runs package client against the ADS server of Beckhoff's .NET
@@ -239,6 +241,10 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 		if _, err := c.Device(ams.Addr{NetID: target.NetID, Port: target.Port + 1}).State(ctx); err == nil || !errors.Is(err, adscodec.CodeTargetPortNotFound) {
 			t.Logf("a port that does not exist: %v", err) // what a router does is not specified here
 		}
+		// This server has no sum commands.
+		if _, err := d.SumRead(ctx, []adscodec.ReadRequest{{Group: e.Group, Offset: e.Offset, Length: 4}}); !errors.Is(err, adscodec.CodeServiceNotSupported) {
+			t.Error(err)
+		}
 		if s := c.Stats(); s.Malformed != 0 || s.Handles != 0 {
 			t.Errorf("%+v", s)
 		}
@@ -298,6 +304,91 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 		if c, _ := watch(t, client.WithCompatibility(client.DotNetNotificationLength)); c.Stats().Compatibility < 2 || c.Stats().Malformed != 0 {
 			t.Errorf("%+v", c.Stats())
 		}
+	})
+}
+
+// testSum runs the sum commands of package client against the servers that have
+// them: ads-async has the sum read, ads-rs the others.
+func testSum(t *testing.T, net string, f Fixture, target ams.Addr) {
+	serve := func(t *testing.T, adapter string, n int) (*client.Client, *client.Device, context.Context) {
+		t.Helper()
+		local := ams.Addr{NetID: ams.NetID{192, 0, 2, 31, 1, 1}, Port: 33000}
+		id := container(t, "--network", net, "--ip", fmt.Sprintf("%s%d", subnet, n), "-p", "127.0.0.1::48898", image(adapter), "server", "--route", local.NetID.String()+"="+subnet+"1")
+		eventually(t, "the server is healthy", func() bool { return docker(t, "inspect", "-f", "{{.State.Health.Status}}", id) == "healthy" })
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		c, err := client.Dial(ctx, docker(t, "port", id, "48898/tcp"), client.WithLocalAddr(local))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close(); <-c.Done(); cancel() })
+		return c, c.Device(target), ctx
+	}
+	valid := func(t *testing.T, c *client.Client) {
+		t.Helper()
+		if s := c.Stats(); s.Malformed != 0 || c.Err() != nil {
+			t.Errorf("%+v, %v", s, c.Err())
+		}
+	}
+	t.Run("ads-async", func(t *testing.T) {
+		t.Parallel()
+		c, d, ctx := serve(t, "ads-async", 11)
+		var items []adscodec.ReadRequest
+		var want [][]byte
+		for _, s := range f.Symbols {
+			if strings.HasPrefix(strings.ToUpper(s.Type), "WSTRING") {
+				continue // the server does not have it
+			}
+			data, err := s.Data()
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, err := d.Symbol(ctx, s.Name)
+			if err != nil || int(e.Size) != len(data) {
+				t.Fatalf("%s: %+v, %v", s.Name, e, err)
+			}
+			items, want = append(items, adscodec.ReadRequest{Group: e.Group, Offset: e.Offset, Length: e.Size}), append(want, data)
+		}
+		got, err := d.SumRead(ctx, items)
+		if err != nil || len(got) != len(items) || len(got) < 10 {
+			t.Fatalf("%d of %d results, %v", len(got), len(items), err)
+		}
+		for i, r := range got {
+			if r.Err() != nil || !bytes.Equal(r.Data, want[i]) {
+				t.Errorf("item %d: %x, %v; want %x", i, r.Data, r.Err(), want[i])
+			}
+		}
+		// It answers the whole command with the error of an item.
+		var code adscodec.ReturnCode
+		if got, err := d.SumRead(ctx, append(items, adscodec.ReadRequest{Group: 1, Length: 2})); !errors.As(err, &code) || got != nil {
+			t.Error(got, err)
+		}
+		valid(t, c)
+	})
+	t.Run("ads-rs", func(t *testing.T) {
+		t.Parallel()
+		c, d, ctx := serve(t, "ads-rs", 12)
+		const group = 0x4020
+		got, err := d.SumWrite(ctx, []adscodec.WriteRequest{{Group: group, Offset: 40, Data: []byte{1, 2, 3}}, {Group: 1, Data: []byte{9}}, {Group: group, Offset: 50, Data: []byte{4}}})
+		if err != nil || len(got) != 3 || got[0].Err() != nil || got[1].Code != adscodec.CodeInvalidIndexGroup || got[2].Err() != nil {
+			t.Errorf("sum write: %v, %v", got, err)
+		}
+		for offset, want := range map[uint32][]byte{40: {1, 2, 3}, 50: {4}} {
+			if got, err := d.Read(ctx, group, offset, len(want)); err != nil || !bytes.Equal(got, want) {
+				t.Errorf("after the sum write: %x, %v; want %x", got, err, want)
+			}
+		}
+		// Its only symbol; an answer has no bytes of the items that failed.
+		handle := adscodec.ReadWriteRequest{Group: adscodec.GroupHandleByName, ReadLength: 4, Data: []byte("SYMBOL")}
+		unknown := handle
+		unknown.Data = []byte("NOPE")
+		got, err = d.SumReadWrite(ctx, []adscodec.ReadWriteRequest{handle, unknown, {Group: 1, ReadLength: 2, Data: []byte{0}}, handle})
+		if err != nil || len(got) != 4 || !bytes.Equal(got[0].Data, []byte{77, 0, 0, 0}) || got[1].Code != adscodec.CodeSymbolNotFound || got[2].Code != adscodec.CodeInvalidIndexGroup || !bytes.Equal(got[3].Data, got[0].Data) {
+			t.Errorf("sum read-write: %v, %v", got, err)
+		}
+		if _, err := d.SumRead(ctx, []adscodec.ReadRequest{{Group: group, Length: 1}}); !errors.Is(err, adscodec.CodeInvalidIndexGroup) {
+			t.Error("the server has a sum read now, test it:", err)
+		}
+		valid(t, c)
 	})
 }
 
@@ -444,6 +535,29 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 			at := []string{"--index-group", fmt.Sprint(server.SymbolGroup), "--index-offset", fmt.Sprint(scratch)}
 			check("write-raw", `{}`, append(at, "--data", fmt.Sprintf("%02x020304", i))...)
 			check("read-raw", fmt.Sprintf(`{"data":"%02x020304"}`, i), append(at, "--length", "4")...)
+			// Sum commands: an item that is refused does not stop the others.
+			if can["sum-write"] {
+				group, now := server.SymbolGroup, fmt.Sprintf("0a0b0c%02x", i)
+				check("sum-write", `{"items":[{"adsError":0},{"adsError":1794},{"adsError":1796}]}`, "--items", fmt.Sprintf("%d:%d:%s,1:0:0000,%d:0:01", group, scratch, now, group))
+				check("read", fmt.Sprintf(`{"data":%q}`, now), "--symbol", "Main.scratchDint", "--length", "4")
+				first, err := f.Symbols[0].Data()
+				if err != nil {
+					t.Fatal(err)
+				}
+				good, last := fmt.Sprintf(`{"adsError":0,"data":%q}`, now), fmt.Sprintf(`{"adsError":0,"data":"%02x"}`, first[0])
+				items := []string{fmt.Sprintf("%d:%d:4", group, scratch), "1:0:2", fmt.Sprintf("%d:0:1", group)}
+				switch adapter {
+				case "ads-rs": // its sum read is 0xF083, which the server does not have
+					refused("sum-read", adscodec.CodeServiceNotSupported, "--items", items[0])
+				default:
+					check("sum-read", fmt.Sprintf(`{"items":[%s,{"adsError":1794,"data":""},%s]}`, good, last), "--items", strings.Join(items, ","))
+				}
+				name := func(length int, symbol string) string {
+					return fmt.Sprintf("%d:0:%d:%x", adscodec.GroupValueByName, length, symbol+"\x00")
+				}
+				check("sum-read-write", fmt.Sprintf(`{"items":[%s,{"adsError":1808,"data":""},{"adsError":1794,"data":""},{"adsError":0,"data":"0a0b"}]}`, good),
+					"--items", strings.Join([]string{name(9, "Main.scratchDint"), name(4, "Main.nope"), "1:0:2:00", name(2, "Main.scratchDint")}, ","))
+			}
 			refused("read", adscodec.CodeSymbolNotFound, "--symbol", "Main.nope", "--length", "2")
 			refused("write", adscodec.CodeInvalidAccess, "--symbol", "Main.int1", "--data", "0100")
 			refused("write-raw", adscodec.CodeInvalidAccess, "--index-group", fmt.Sprint(server.SymbolGroup), "--index-offset", "0", "--data", "01")

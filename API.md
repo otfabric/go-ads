@@ -11,6 +11,7 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Client.Device`, `Device` | One AMS address behind the router |
 | `Device.Info`, `Device.State`, `Device.WriteControl` | Name and version, ADS state, a request to change the state |
 | `Device.Read`, `Device.Write`, `Device.ReadWrite` | Access by index group and offset |
+| `Device.SumRead`, `Device.SumWrite`, `Device.SumReadWrite` | Several of them in one command, with a result for each item |
 | `Device.Symbols`, `Device.Symbol` | The symbol table, or one entry |
 | `Device.ReadValue`, `Device.WriteValue` | One access to a symbol by name, with conversion |
 | `Device.Open`, `Handle` | Repeated access to a symbol |
@@ -48,6 +49,9 @@ The data of the ADS commands. It does no I/O.
 | `CmdReadDeviceInfo`, `CmdRead`, `CmdWrite`, `CmdReadState`, `CmdWriteControl`, `CmdAddNotification`, `CmdDeleteNotification`, `CmdNotification`, `CmdReadWrite` | Command IDs |
 | `FlagResponse`, `FlagCommand`, `Flags` | State flags of the AMS header |
 | `GroupHandleByName`, `GroupValueByName`, `GroupValueByHandle`, `GroupReleaseHandle`, `GroupInfoByName`, `GroupSymbolVersion`, `GroupInfoByNameEx`, `GroupSymbolUpload`, `GroupUploadInfo`, `GroupTypeUpload`, `GroupUploadInfo2` | Index groups of the symbol services |
+| `GroupSumRead`, `GroupSumWrite`, `GroupSumReadWrite` | Index groups of the sum commands |
+| `AppendSumReadRequest`, `AppendSumWriteRequest`, `AppendSumReadWriteRequest`, `ParseSumReadRequest`, `ParseSumWriteRequest`, `ParseSumReadWriteRequest` | The items of a sum command |
+| `SumResult`, `SumResult.Err`, `ParseSumReadAnswer`, `ParseSumWriteAnswer`, `ParseSumReadWriteAnswer`, `SumReadAnswerLen`, `SumReadWriteAnswerLen` | The results of its items |
 | `ReadRequest`, `WriteRequest`, `ReadWriteRequest`, `WriteControlRequest`, `AddNotificationRequest`, `TransMode` | Requests |
 | `ParseReadRequest`, `ParseWriteRequest`, `ParseReadWriteRequest`, `ParseWriteControlRequest`, `ParseAddNotificationRequest`, `AddNotificationLen` | Their decoders |
 | `ParseHandle`, `AppendHandle` | Handles of symbols and notifications |

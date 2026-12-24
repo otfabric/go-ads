@@ -5,9 +5,9 @@
 
 A Go implementation of ADS (Automation Device Specification) and AMS, the protocol of Beckhoff TwinCAT devices. No cgo, no dependencies outside the standard library.
 
-**Status: v0, the API may change.** The client and the server work over TCP. They are tested against four other implementations, Beckhoff's own among them, but not against a TwinCAT runtime or a real device: see [INTEROPERABILITY.md](INTEROPERABILITY.md). [LIMITATIONS.md](LIMITATIONS.md) lists what is missing.
+**Status: v0, the API may change.** The client and the server work over TCP. They are tested against five other implementations, Beckhoff's own among them, but not against a TwinCAT runtime or a real device: see [INTEROPERABILITY.md](INTEROPERABILITY.md). [LIMITATIONS.md](LIMITATIONS.md) lists what is missing.
 
-- `client`: device information and state, reads and writes by address or symbol name, symbol table, notifications
+- `client`: device information and state, reads and writes by address or symbol name, several of them in one command, symbol table, notifications
 - `server`: a device with symbols, handlers for index groups, notifications, and an allow list of clients
 - `adscodec` and `ams`: the wire format, without I/O
 
