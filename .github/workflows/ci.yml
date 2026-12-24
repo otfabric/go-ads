@@ -1,0 +1,39 @@
+# Called by pr.yml on every pull request that is not documentation only;
+# dispatch it to run it on a branch without a pull request.
+name: CI
+run-name: "CI (${{ github.event_name }}) on ${{ github.ref_name }} by @${{ github.actor }}"
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  ci:
+    uses: otfabric/.github/.github/workflows/go-ci.yml@v3.10.0
+    with:
+      # otfabric-policy runs in docs.yml, on every pull request and push to main.
+      run-policy: false
+      run-govulncheck: true
+      coverage-min: "90"
+      fuzz-time: 10s
+      codecov-name: go-ads
+      go-versions: '["1.26", "1.27"]'
+      # Kept equal to COVER_PKGS by make coverpkg-check.
+      coverpkg: github.com/otfabric/go-ads,github.com/otfabric/go-ads/ams
+    secrets: inherit
+
+  # go-ci gates the total; this gates each package (COVER_PKG_MIN).
+  gates:
+    name: Per-package coverage, cross-compilation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make coverpkg-check coverage-pkg-check cross

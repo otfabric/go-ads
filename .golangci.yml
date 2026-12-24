@@ -1,0 +1,32 @@
+# golangci-lint v2 baseline of otfabric/engineering (rule GO-005). Never disable baseline ones to
+# pass CI. Every exclusion needs a reason. Not gosec: a public CI log would
+# publish its findings (GO-014).
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck      # unchecked errors
+    - govet         # vet analyzers
+    - ineffassign   # ineffectual assignments
+    - staticcheck   # includes gosimple and unused
+    - misspell
+    - nilerr        # returns nil when err != nil
+    - errorlint     # errors.Is/As and %w
+  exclusions:
+    rules:
+      # Tests close resources in defers whose errors do not matter.
+      - path: _test\.go
+        linters: [errcheck]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+run:
+  timeout: 5m

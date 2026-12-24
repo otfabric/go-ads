@@ -1,0 +1,9 @@
+# Root .gitignore for OT Fabric repositories (policy 1.2, REPO-005).
+# bin/ and release/ are for build output only. Anchor every name: an unanchored
+# "modbusctl" also swallows cmd/modbusctl/.
+/bin/
+/release/
+
+/coverage.out
+/coverage.html
+.DS_Store
