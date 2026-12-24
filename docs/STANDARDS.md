@@ -5,19 +5,25 @@ Every wire field is taken from a published Beckhoff page, or marked here as obse
 | Element | Source | Status |
 |---|---|---|
 | AMS NetID, AMS port, AMS header (32 bytes, little endian) | [TwinCAT ADS/AMS specification](https://infosys.beckhoff.com/content/1033/tcadscommon/12440276875.html) | Implemented in `ams` |
-| AMS/TCP header, ADS commands | [TwinCAT ADS/AMS specification](https://infosys.beckhoff.com/content/1033/tcadscommon/12440276875.html), [BC9xx0 ADS protocol](https://infosys.beckhoff.com/content/1033/bc9xx0/2802214411.html) | Planned |
-| Return codes | [ADS return codes](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html) | Planned |
+| AMS/TCP header (6 bytes), ADS commands | [TwinCAT ADS/AMS specification](https://infosys.beckhoff.com/content/1033/tcadscommon/12440276875.html), [BC9xx0 ADS protocol](https://infosys.beckhoff.com/content/1033/bc9xx0/2802214411.html) | Implemented in `internal/transport` and `adscodec` |
+| Return codes | [ADS return codes](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html) | Implemented in `adscodec`, those the module uses or a device commonly returns |
+| Index groups 0xF003 to 0xF00F, symbol entries | `AdsDef.h` of [Beckhoff/ADS](https://github.com/Beckhoff/ADS) | Implemented in `adscodec` |
 | Discovery and routes (UDP 48899) | No published layout found. To be derived from open-source implementations and marked observed | Planned |
 | ADS over MQTT | [ADS-over-MQTT manual](https://download.beckhoff.com/download/document/automation/twincat3/ADS-over-MQTT_en.pdf) | Planned |
 | Secure ADS | [Secure ADS manual](https://download.beckhoff.com/download/document/automation/twincat3/Secure_ADS_EN.pdf) | Planned |
 
 ## Observed
 
-Behaviour that differs from the published pages or is not in them, seen in runs of [ads-interop](https://github.com/otfabric/ads-interop).
+Behaviour that differs from the published pages or is not in them, seen in runs of [ads-interop](https://github.com/otfabric/ads-interop) or of this module's interoperability tests. "Here" says what this module does about it.
 
-| Behaviour | Seen with |
-|---|---|
-| The stream length of a notification leaves out the 4 bytes of the stamp count | Beckhoff.TwinCAT.Ads.SymbolicServer 8.0.123 |
-| Subscriptions outlive their connection, and their samples go to the next connection from the same AMS address | the same |
-| A read of 0xFFFFFFFF bytes is refused with 0x705 | the same |
-| Sum commands and index group 0xF00C are refused with 0x701; 0xF00F works | the same |
+| Behaviour | Seen with | Here |
+|---|---|---|
+| The stream length of a notification leaves out the 4 bytes of the stamp count | Beckhoff.TwinCAT.Ads.SymbolicServer 8.0.123 | Refused, unless `client.WithCompatibility(client.DotNetNotificationLength)` |
+| Subscriptions outlive their connection, and their samples go to the next connection from the same AMS address | the same | Such samples are dropped and counted as unmatched |
+| A read of 0xFFFFFFFF bytes is refused with 0x705 | the same | The client asks for the length it needs |
+| Sum commands and index group 0xF00C are refused with 0x701; 0xF00F works | the same | The client uses 0xF00F |
+| A read of 0xF00F for less than 64 bytes is refused with 0x705. The answer has 64 bytes, of which 24 are known | the same | The client asks for 64. The server gives 64, with zeros, to a client that asks for them |
+| A read of 0xF00F has to give 64 bytes | ads (Rust) 0.4.4 | Same |
+| A request for notifications ends before the 16 reserved bytes: 24 bytes instead of 40 | Beckhoff.TwinCAT.Ads 8.0.123, the client | Refused with 0x705, unless `server.WithCompatibility(server.DotNetAddNotification)` |
+| An error answer without the fields that follow the return code is dropped, and the request runs into its timeout | the same, and AdsLib v113.0.33 | The server sends them, as zeros |
+| A sample that arrives right behind the answer to its subscription can be lost, because the handle is stored after the answer was handled | AdsLib v113.0.33 (`AmsRouter::AddNotification`); the .NET client failed the same way | The server sends the first sample up to 20 ms later |

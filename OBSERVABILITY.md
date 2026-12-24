@@ -1,0 +1,45 @@
+# Observability
+
+Nothing is logged or reported unless the application asks for it.
+
+## Counters
+
+`Client.Stats` and `Server.Stats` return a snapshot with JSON names. It has no labels; the application adds its own.
+
+| Client | Meaning |
+|---|---|
+| `requests`, `answers`, `notifications` | Traffic |
+| `samplesLost` | Samples dropped by full notification queues |
+| `malformed` | Frames that were dropped or ended the connection |
+| `unmatched` | Late answers, and samples nobody waits for |
+| `compatibility` | Frames accepted because of `WithCompatibility` |
+| `logDropped` | Log records lost because the logger was slow |
+| `pending`, `subscriptions`, `handles`, `memory` | Now |
+
+| Server | Meaning |
+|---|---|
+| `accepted`, `refused` | Connections |
+| `requests`, `notifications` | Traffic |
+| `malformed` | Frames that were refused, dropped or ended a connection |
+| `delayed` | Notifications put off because the client was slow |
+| `handlersBusy` | Requests refused because every handler slot was taken |
+| `handlersLate` | Handlers that returned after their request had ended |
+| `eventsDropped` | Events lost because their function was slow or panicked |
+| `connections`, `handlers`, `memory` | Now |
+
+## Log records of the client
+
+`client.WithLogger` takes a `*slog.Logger`. Every record has the attributes `router` and `local`.
+
+| Level | Message | Other attributes |
+|---|---|---|
+| Info | `ads client: connected` | |
+| Info | `ads client: disconnected` | `reason` |
+| Warn | `ads client: dropped: <kind>` | `reason`, `suppressed`: how many of this kind were not logged. At most one of a kind each second |
+| Warn | `ads client: not released on the device` | `reason`: a handle or subscription that may still exist on the device |
+
+## Events of the server
+
+`server.WithEvents` takes a function that gets the security-relevant facts, in order: `ConnectionAccepted`, `ConnectionRefused`, `ConnectionClosed`, `ChangeDone` and `ChangeRefused`. An event names the connection, the addresses, the command, the index group and offset, and the return code. It never has the data.
+
+The logger and the event function run on goroutines of their own behind a bounded queue. A slow one loses records and delays nothing else.

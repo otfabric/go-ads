@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 // Package ads is the root of go-ads, a pure Go implementation of the ADS
-// protocol that Beckhoff TwinCAT devices speak.
+// protocol that Beckhoff TwinCAT devices speak. It has no code of its own:
 //
-// The module is at its start: only package ams, the addresses and the header
-// of an AMS frame, exists. See docs/ROADMAP.md for what follows.
+//   - package client talks to devices
+//   - package server is a device
+//   - package adscodec has the data of the ADS commands
+//   - package ams has the addresses and the header of an AMS frame
 package ads

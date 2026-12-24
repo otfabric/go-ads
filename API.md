@@ -2,6 +2,66 @@
 
 The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.com/otfabric/go-ads). Nothing is released, so everything here may change.
 
+## Package `client`
+
+| Identifier | Purpose |
+|---|---|
+| `Dial`, `DefaultPort`, `Client` | One connection to an AMS router; share it between goroutines and devices |
+| `Client.LocalAddr` | The AMS address of the client |
+| `Client.Device`, `Device` | One AMS address behind the router |
+| `Device.Info`, `Device.State`, `Device.WriteControl` | Name and version, ADS state, a request to change the state |
+| `Device.Read`, `Device.Write`, `Device.ReadWrite` | Access by index group and offset |
+| `Device.Symbols`, `Device.Symbol` | The symbol table, or one entry |
+| `Device.ReadValue`, `Device.WriteValue` | One access to a symbol by name, with conversion |
+| `Device.Open`, `Handle` | Repeated access to a symbol |
+| `Device.Subscribe`, `Handle.Subscribe`, `SubscribeRequest`, `Subscription`, `Sample` | Notifications, with a queue and an `OverflowPolicy` (`DropOldest`, `FailOnOverflow`) for each subscription |
+| `Subscription.Unsubscribe`, `Done`, `Wait`, `Err`, `Lost` | The end of a subscription, and how many samples its queue dropped |
+| `Client.Close`, `Disconnected`, `Done`, `Wait`, `Err` | The end of a connection |
+| `Client.Stats` | Counters, see [OBSERVABILITY.md](OBSERVABILITY.md) |
+| `WithLocalAddr`, `WithRequestTimeout`, `WithFrameTimeout`, `WithLimits`, `WithLogger`, `WithDialer` | Options (`Option`, `Limits`) |
+| `WithCompatibility`, `Compatibility`, `DotNetNotificationLength` | Accept a known deviation |
+| `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrClosed`, `ErrConnectionLost`, `ErrLimit`, `ErrInvalidAnswer`, `ErrOverflow`, `ErrHandler`, `ErrHandleClosed` | See [ERRORS.md](ERRORS.md) |
+
+A client does not reconnect and never repeats a request. `Close` and `Unsubscribe` do not wait for a notification handler; `Done` and `Wait` do.
+
+## Package `server`
+
+| Identifier | Purpose |
+|---|---|
+| `New`, `Server` | One ADS device |
+| `WithRoute`, `InsecureAllowAnyClient` | Who may connect; without either, nobody |
+| `AddSymbol`, `Symbol`, `SymbolGroup`, `Value`, `SetValue` | Symbols, all in one index group; a client can write those with `Writable` only |
+| `HandleRead`, `HandleChange`, `HandleControl`, `Handler`, `Request` | Application code for index groups and for WriteControl |
+| `SetState`, `State` | The ADS state |
+| `ListenAndServe`, `Serve`, `Close`, `Done`, `Wait` | Lifecycle; `DefaultAddress` is on loopback |
+| `Stats`, `WithEvents`, `Event`, `EventKind` | See [OBSERVABILITY.md](OBSERVABILITY.md) |
+| `WithInfo`, `WithLimits`, `WithHandlerTimeout`, `WithFrameTimeout`, `WithMinCycle` | Options (`Option`, `Limits`) |
+| `WithCompatibility`, `Compatibility`, `DotNetAddNotification` | Accept a known deviation |
+| `ErrClosed`, `ErrSymbol` | See [ERRORS.md](ERRORS.md) |
+
+## Package `adscodec`
+
+The data of the ADS commands. It does no I/O.
+
+| Identifier | Purpose |
+|---|---|
+| `CmdReadDeviceInfo`, `CmdRead`, `CmdWrite`, `CmdReadState`, `CmdWriteControl`, `CmdAddNotification`, `CmdDeleteNotification`, `CmdNotification`, `CmdReadWrite` | Command IDs |
+| `FlagResponse`, `FlagCommand`, `Flags` | State flags of the AMS header |
+| `GroupHandleByName`, `GroupValueByName`, `GroupValueByHandle`, `GroupReleaseHandle`, `GroupInfoByName`, `GroupSymbolVersion`, `GroupInfoByNameEx`, `GroupSymbolUpload`, `GroupUploadInfo`, `GroupTypeUpload`, `GroupUploadInfo2` | Index groups of the symbol services |
+| `ReadRequest`, `WriteRequest`, `ReadWriteRequest`, `WriteControlRequest`, `AddNotificationRequest`, `TransMode` | Requests |
+| `ParseReadRequest`, `ParseWriteRequest`, `ParseReadWriteRequest`, `ParseWriteControlRequest`, `ParseAddNotificationRequest` | Their decoders |
+| `ParseHandle`, `AppendHandle` | Handles of symbols and notifications |
+| `ParseCounted`, `AppendCounted` | Data with its length in front, as in the answer to a Read |
+| `ReturnCode`, `SplitResult`, `AppendResult` | The return code at the start of every answer; a `ReturnCode` is an `error` |
+| `DeviceInfo`, `ParseDeviceInfo`, `DeviceState`, `ParseDeviceState`, `State` | Answers |
+| `ParseNotification`, `AppendNotification`, `Sample` | Notification streams |
+| `NotificationLength`, `NotificationLengthError`, `NotificationLengthError.Short` | A stream length that does not fit |
+| `Symbol`, `ParseSymbol`, `ParseSymbols` | Symbol tables |
+| `SymbolFlagPersistent`, `SymbolFlagBitValue`, `SymbolFlagReference`, `SymbolFlagTypeGUID`, `SymbolFlagReadOnly` | Flags of a symbol |
+| `UploadInfo`, `ParseUploadInfo`, `UploadInfoLen` | The size of a symbol table |
+| `EncodeValue`, `DecodeValue`, `SizeOf`, `DataTypeID` | IEC 61131-3 elementary types and strings |
+| `ErrMalformed`, `ErrUnsupportedType`, `ErrValue` | See [ERRORS.md](ERRORS.md) |
+
 ## Package `ams`
 
 Addresses and the header of AMS, the routing layer that carries ADS commands. It does no I/O.

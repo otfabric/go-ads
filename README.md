@@ -5,17 +5,28 @@
 
 A Go implementation of ADS (Automation Device Specification) and AMS, the protocol of Beckhoff TwinCAT devices. No cgo, no dependencies outside the standard library.
 
-**Status: at the start, not released.** Only the address types and the AMS header codec exist (package `ams`). There is no client and no server yet: this module cannot talk to a device. [docs/ROADMAP.md](docs/ROADMAP.md) has the order of work.
+**Status: not released.** The client and the server work over TCP. They are tested against four other implementations, Beckhoff's own among them, but not against a TwinCAT runtime or a real device: see [INTEROPERABILITY.md](INTEROPERABILITY.md). [LIMITATIONS.md](LIMITATIONS.md) lists what is missing.
+
+- `client`: device information and state, reads and writes by address or symbol name, symbol table, notifications
+- `server`: a device with symbols, handlers for index groups, notifications, and an allow list of clients
+- `adscodec` and `ams`: the wire format, without I/O
+
+ADS has no encryption and no authentication. Use it on a protected network, and read [SECURITY.md](SECURITY.md).
 
 ## Example
 
 ```go
-addr, err := ams.ParseAddr("192.0.2.1.1.1:851")
+c, err := client.Dial(ctx, "192.0.2.1", client.WithLocalAddr(local)) // the device needs a route to local
 if err != nil {
 	return err
 }
-fmt.Println(addr.NetID, addr.Port) // 192.0.2.1.1.1 851
+defer c.Close()
+
+plc := c.Device(ams.Addr{NetID: netID, Port: 851})
+v, err := plc.ReadValue(ctx, "Main.counter")
 ```
+
+[e2e/example_test.go](e2e/example_test.go) is a complete program with a server, a client and a notification.
 
 ## Related repositories
 
@@ -28,6 +39,10 @@ fmt.Println(addr.NetID, addr.Port) // 192.0.2.1.1.1 851
 |---|---|
 | [API.md](API.md) | What the packages offer |
 | [ERRORS.md](ERRORS.md) | Errors and how to test for them |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Packages, goroutines and locks |
+| [OBSERVABILITY.md](OBSERVABILITY.md) | Counters, log records and events |
+| [INTEROPERABILITY.md](INTEROPERABILITY.md) | What was tested against which implementation |
+| [docs/FEATURE-STATUS.md](docs/FEATURE-STATUS.md) | Every feature and its evidence |
 | [LIMITATIONS.md](LIMITATIONS.md) | What is missing or unverified |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Planned releases |
 | [docs/STANDARDS.md](docs/STANDARDS.md) | Sources of the wire format |

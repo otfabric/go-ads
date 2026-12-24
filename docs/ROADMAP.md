@@ -10,6 +10,6 @@ Planned, not promised. The version numbers show the order.
 | v0.4.0 | ADS over MQTT, in a module of its own |
 | v0.5.0 | Secure ADS, for the modes a real TwinCAT runtime confirms |
 
-[ads-interop](https://github.com/otfabric/ads-interop) comes first: its reference implementations are what the client and server are tested against.
+v0.1.0 is written and waits for the release of [ads-interop](https://github.com/otfabric/ads-interop), whose images the Interop workflow needs. Reconnection has no release yet: a client ends with its connection.
 
 Out of scope: EtherCAT, TwinCAT engineering, and changes to licences or boot projects.
