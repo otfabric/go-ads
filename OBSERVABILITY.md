@@ -41,6 +41,6 @@ Nothing is logged or reported unless the application asks for it.
 
 ## Events of the server
 
-`server.WithEvents` takes a function that gets the security-relevant facts, in order: `ConnectionAccepted`, `ConnectionRefused`, `ConnectionClosed`, `ChangeDone` and `ChangeRefused`. An event names the connection, the addresses, the command, the index group and offset, and the return code. It never has the data. A change that a handler finishes after `Close` is reported too: wait for `Server.Done` to have every event.
+`server.WithEvents` takes a function that gets the security-relevant facts, in order: `ConnectionAccepted`, `ConnectionRefused`, `ConnectionClosed`, `ChangeDone` and `ChangeRefused`. An event names the connection, the addresses, the command, the index group and offset, and the return code. It never has the data. A sum command gives one event for each item that changes something, or one with the index group of the command when it is refused or fails as a whole. A change that a handler finishes after `Close` is reported too: wait for `Server.Done` to have every event.
 
 The logger and the event function run on goroutines of their own behind a bounded queue. A slow one loses records and delays nothing else.

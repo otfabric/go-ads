@@ -20,6 +20,7 @@ type Limits struct {
 	Connections   int // 64
 	Subscriptions int // for each connection; 1024
 	Handles       int // symbol handles for each connection; 4096
+	SumItems      int // items of a sum command; 500, the most Beckhoff specifies
 	Handlers      int // handlers running at once, abandoned ones and those whose answer waits for a slow client included; 32
 	Memory        int // bytes in requests, answers and subscriptions of every connection together; 64 MiB
 }
@@ -31,7 +32,7 @@ func (l Limits) withDefaults() (Limits, error) {
 		def  int
 	}{
 		{"FrameData", &l.FrameData, 16 << 20}, {"Connections", &l.Connections, 64}, {"Subscriptions", &l.Subscriptions, 1024},
-		{"Handles", &l.Handles, 4096}, {"Handlers", &l.Handlers, 32}, {"Memory", &l.Memory, 64 << 20},
+		{"Handles", &l.Handles, 4096}, {"SumItems", &l.SumItems, 500}, {"Handlers", &l.Handlers, 32}, {"Memory", &l.Memory, 64 << 20},
 	} {
 		if *f.v == 0 {
 			*f.v = f.def

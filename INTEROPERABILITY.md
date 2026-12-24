@@ -2,7 +2,7 @@
 
 `make interop` tests this module against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop).
 
-**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.1.0, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
+**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.2.0, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
 
 | Implementation | Version |
 |---|---|
@@ -10,6 +10,7 @@
 | Beckhoff/ADS (AdsLib) | v113.0.33 |
 | ads (Rust) | 0.4.4 |
 | ads-client (Node.js) | 2.2.0 |
+| ads-async (Python) | 0.3.1 |
 
 No TwinCAT runtime and no Beckhoff device was tested.
 
@@ -23,6 +24,17 @@ No TwinCAT runtime and no Beckhoff device was tested.
 | Unknown symbol | `CodeSymbolNotFound` |
 | Notifications | Works with `client.WithCompatibility(client.DotNetNotificationLength)`. Without it they are dropped and counted, and the connection stays open |
 
+## Our client's sum commands
+
+| Command | Server | Result |
+|---|---|---|
+| Sum read (0xF080) | ads-async | Works for the symbols of the fixture, WSTRING excepted. When an item fails, this server answers the whole command with an error |
+| Sum write (0xF081) | ads-rs | Works, with an error for the item that fails |
+| Sum read-write (0xF082) | ads-rs | Works, with an error for each item that fails |
+| Sum read | Beckhoff .NET | It has no sum commands: `CodeServiceNotSupported` |
+
+The server of ads-rs is the device that the tests of that crate run against.
+
 ## Other clients against our server
 
 | Client | Works | Does not work |
@@ -31,6 +43,15 @@ No TwinCAT runtime and no Beckhoff device was tested.
 | AdsLib | What the adapter offers: information, state, symbol table, reads, writes, notifications | |
 | ads (Rust) | What the adapter offers | |
 | ads-client | What the adapter offers, except value conversion | Value conversion: it asks for data type descriptions, which the server does not have |
+
+Sum commands, each with items that succeed and items that fail:
+
+| Client | Sum read | Sum write | Sum read-write |
+|---|---|---|---|
+| Beckhoff .NET | Works | Works | Works |
+| ads-client | Works for items that succeed; the adapter of ads-interop v0.2.0 cannot report one that fails | Works | Works |
+| ads (Rust) | Refused: it uses 0xF083 | Works | Works |
+| AdsLib | Not offered by the adapter | the same | the same |
 
 Every client also gets the right return code for an unknown symbol, and for a write to a read-only symbol by handle and by address.
 

@@ -240,7 +240,7 @@ func TestSymbolServices(t *testing.T) {
 			{"release of an unknown handle", d.Write(ctx, adscodec.GroupReleaseHandle, 0, []byte{9, 0, 0, 0}), adscodec.CodeSymbolNotFound},
 			{"release of nonsense", d.Write(ctx, adscodec.GroupReleaseHandle, 0, []byte{9}), adscodec.CodeSymbolNotFound},
 			{"unknown group", read(1, 0, 1), adscodec.CodeInvalidIndexGroup},
-			{"sum command", rw(0xF080, 1, nil), adscodec.CodeServiceNotSupported},
+			{"sum command that is not implemented", rw(0xF083, 1, nil), adscodec.CodeServiceNotSupported},
 			{"no room for a handle", rw(adscodec.GroupHandleByName, 3, name), adscodec.CodeInvalidSize},
 			{"absurd name", rw(adscodec.GroupHandleByName, 4, bytes.Repeat([]byte("x"), 70000)), adscodec.CodeSymbolNotFound},
 		} {
@@ -938,6 +938,9 @@ func FuzzServer(f *testing.F) {
 	f.Add(uint16(6), add)
 	f.Add(uint16(2), adscodec.ReadRequest{Group: 0xF00B, Length: math.MaxUint32}.Append(nil))
 	f.Add(uint16(9), append(binary.LittleEndian.AppendUint32(nil, 0xF003), 0, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 'a', 0))
+	write := append(adscodec.ReadRequest{Group: 0xF081, Offset: 1, Length: 4}.Append(nil), 13, 0, 0, 0)
+	f.Add(uint16(9), append(adscodec.ReadRequest{Group: server.SymbolGroup, Length: 1}.Append(write), 1))
+	f.Add(uint16(9), adscodec.ReadRequest{Group: 0xF005, Offset: 1, Length: 9}.Append(append(adscodec.ReadRequest{Group: 0xF080, Offset: 1, Length: 13}.Append(nil), 12, 0, 0, 0)))
 	f.Fuzz(func(t *testing.T, cmd uint16, data []byte) {
 		if len(data) > 1<<16 {
 			return

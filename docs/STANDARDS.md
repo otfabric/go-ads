@@ -8,9 +8,23 @@ Every wire field is taken from a published Beckhoff page, or marked here as obse
 | AMS/TCP header (6 bytes), ADS commands | [TwinCAT ADS/AMS specification](https://infosys.beckhoff.com/content/1033/tcadscommon/12440276875.html), [BC9xx0 ADS protocol](https://infosys.beckhoff.com/content/1033/bc9xx0/2802214411.html) | Implemented in `internal/transport` and `adscodec` |
 | Return codes | [ADS return codes](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html) | Implemented in `adscodec`, those the module uses or a device commonly returns |
 | Index groups 0xF003 to 0xF00F, symbol entries | `AdsDef.h` of [Beckhoff/ADS](https://github.com/Beckhoff/ADS) | Implemented in `adscodec` |
+| Sum commands 0xF080, 0xF081, 0xF082; at most 500 items | [Specification of the ADS system services](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/117463563.html), `AdsDef.h` | Implemented in `adscodec`; see [Sum commands](#sum-commands) |
 | Discovery and routes (UDP 48899) | No published layout found. To be derived from open-source implementations and marked observed | Planned |
 | ADS over MQTT | [ADS-over-MQTT manual](https://download.beckhoff.com/download/document/automation/twincat3/ADS-over-MQTT_en.pdf) | Planned |
 | Secure ADS | [Secure ADS manual](https://download.beckhoff.com/download/document/automation/twincat3/Secure_ADS_EN.pdf) | Planned |
+
+## Sum commands
+
+What the published pages leave open, and what this module does:
+
+| Question | Source | Here |
+|---|---|---|
+| The bytes of an item of 0xF080 that failed | Not published. Answers recorded by [PLC4X](https://github.com/apache/plc4x/blob/bc5a0093a9a1b38bb4a3bdda570899aa814c66b8/plc4go/internal/ads/SumRead_test.go) from TwinCAT 2.11 and 3.1.4026 have them, as zeros (observed there, not here) | The server sends zeros. The client needs the full length and refuses any other answer |
+| The bytes of an item of 0xF082 that failed | Not published. The server of ads-rs 0.4.4 sends the length 0 and no bytes (observed) | The server does the same. The client goes by the length in the answer |
+| 0xF080 with the index offset 0, which `AdsDef.h` describes as an answer without return codes | `AdsDef.h` only | Refused with 0x705 |
+| 0xF083 | The page shows only return codes in front of the data. ads-rs sends and expects a length behind each, and [go-ads of RuneRoven](https://github.com/RuneRoven/go-ads/blob/ee6f3a5741a1d0be88e6045dc3a90f2f2612356d/docs/PROTOCOL.md) reports the same for TwinCAT 2 and 3 | Not implemented; refused with 0x701 |
+| 0xF084, 0xF085, 0xF086 | The page and `AdsDef.h` differ | Not implemented; refused with 0x701 |
+| A sum command as an item of another | Not published | Refused with 0x701, for that item |
 
 ## Observed
 
@@ -21,7 +35,7 @@ Behaviour that differs from the published pages or is not in them, seen in runs 
 | The stream length of a notification leaves out the 4 bytes of the stamp count | Beckhoff.TwinCAT.Ads.SymbolicServer 8.0.123 | Refused, unless `client.WithCompatibility(client.DotNetNotificationLength)` |
 | Subscriptions outlive their connection, and their samples go to the next connection from the same AMS address | the same | Such samples are dropped and counted as unmatched |
 | A read of 0xFFFFFFFF bytes is refused with 0x705 | the same | The client asks for the length it needs |
-| Sum commands and index group 0xF00C are refused with 0x701; 0xF00F works | the same | The client uses 0xF00F |
+| Index group 0xF00C and the sum commands are refused with 0x701; 0xF00F works | the same | The client uses 0xF00F |
 | A read of 0xF00F for less than 64 bytes is refused with 0x705. The answer has 64 bytes, of which 24 are known | the same | The client asks for 64. The server gives 64, with zeros, to a client that asks for them |
 | A read of 0xF00F has to give 64 bytes | ads (Rust) 0.4.4 | Same |
 | A request for notifications ends before the 16 reserved bytes: 24 bytes instead of 40 | Beckhoff.TwinCAT.Ads 8.0.123, the client | Refused with 0x705, unless `server.WithCompatibility(server.DotNetAddNotification)` |
