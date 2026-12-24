@@ -3,7 +3,7 @@
 # A go build that writes a binary uses -o bin/<name>, also from a nested module (GO-013).
 
 .DEFAULT_GOAL := help
-.PHONY: help check fmt fmt-check vet lint lint-ci vuln test coverage coverage-check coverage-pkg-check coverpkg-check fuzz bench cross docs-check
+.PHONY: help check fmt fmt-check vet lint lint-ci vuln test coverage coverage-check coverage-pkg-check coverpkg-check fuzz bench cross docs-check e2e interop
 
 help: ## This help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "\033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -18,7 +18,7 @@ GOFMT_CI = $(shell GOTOOLCHAIN=go$(GO_MOD_VERSION).0 go env GOROOT)/bin/gofmt
 TEST_PKGS := $(shell go list ./... | grep -v '/examples')
 # Coverage counts production packages only. Exclusions are justified in
 # TESTING.md ("Coverage policy"); never exclude production code.
-COVER_PKGS := $(shell go list ./... | grep -v -e '/examples' -e '/internal/cmd' -e '/e2e' -e '/interop' | paste -sd, -)
+COVER_PKGS := $(shell go list ./... | grep -v -e '/examples' -e '/internal/cmd' -e '/e2e' -e '/interop' -e '/internal/leakcheck' -e '/internal/pipe' | paste -sd, -)
 COVER_MIN := 90
 # Per-package floor (TEST-012); needs -coverpkg coverage.out from `make coverage`.
 COVER_PKG_MIN := 80
@@ -49,6 +49,15 @@ vuln: ## govulncheck
 
 test: ## Tests with the race detector
 	@go test -count=1 -race $(TEST_PKGS)
+
+e2e: ## Client against server on loopback TCP (part of make test)
+	@go test -count=1 -race ./e2e
+
+# Against the reference images of otfabric/ads-interop, which ADS_INTEROP_*_IMAGE
+# may name; see TESTING.md.
+interop: ## Interoperability tests (Docker)
+	@go vet -tags interop ./interop/...
+	@INTEROP_REQUIRED=1 go test -tags interop -count=1 -timeout 5m ./interop
 
 coverage: ## Coverage profile over COVER_PKGS
 	@go test -count=1 -race -covermode=atomic -coverpkg=$(COVER_PKGS) -coverprofile=coverage.out $(TEST_PKGS)

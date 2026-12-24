@@ -32,9 +32,16 @@ jobs:
     uses: ./.github/workflows/docs.yml
     secrets: inherit
 
+  interop:
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/interop.yml
+
   required:
     name: OT Fabric Required Checks
-    needs: [changes, docs, ci]
+    needs: [changes, docs, ci, interop]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -43,4 +50,4 @@ jobs:
         with:
           needs: ${{ toJSON(needs) }}
           required: changes docs
-          required-for-code: ci
+          required-for-code: ci interop

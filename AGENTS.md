@@ -2,7 +2,7 @@
 
 ## What this is
 
-A pure Go implementation of ADS/AMS, the protocol of Beckhoff TwinCAT devices. Not released: only package `ams` (addresses, header codec) exists. Profile: **protocol-library**.
+A pure Go implementation of ADS/AMS, the protocol of Beckhoff TwinCAT devices. Packages: `ams` and `adscodec` (wire format), `client`, `server`. Profile: **protocol-library**.
 
 ## Organisation standards
 
@@ -16,6 +16,7 @@ This repository follows **otfabric/engineering policy 1.11**, profile **protocol
 | What is missing or unverified | LIMITATIONS.md |
 | What comes next | docs/ROADMAP.md |
 | Design decisions | docs/adr/; do not build on a record that is only proposed |
+| What was tested against whom | INTEROPERABILITY.md |
 | How to test | TESTING.md |
 
 ## Hard rules
@@ -26,13 +27,16 @@ This repository follows **otfabric/engineering policy 1.11**, profile **protocol
 4. No third-party runtime dependency in this module and no cgo.
 5. Every decoder of untrusted input has a fuzz target and checks lengths before it allocates.
 6. No implicit retry of anything that changes a device.
+7. `table.write` is the only way a client changes a symbol of the server. A new command goes through it (ADR 0003).
+8. A deviation of another implementation is accepted only through a named `WithCompatibility` option (ADR 0004) and listed in docs/STANDARDS.md.
 
 ## Commands
 
 | When you change… | Run |
 |---|---|
 | anything | `make check` |
-| a decoder | `make fuzz` |
+| a decoder, or the request path of the server | `make fuzz` |
+| anything on the wire | `make interop` (Docker) |
 | packages | update `coverpkg` in `.github/workflows/ci.yml` (`make coverpkg-check`) |
 
 ## Git and releases

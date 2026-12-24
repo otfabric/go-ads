@@ -1,0 +1,53 @@
+name: Nightly
+run-name: "Nightly (${{ github.event_name }}) on ${{ github.ref_name }}"
+
+# Long fuzzing: too slow for every push. An input that fails is kept as an
+# artifact; commit it under the target's testdata/fuzz so that every test run
+# checks it.
+on:
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "How long each target runs (a Go duration)"
+        required: false
+        default: "5m"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      # Go 1.26 up to 1.26.11 can report "context deadline exceeded" as a
+      # failure when -fuzztime expires, without any failing input: the
+      # deadline is set on the parent context before the child is canceled
+      # (go.dev/issue/75804, fixed in Go 1.27.0 internal/fuzz/fuzz.go).
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+      - name: Fuzz every target
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '5m' }}
+        run: |
+          if ! [[ "$FUZZTIME" =~ ^[0-9]+(ns|us|ms|s|m|h|x)$ ]]; then
+            echo "::error::fuzztime must be a Go duration such as 5m or a count such as 1000x"
+            exit 1
+          fi
+          make fuzz FUZZTIME="$FUZZTIME"
+      - name: Keep the failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failures
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore

@@ -1,11 +1,59 @@
 # Testing
 
-| Command | What it does |
-|---|---|
-| `make check` | Everything the pull request gate runs, except fuzzing and cross-compilation |
-| `make test` | Tests with the race detector |
-| `make fuzz` | Every fuzz target for `FUZZTIME` (10 s by default) |
-| `make coverage-check coverage-pkg-check` | The coverage gates: 90 % in total, 80 % per package |
-| `make cross` | Compiles for the supported platforms, 32-bit ARM included |
+| Command | What it does | In CI |
+|---|---|---|
+| `make check` | Everything the pull request gate runs, except fuzzing and cross-compilation | |
+| `make test` | Every test without a build tag, with the race detector | Yes |
+| `make e2e` | The client against the server on loopback TCP; part of `make test` | Yes |
+| `make fuzz` | Every fuzz target for `FUZZTIME` (10 s by default) | Yes; 5 minutes each in the Nightly workflow |
+| `make coverage-check coverage-pkg-check` | The coverage gates: 90 % in total, 80 % per package | Yes |
+| `make cross` | Compiles for the supported platforms, 32-bit ARM included | Yes |
+| `make interop` | Against other implementations, in Docker | Yes, on amd64 and arm64; also every night |
 
-No test needs hardware. Interoperability tests against the images of [ads-interop](https://github.com/otfabric/ads-interop) come with the client and server.
+No test needs hardware.
+
+## Interoperability tests
+
+`make interop` uses the published images of ads-interop v0.1.0, pinned by digest in `interop/interop_test.go`. These variables name other ones, for example the `:dev` images that the Makefile of ads-interop builds (target `images`): `ADS_INTEROP_BECKHOFF_DOTNET_IMAGE`, `ADS_INTEROP_ADSLIB_IMAGE`, `ADS_INTEROP_ADS_RS_IMAGE`, `ADS_INTEROP_ADS_CLIENT_IMAGE`. The tests use the Docker network 10.214.0.0/24.
+
+## Time and goroutines
+
+Tests of `client`, `server` and `internal/transport` run in a `testing/synctest` bubble on `internal/pipe`, a network in memory. Time limits are exact and take no real time, and a goroutine left at the end fails the test. `e2e` runs on real TCP and uses `internal/leakcheck`.
+
+## Coverage policy
+
+Coverage counts every package except `e2e`, `interop`, `internal/pipe` and `internal/leakcheck`, which are test code.
+
+## Contract test matrix
+
+Rows of the lifecycle and concurrency standards of otfabric/engineering. Long-lived types: `client.Client`, `client.Subscription`, `server.Server`.
+
+| Row | Client | Server |
+|---|---|---|
+| L1 Close twice | `TestClose` | every test (`run`) |
+| L2 Concurrent Close | `TestClose` | `TestLoad` (e2e): Close while clients close |
+| L3 Close during a blocked read | `TestClose` | every test (`run`) |
+| L4 Close during a write | `TestBlockedWrite` | `TestSlowClient` |
+| L5 Close during a handshake | n/a: ADS has none. Dial is cancelled in `TestDialFails` | n/a |
+| L6 Cancel a pending request | `TestCancelAndLateAnswer`, `TestCancelBetweenHandoverAndClaim`, `TestNotSentIsNeverSent` | n/a: the server sends no requests |
+| L7 Late answer | `TestCancelAndLateAnswer` | n/a |
+| L8 Answer after reconnect | n/a: no reconnection | n/a |
+| L9 Callback calls a method | `TestHandlers` | `TestReentrantAndRepeatedTimeouts` |
+| L10 Callback calls Close | `TestHandlers` | `TestCloseWithHandlers` |
+| L11 Slow callback | `TestDropOldestAlone`, `TestBlockedLogger` | `TestHandlers`, `TestBlockedEvents` |
+| L12 Queue at capacity | `TestDropOldest`, `TestFailOnOverflow` | `TestSlowClient`, `TestBlockedEvents` |
+| L13 Concurrent sessions | n/a: one connection | `TestLoad` (e2e), `TestSlowClient` |
+| L14 Failure during start | `TestDialFails` | `TestNewRefused`, `TestAcceptErrors` |
+| L15 Shutdown | n/a: `Close` does not drain, `Wait` waits for application code | n/a, same |
+| L16 Close racing reconnect | n/a: no reconnection | n/a |
+| C1 Callback blocks | `TestCloseWithBlockedHandler`, `TestDropOldestAlone` | `TestHandlers` |
+| C2, C3 Callback calls the library | `TestHandlers` | `TestReentrantAndRepeatedTimeouts` |
+| C4 Callback calls Close | `TestHandlers` | `TestCloseWithHandlers` |
+| C5 Every slot occupied | n/a: a subscription has its own goroutine | `TestHandlers` |
+| C6 Repeated timeouts | n/a: handlers have no time limit | `TestReentrantAndRepeatedTimeouts` |
+| C7 Late result | n/a: handlers return nothing | `TestHandlers`, `TestLateChangeEvent`, `TestChangeEventAfterClose` |
+| C8 Observer blocks or fails | `TestBlockedLogger` | `TestBlockedEvents` |
+| C9 Store fails after a commit | n/a: nothing is stored | n/a |
+| C10 Panic, `runtime.Goexit` | `TestHandlers` | `TestHandlers` |
+| C11 Close with an abandoned callback | `TestCloseWithBlockedHandler` | `TestCloseWithHandlers` |
+| C12 Cost without a callback | n/a: there is no earlier version to compare with | n/a |
