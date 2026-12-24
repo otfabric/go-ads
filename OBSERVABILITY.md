@@ -9,7 +9,7 @@ Nothing is logged or reported unless the application asks for it.
 | Client | Meaning |
 |---|---|
 | `requests`, `answers`, `notifications` | Traffic |
-| `samplesLost` | Samples dropped by full notification queues |
+| `samplesLost` | Samples dropped by full notification queues or the memory limit |
 | `malformed` | Frames that were dropped or ended the connection |
 | `unmatched` | Late answers, and samples nobody waits for |
 | `compatibility` | Frames accepted because of `WithCompatibility` |
@@ -21,10 +21,11 @@ Nothing is logged or reported unless the application asks for it.
 | `accepted`, `refused` | Connections |
 | `requests`, `notifications` | Traffic |
 | `malformed` | Frames that were refused, dropped or ended a connection |
-| `delayed` | Notifications put off because the client was slow |
+| `delayed` | Notifications put off because the client was slow or the memory limit was reached |
+| `compatibility` | Requests accepted because of `WithCompatibility` |
 | `handlersBusy` | Requests refused because every handler slot was taken |
 | `handlersLate` | Handlers that returned after their request had ended |
-| `eventsDropped` | Events lost because their function was slow or panicked |
+| `eventsDropped` | Events lost because their function was slow or panicked, or that came after the last goroutine of the server had ended |
 | `connections`, `handlers`, `memory` | Now |
 
 ## Log records of the client
@@ -40,6 +41,6 @@ Nothing is logged or reported unless the application asks for it.
 
 ## Events of the server
 
-`server.WithEvents` takes a function that gets the security-relevant facts, in order: `ConnectionAccepted`, `ConnectionRefused`, `ConnectionClosed`, `ChangeDone` and `ChangeRefused`. An event names the connection, the addresses, the command, the index group and offset, and the return code. It never has the data.
+`server.WithEvents` takes a function that gets the security-relevant facts, in order: `ConnectionAccepted`, `ConnectionRefused`, `ConnectionClosed`, `ChangeDone` and `ChangeRefused`. An event names the connection, the addresses, the command, the index group and offset, and the return code. It never has the data. A change that a handler finishes after `Close` is reported too: wait for `Server.Done` to have every event.
 
 The logger and the event function run on goroutines of their own behind a bounded queue. A slow one loses records and delays nothing else.

@@ -224,11 +224,17 @@ func (c *conn) request(h ams.Header) error {
 func (c *conn) command(h ams.Header, body []byte) bool {
 	var err error
 	switch h.Command {
-	case adscodec.CmdReadDeviceInfo:
+	case adscodec.CmdReadDeviceInfo, adscodec.CmdReadState:
+		if len(body) > 0 {
+			err = fmt.Errorf("%w: %d bytes of data, want none", adscodec.ErrMalformed, len(body))
+			break
+		}
+		if h.Command == adscodec.CmdReadState {
+			c.answer(h, adscodec.CodeOK, c.s.State().Append(nil))
+			break
+		}
 		data, _ := c.s.cfg.info.Append(nil) // New has checked it
 		c.answer(h, adscodec.CodeOK, data)
-	case adscodec.CmdReadState:
-		c.answer(h, adscodec.CodeOK, c.s.State().Append(nil))
 	case adscodec.CmdRead:
 		var r adscodec.ReadRequest
 		if r, err = adscodec.ParseReadRequest(body); err == nil {
@@ -255,6 +261,9 @@ func (c *conn) command(h ams.Header, body []byte) bool {
 	case adscodec.CmdAddNotification:
 		var r adscodec.AddNotificationRequest
 		if r, err = adscodec.ParseAddNotificationRequest(body, c.s.cfg.compatible&DotNetAddNotification != 0); err == nil {
+			if len(body) < adscodec.AddNotificationLen {
+				c.s.stats.compatibility.Add(1)
+			}
 			c.subscribe(h, r)
 		}
 	case adscodec.CmdDeleteNotification:

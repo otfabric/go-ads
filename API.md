@@ -49,12 +49,12 @@ The data of the ADS commands. It does no I/O.
 | `FlagResponse`, `FlagCommand`, `Flags` | State flags of the AMS header |
 | `GroupHandleByName`, `GroupValueByName`, `GroupValueByHandle`, `GroupReleaseHandle`, `GroupInfoByName`, `GroupSymbolVersion`, `GroupInfoByNameEx`, `GroupSymbolUpload`, `GroupUploadInfo`, `GroupTypeUpload`, `GroupUploadInfo2` | Index groups of the symbol services |
 | `ReadRequest`, `WriteRequest`, `ReadWriteRequest`, `WriteControlRequest`, `AddNotificationRequest`, `TransMode` | Requests |
-| `ParseReadRequest`, `ParseWriteRequest`, `ParseReadWriteRequest`, `ParseWriteControlRequest`, `ParseAddNotificationRequest` | Their decoders |
+| `ParseReadRequest`, `ParseWriteRequest`, `ParseReadWriteRequest`, `ParseWriteControlRequest`, `ParseAddNotificationRequest`, `AddNotificationLen` | Their decoders |
 | `ParseHandle`, `AppendHandle` | Handles of symbols and notifications |
 | `ParseCounted`, `AppendCounted` | Data with its length in front, as in the answer to a Read |
 | `ReturnCode`, `SplitResult`, `AppendResult` | The return code at the start of every answer; a `ReturnCode` is an `error` |
 | `DeviceInfo`, `ParseDeviceInfo`, `DeviceState`, `ParseDeviceState`, `State` | Answers |
-| `ParseNotification`, `AppendNotification`, `Sample` | Notification streams |
+| `ParseNotification`, `Notification`, `Notification.Samples`, `AppendNotification`, `NotificationOverhead`, `Sample` | Notification streams, decoded one sample at a time |
 | `NotificationLength`, `NotificationLengthError`, `NotificationLengthError.Short` | A stream length that does not fit |
 | `Symbol`, `ParseSymbol`, `ParseSymbols` | Symbol tables |
 | `SymbolFlagPersistent`, `SymbolFlagBitValue`, `SymbolFlagReference`, `SymbolFlagTypeGUID`, `SymbolFlagReadOnly` | Flags of a symbol |

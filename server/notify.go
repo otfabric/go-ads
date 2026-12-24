@@ -23,7 +23,9 @@ type subscription struct {
 	reserved int64
 }
 
-const subscriptionOverhead = 128
+// subscriptionOverhead covers a subscription and the headers in front of its
+// last value.
+const subscriptionOverhead = 192
 
 // firstSample is the longest pause between the answer to a subscription, once
 // it is written, and the first sample. AdsLib drops a sample that arrives
@@ -51,6 +53,9 @@ func (c *conn) subscribe(h ams.Header, r adscodec.AddNotificationRequest) {
 	}
 	if code == adscodec.CodeOK && r.Mode != adscodec.TransCyclic && r.Mode != adscodec.TransOnChange {
 		code = adscodec.CodeTransModeNotSupported
+	}
+	if code == adscodec.CodeOK && uint64(reg.size)+adscodec.NotificationOverhead > uint64(c.s.cfg.limits.FrameData) {
+		code = adscodec.CodeInvalidSize // no frame can hold a sample
 	}
 	if code != adscodec.CodeOK {
 		c.answer(h, code, nil)
@@ -149,19 +154,24 @@ func (c *conn) sendDue(now time.Time) time.Duration {
 // is slow, the sample is put off to the next cycle, which sends the value of
 // that time.
 func (c *conn) sample(sub *subscription, now time.Time) {
-	value := c.s.table.appendTo(make([]byte, 0, sub.reg.size), sub.reg)
-	if !sub.cyclic && sub.last != nil && bytes.Equal(value, sub.last) {
-		return
-	}
-	data, err := adscodec.AppendNotification(nil, []adscodec.Sample{{Handle: sub.handle, Time: now, Data: value}})
-	reserved := int64(len(data))
-	if err != nil || !c.s.reserve(reserved) {
+	const before = ams.HeaderLen + adscodec.NotificationOverhead
+	reserved := before + int64(sub.reg.size)
+	if !c.s.reserve(reserved) {
 		c.s.stats.delayed.Add(1)
 		return
 	}
-	h := ams.Header{Target: sub.client, Source: c.s.addr, Command: adscodec.CmdNotification, StateFlags: adscodec.FlagCommand, Length: uint32(len(data))}
+	// The value is read into its place in the frame, and stays there as last.
+	frame := c.s.table.appendTo(make([]byte, before, reserved), sub.reg)
+	value := frame[before:]
+	if !sub.cyclic && sub.last != nil && bytes.Equal(value, sub.last) {
+		c.s.memory.Add(-reserved)
+		return
+	}
+	h := ams.Header{Target: sub.client, Source: c.s.addr, Command: adscodec.CmdNotification, StateFlags: adscodec.FlagCommand, Length: adscodec.NotificationOverhead + sub.reg.size}
+	// It cannot fail: subscribe has checked the size.
+	frame, _ = adscodec.AppendNotification(h.Append(frame[:0]), []adscodec.Sample{{Handle: sub.handle, Time: now, Data: value}})
 	select {
-	case c.out <- outFrame{b: append(h.Append(make([]byte, 0, ams.HeaderLen+len(data))), data...), reserved: reserved, notification: true}:
+	case c.out <- outFrame{b: frame, reserved: reserved, notification: true}:
 		sub.last = value
 		if c.ctx.Err() != nil {
 			c.drain()

@@ -23,7 +23,7 @@ func (c *Client) Device(addr ams.Addr) *Device { return &Device{c, addr} }
 // Addr returns the AMS address of the device.
 func (d *Device) Addr() ams.Addr { return d.addr }
 
-func (d *Device) do(ctx context.Context, op string, cmd uint16, data []byte, maxAnswer uint32) ([]byte, error) {
+func (d *Device) do(ctx context.Context, op string, cmd uint16, data payload, maxAnswer uint32) ([]byte, error) {
 	b, err := d.c.request(ctx, d.addr, cmd, data, maxAnswer, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", op, d.addr, err)
@@ -39,7 +39,7 @@ func (d *Device) invalid(op string, err error) error {
 
 // Info reads the name and version of the device.
 func (d *Device) Info(ctx context.Context) (adscodec.DeviceInfo, error) {
-	b, err := d.do(ctx, "read device info", adscodec.CmdReadDeviceInfo, nil, 20)
+	b, err := d.do(ctx, "read device info", adscodec.CmdReadDeviceInfo, raw(nil), 20)
 	if err != nil {
 		return adscodec.DeviceInfo{}, err
 	}
@@ -52,7 +52,7 @@ func (d *Device) Info(ctx context.Context) (adscodec.DeviceInfo, error) {
 
 // State reads the ADS state and the device state.
 func (d *Device) State(ctx context.Context) (adscodec.DeviceState, error) {
-	b, err := d.do(ctx, "read state", adscodec.CmdReadState, nil, 4)
+	b, err := d.do(ctx, "read state", adscodec.CmdReadState, raw(nil), 4)
 	if err != nil {
 		return adscodec.DeviceState{}, err
 	}
@@ -66,15 +66,12 @@ func (d *Device) State(ctx context.Context) (adscodec.DeviceState, error) {
 // WriteControl asks the device to change its ADS state, for example to stop a
 // PLC. It can stop a machine.
 func (d *Device) WriteControl(ctx context.Context, state adscodec.State, deviceState uint16, data []byte) error {
-	b, err := adscodec.WriteControlRequest{ADSState: state, DeviceState: deviceState, Data: data}.Append(nil)
-	if err != nil {
-		return err
-	}
-	return d.empty(ctx, "write control", adscodec.CmdWriteControl, b)
+	r := adscodec.WriteControlRequest{ADSState: state, DeviceState: deviceState, Data: data}
+	return d.empty(ctx, "write control", adscodec.CmdWriteControl, payload{8 + len(data), r.Append})
 }
 
 // empty is for commands whose answer has a return code only.
-func (d *Device) empty(ctx context.Context, op string, cmd uint16, data []byte) error {
+func (d *Device) empty(ctx context.Context, op string, cmd uint16, data payload) error {
 	_, err := d.do(ctx, op, cmd, data, 0)
 	return err
 }
@@ -86,7 +83,7 @@ func (d *Device) Read(ctx context.Context, group, offset uint32, length int) ([]
 	if err != nil {
 		return nil, err
 	}
-	b, err := d.do(ctx, "read", adscodec.CmdRead, adscodec.ReadRequest{Group: group, Offset: offset, Length: n}.Append(nil), n+4)
+	b, err := d.do(ctx, "read", adscodec.CmdRead, raw(adscodec.ReadRequest{Group: group, Offset: offset, Length: n}.Append(nil)), n+4)
 	if err != nil {
 		return nil, err
 	}
@@ -95,11 +92,8 @@ func (d *Device) Read(ctx context.Context, group, offset uint32, length int) ([]
 
 // Write writes data at an index group and offset.
 func (d *Device) Write(ctx context.Context, group, offset uint32, data []byte) error {
-	b, err := adscodec.WriteRequest{Group: group, Offset: offset, Data: data}.Append(nil)
-	if err != nil {
-		return err
-	}
-	return d.empty(ctx, "write", adscodec.CmdWrite, b)
+	r := adscodec.WriteRequest{Group: group, Offset: offset, Data: data}
+	return d.empty(ctx, "write", adscodec.CmdWrite, payload{12 + len(data), r.Append})
 }
 
 // ReadWrite writes data and reads at most length bytes in one command. Whether
@@ -109,11 +103,8 @@ func (d *Device) ReadWrite(ctx context.Context, group, offset uint32, length int
 	if err != nil {
 		return nil, err
 	}
-	b, err := adscodec.ReadWriteRequest{Group: group, Offset: offset, ReadLength: n, Data: data}.Append(nil)
-	if err != nil {
-		return nil, err
-	}
-	b, err = d.do(ctx, "read-write", adscodec.CmdReadWrite, b, n+4)
+	r := adscodec.ReadWriteRequest{Group: group, Offset: offset, ReadLength: n, Data: data}
+	b, err := d.do(ctx, "read-write", adscodec.CmdReadWrite, payload{16 + len(data), r.Append}, n+4)
 	if err != nil {
 		return nil, err
 	}

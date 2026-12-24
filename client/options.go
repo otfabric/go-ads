@@ -21,7 +21,7 @@ type Limits struct {
 	Subscriptions int // subscriptions of the client; 1024
 	Handles       int // open symbol handles; 4096
 	Symbols       int // entries of a symbol table; 1,000,000
-	Memory        int // bytes in every waiting answer and notification queue together; 64 MiB
+	Memory        int // bytes in requests, their answers, notification frames and queues together; 64 MiB
 }
 
 func (l Limits) withDefaults() (Limits, error) {

@@ -197,7 +197,7 @@ func TestBlockedWrite(t *testing.T) {
 		want(t, <-first, ErrOutcomeUnknown, ErrTimeout)
 		third := make(chan error)
 		go func() {
-			_, err := dev.c.request(context.WithoutCancel(t.Context()), plcAddr, 4, nil, 4, nil)
+			_, err := dev.c.request(context.WithoutCancel(t.Context()), plcAddr, 4, raw(nil), 4, nil)
 			third <- err
 		}()
 		<-third
@@ -650,6 +650,7 @@ func TestLoggerRate(t *testing.T) {
 		d.notify(1, 2, 3)
 		time.Sleep(time.Second)
 		d.notify(4)
+		synctest.Wait() // run closes the client next
 	})
 	if n := strings.Count(log.String(), "dropped: unmatched"); n != 2 || !strings.Contains(log.String(), "suppressed=2") {
 		t.Errorf("%d records:\n%s", n, &log)

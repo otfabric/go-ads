@@ -171,11 +171,14 @@ func (r AddNotificationRequest) Append(b []byte) ([]byte, error) {
 	return append(b, make([]byte, 16)...), nil
 }
 
+// AddNotificationLen is the length of an AddDeviceNotification request.
+const AddNotificationLen = 40
+
 // ParseAddNotificationRequest decodes an AddDeviceNotification request, which
 // has 40 bytes. With acceptShort, it also takes 24 bytes: the client of
 // Beckhoff's .NET packages leaves out the reserved ones at the end (observed).
 func ParseAddNotificationRequest(b []byte, acceptShort bool) (AddNotificationRequest, error) {
-	if len(b) != 40 && (len(b) != 24 || !acceptShort) {
+	if len(b) != AddNotificationLen && (len(b) != 24 || !acceptShort) {
 		return AddNotificationRequest{}, malformed("add notification request of %d bytes, want 40", len(b))
 	}
 	return AddNotificationRequest{

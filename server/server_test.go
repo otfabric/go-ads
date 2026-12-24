@@ -490,6 +490,74 @@ func TestLateChangeEvent(t *testing.T) {
 	})
 }
 
+// A change that a handler finishes after Close is reported too, and Done waits
+// for the report, though Close does not.
+func TestChangeEventAfterClose(t *testing.T) {
+	run(t, nil, func(t *testing.T, b *bench) {
+		gate := make(chan struct{})
+		_ = b.HandleChange(1, func(context.Context, server.Request) ([]byte, error) { <-gate; return nil, nil })
+		d := dial(t, b)
+		go func() { _ = d.Write(t.Context(), 1, 0, []byte{1}) }()
+		synctest.Wait()
+		_ = b.Close()
+		synctest.Wait()
+		if k := b.kinds(); !slices.Equal(k, []string{"ConnectionAccepted", "ConnectionClosed"}) {
+			t.Error(k)
+		}
+		close(gate)
+		<-b.Done()
+		if k := b.kinds(); len(k) != 3 || k[2] != "ChangeDone" || b.Stats().EventsDropped != 0 {
+			t.Error(k)
+		}
+	})
+}
+
+// A sample that no frame can hold is refused, not sent.
+func TestSampleLargerThanFrame(t *testing.T) {
+	limits := server.WithLimits(server.Limits{FrameData: 1000})
+	run(t, []server.Option{limits}, func(t *testing.T, b *bench) {
+		for _, name := range []string{"a", "b", "c"} {
+			if err := b.AddSymbol(server.Symbol{Name: name, Type: "BLOB", Size: 400}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d, got := dial(t, b), make(chan client.Sample, 9)
+		sub := func(n int) error {
+			_, err := d.Subscribe(t.Context(), client.SubscribeRequest{Group: server.SymbolGroup, Length: n}, func(s client.Sample) { got <- s })
+			return err
+		}
+		const most = 1000 - adscodec.NotificationOverhead
+		code(t, "too long", sub(most+1), adscodec.CodeInvalidSize)
+		if err := sub(most); err != nil {
+			t.Fatal(err)
+		}
+		if s := <-got; len(s.Data) != most {
+			t.Errorf("%d bytes", len(s.Data))
+		}
+		synctest.Wait()
+		if s := b.Stats(); s.Connections != 1 || s.Notifications != 1 {
+			t.Errorf("%+v", s)
+		}
+	})
+}
+
+// The memory of a sample is reserved before it is read; without room it waits.
+func TestSampleWithoutMemory(t *testing.T) {
+	run(t, []server.Option{server.WithLimits(server.Limits{Memory: 1000})}, func(t *testing.T, b *bench) {
+		if err := b.AddSymbol(server.Symbol{Name: "big", Type: "BLOB", Size: 500}); err != nil {
+			t.Fatal(err)
+		}
+		d := dial(t, b)
+		if _, err := d.Subscribe(t.Context(), client.SubscribeRequest{Group: server.SymbolGroup, Length: 500}, func(client.Sample) {}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		if s := b.Stats(); s.Delayed == 0 || s.Notifications != 0 || s.Connections != 1 {
+			t.Errorf("%+v", s)
+		}
+	})
+}
+
 func TestRoutes(t *testing.T) {
 	try := func(b *bench, from string, local ams.Addr) error {
 		c, err := client.Dial(context.Background(), "x", client.WithDialer(b.ln.Dialer(from)), client.WithLocalAddr(local))
@@ -578,7 +646,8 @@ func TestMalformedRequests(t *testing.T) {
 	run(t, nil, func(t *testing.T, b *bench) {
 		r := rawDial(t, b)
 		hostile := bytes.Repeat([]byte{0xFF}, 41)
-		for _, cmd := range []uint16{adscodec.CmdRead, adscodec.CmdWrite, adscodec.CmdReadWrite, adscodec.CmdWriteControl, adscodec.CmdAddNotification, adscodec.CmdDeleteNotification} {
+		for _, cmd := range []uint16{adscodec.CmdRead, adscodec.CmdWrite, adscodec.CmdReadWrite, adscodec.CmdWriteControl, adscodec.CmdAddNotification, adscodec.CmdDeleteNotification,
+			adscodec.CmdReadDeviceInfo, adscodec.CmdReadState} {
 			if err := r.send(cmd, 4, hostile); err != nil {
 				t.Fatal(err)
 			}
@@ -600,7 +669,7 @@ func TestMalformedRequests(t *testing.T) {
 		if c := r.code(); c != adscodec.CodeOK {
 			t.Error(c)
 		}
-		if s := b.Stats(); s.Malformed != 8 || s.Connections != 1 {
+		if s := b.Stats(); s.Malformed != 10 || s.Connections != 1 {
 			t.Errorf("%+v", s)
 		}
 		go func() { _, _ = r.net.Write(hostile) }()
@@ -668,6 +737,9 @@ func TestCompatibility(t *testing.T) {
 			_ = r.send(adscodec.CmdAddNotification, 4, short[:23])
 			if c := r.code(); c != adscodec.CodeInvalidSize {
 				t.Error(on, c)
+			}
+			if n := b.Stats().Compatibility; (n == 1) != on {
+				t.Errorf("%v: counted %d", on, n)
 			}
 		})
 	}

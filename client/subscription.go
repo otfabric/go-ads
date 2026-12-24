@@ -115,7 +115,7 @@ func (d *Device) Subscribe(ctx context.Context, r SubscribeRequest, handler func
 		return fail(fmt.Errorf("%w: %w: subscriptions", ErrNotSent, ErrLimit))
 	}
 	s := &Subscription{c: d.c, req: r, handler: handler, done: make(chan struct{}), wake: make(chan struct{}, 1)}
-	if _, err := d.c.request(ctx, d.addr, adscodec.CmdAddNotification, data, 4, s); err != nil {
+	if _, err := d.c.request(ctx, d.addr, adscodec.CmdAddNotification, raw(data), 4, s); err != nil {
 		d.c.releaseSubscription()
 		return fail(err)
 	}
@@ -193,6 +193,18 @@ func (s *Subscription) push(in adscodec.Sample) {
 	select {
 	case s.wake <- struct{}{}:
 	default:
+	}
+}
+
+// lost1 counts a sample that the client had no memory to read.
+func (s *Subscription) lost1() {
+	s.mu.Lock()
+	if !s.ended {
+		s.lose()
+	}
+	s.mu.Unlock()
+	if s.req.Overflow == FailOnOverflow {
+		s.stop(ErrOverflow)
 	}
 }
 
@@ -304,7 +316,7 @@ func (s *Subscription) stop(err error) {
 
 func (s *Subscription) delete(ctx context.Context) error {
 	d := Device{s.c, s.key.source}
-	return d.empty(ctx, "unsubscribe", adscodec.CmdDeleteNotification, adscodec.AppendHandle(nil, s.key.handle))
+	return d.empty(ctx, "unsubscribe", adscodec.CmdDeleteNotification, raw(adscodec.AppendHandle(nil, s.key.handle)))
 }
 
 // Unsubscribe ends the subscription and tells the device. Samples in the queue

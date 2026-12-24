@@ -5,6 +5,7 @@
 package events
 
 import (
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -16,6 +17,9 @@ type Queue[T any] struct {
 	fn      func(T)
 	ended   func()
 	dropped atomic.Uint64
+
+	mu      sync.Mutex
+	stopped bool
 }
 
 // New starts a queue of size values. ended is called once, after Stop and the
@@ -26,10 +30,16 @@ func New[T any](size int, fn func(T), ended func()) *Queue[T] {
 	return q
 }
 
-// Put adds v, or drops and counts it when the queue is full. A nil queue
-// ignores it.
+// Put adds v, or drops and counts it when the queue is full or stopped. A nil
+// queue ignores it.
 func (q *Queue[T]) Put(v T) {
 	if q == nil {
+		return
+	}
+	q.mu.Lock() // a value put before Stop is seen by run after it
+	defer q.mu.Unlock()
+	if q.stopped {
+		q.dropped.Add(1)
 		return
 	}
 	select {
@@ -51,6 +61,9 @@ func (q *Queue[T]) Dropped() uint64 {
 // once.
 func (q *Queue[T]) Stop() {
 	if q != nil {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		q.stopped = true
 		close(q.stop)
 	}
 }

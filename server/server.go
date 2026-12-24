@@ -47,7 +47,8 @@ type Server struct {
 
 	mu        sync.Mutex
 	closed    bool
-	running   int // goroutines, handlers included
+	running   int  // goroutines, handlers included
+	stopped   bool // the queue of events
 	nextConn  uint64
 	conns     map[*conn]struct{}
 	listeners map[net.Listener]struct{}
@@ -278,14 +279,25 @@ func (s *Server) goLocked(library bool, fn func()) {
 func (s *Server) goroutineEnded() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.running--; s.running == 0 && s.closed {
+	s.running--
+	if !s.closed {
+		return
+	}
+	// The queue of events outlives everything that may report one: a handler
+	// that returns after Close may have changed the device.
+	if s.events != nil && !s.stopped && s.running == 1 {
+		s.stopped = true
+		s.events.Stop()
+	}
+	if s.running == 0 {
 		close(s.done)
 	}
 }
 
 // Close stops listening and closes every connection. It does not wait for
 // handlers or the event function, so that they may call it; [Server.Done] and
-// [Server.Wait] do. What a handler returns after Close is dropped.
+// [Server.Wait] do. What a handler returns after Close is not sent, but still
+// reported as an event.
 //
 // Close is safe to call more than once and from multiple goroutines.
 func (s *Server) Close() error {
@@ -297,9 +309,7 @@ func (s *Server) Close() error {
 		for ln := range s.listeners {
 			_ = ln.Close()
 		}
-		if s.running == 0 {
-			close(s.done)
-		}
+		s.running++ // this call reports the end of the connections
 	}
 	conns := make([]*conn, 0, len(s.conns))
 	for c := range s.conns {
@@ -311,7 +321,7 @@ func (s *Server) Close() error {
 	}
 	s.wg.Wait()
 	if first {
-		s.events.Stop()
+		s.goroutineEnded()
 	}
 	return nil
 }
@@ -353,7 +363,8 @@ type Stats struct {
 	Requests      uint64 `json:"requests"`      // answered or being answered
 	Malformed     uint64 `json:"malformed"`     // frames that were refused, dropped or ended a connection
 	Notifications uint64 `json:"notifications"` // sent
-	Delayed       uint64 `json:"delayed"`       // notifications put off because the client was slow
+	Delayed       uint64 `json:"delayed"`       // notifications put off because the client was slow or memory was short
+	Compatibility uint64 `json:"compatibility"` // requests accepted because of [WithCompatibility]
 	HandlersBusy  uint64 `json:"handlersBusy"`  // requests refused because every handler slot was taken
 	HandlersLate  uint64 `json:"handlersLate"`  // handlers that returned after their request had ended
 	EventsDropped uint64 `json:"eventsDropped"`
@@ -363,7 +374,7 @@ type Stats struct {
 }
 
 type counters struct {
-	accepted, refused, requests, malformed, notifications, delayed, busy, late atomic.Uint64
+	accepted, refused, requests, malformed, notifications, delayed, compatibility, busy, late atomic.Uint64
 }
 
 // Stats returns the counters. They stay readable after Close.
@@ -373,7 +384,7 @@ func (s *Server) Stats() Stats {
 	s.mu.Unlock()
 	return Stats{
 		Accepted: s.stats.accepted.Load(), Refused: s.stats.refused.Load(), Requests: s.stats.requests.Load(), Malformed: s.stats.malformed.Load(),
-		Notifications: s.stats.notifications.Load(), Delayed: s.stats.delayed.Load(), HandlersBusy: s.stats.busy.Load(), HandlersLate: s.stats.late.Load(),
+		Notifications: s.stats.notifications.Load(), Delayed: s.stats.delayed.Load(), Compatibility: s.stats.compatibility.Load(), HandlersBusy: s.stats.busy.Load(), HandlersLate: s.stats.late.Load(),
 		EventsDropped: s.events.Dropped(), Connections: conns, Handlers: len(s.handlers), Memory: s.memory.Load(),
 	}
 }

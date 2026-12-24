@@ -2,7 +2,10 @@
 
 package adscodec
 
-import "time"
+import (
+	"iter"
+	"time"
+)
 
 // Sample is one value in a notification.
 type Sample struct {
@@ -22,6 +25,10 @@ func fromFiletime(ft uint64) time.Time {
 func toFiletime(t time.Time) uint64 {
 	return uint64(t.Unix()*1e7 + int64(t.Nanosecond()/100) + epochDelta)
 }
+
+// NotificationOverhead is the length of a notification with one sample, without
+// the data of the sample.
+const NotificationOverhead = 28
 
 // AppendNotification appends the data of a notification frame to b. Following
 // samples with an equal time share a stamp.
@@ -65,50 +72,72 @@ const (
 	LengthShort                           // 4 less: the stamp count is left out
 )
 
-// ParseNotification decodes the data of a notification frame. Data of the
-// samples refers to b.
+// Notification is the checked data of a notification frame.
+type Notification struct {
+	Length NotificationLength
+	stamps uint32
+	b      []byte // behind the stamp count
+}
+
+// ParseNotification checks the data of a notification frame. It allocates
+// nothing for the samples: [Notification.Samples] decodes them one by one.
 //
 // The stamps and samples must use up b exactly. The stream length must match
 // too, or the error is a [*NotificationLengthError]. With acceptShort, a
 // stream length that is exactly 4 too small is accepted and reported as
 // [LengthShort]: the .NET server of Beckhoff sends that.
-func ParseNotification(b []byte, acceptShort bool) ([]Sample, NotificationLength, error) {
+func ParseNotification(b []byte, acceptShort bool) (Notification, error) {
 	if len(b) < 8 {
-		return nil, 0, malformed("notification of %d bytes, want 8 or more", len(b))
+		return Notification{}, malformed("notification of %d bytes, want 8 or more", len(b))
 	}
-	length := LengthExact
+	n := Notification{stamps: le.Uint32(b[4:]), b: b[8:]}
 	switch got, want := uint64(le.Uint32(b)), uint64(len(b)-4); {
 	case got == want:
 	case got+4 == want && acceptShort:
-		length = LengthShort
+		n.Length = LengthShort
 	default:
-		return nil, 0, &NotificationLengthError{Announced: got, Present: want}
+		return Notification{}, &NotificationLengthError{Announced: got, Present: want}
 	}
-	stamps, rest := le.Uint32(b[4:]), b[8:]
-	var out []Sample
-	for ; stamps > 0; stamps-- {
+	if err := n.walk(func(Sample) bool { return true }); err != nil {
+		return Notification{}, err
+	}
+	return n, nil
+}
+
+// Samples returns the samples in order. Their Data refers to the bytes given
+// to [ParseNotification].
+func (n Notification) Samples() iter.Seq[Sample] {
+	return func(yield func(Sample) bool) { _ = n.walk(yield) } // checked before
+}
+
+// walk decodes until yield returns false.
+func (n Notification) walk(yield func(Sample) bool) error {
+	rest := n.b
+	for stamps := n.stamps; stamps > 0; stamps-- {
 		if len(rest) < 12 {
-			return nil, 0, malformed("notification ends in a stamp")
+			return malformed("notification ends in a stamp")
 		}
 		t, count := fromFiletime(le.Uint64(rest)), le.Uint32(rest[8:])
 		rest = rest[12:]
 		for ; count > 0; count-- {
 			if len(rest) < 8 {
-				return nil, 0, malformed("notification ends in a sample")
+				return malformed("notification ends in a sample")
 			}
-			handle, n := le.Uint32(rest), le.Uint32(rest[4:])
+			handle, size := le.Uint32(rest), le.Uint32(rest[4:])
 			rest = rest[8:]
-			if uint64(n) > uint64(len(rest)) {
-				return nil, 0, malformed("notification sample announces %d bytes, %d are left", n, len(rest))
+			if uint64(size) > uint64(len(rest)) {
+				return malformed("notification sample announces %d bytes, %d are left", size, len(rest))
 			}
-			out = append(out, Sample{Handle: handle, Time: t, Data: rest[:n:n]})
-			rest = rest[n:]
+			if !yield(Sample{Handle: handle, Time: t, Data: rest[:size:size]}) {
+				return nil
+			}
+			rest = rest[size:]
 		}
 	}
 	if len(rest) > 0 {
-		return nil, 0, malformed("notification has %d bytes after its last sample", len(rest))
+		return malformed("notification has %d bytes after its last sample", len(rest))
 	}
-	return out, length, nil
+	return nil
 }
 
 // NotificationLengthError reports a notification whose stream length differs

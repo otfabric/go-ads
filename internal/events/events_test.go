@@ -37,7 +37,8 @@ func TestQueue(t *testing.T) {
 		q.Put(5)
 		q.Stop()
 		<-ended
-		if !slices.Equal(got, []int{1, 5}) || q.Dropped() != 3 {
+		q.Put(6) // nobody would deliver it
+		if !slices.Equal(got, []int{1, 5}) || q.Dropped() != 4 {
 			t.Errorf("%v, %d dropped", got, q.Dropped())
 		}
 	})

@@ -4,8 +4,10 @@ package client
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"sync"
@@ -63,9 +65,14 @@ type call struct {
 	id        uint32
 	frame     []byte
 	maxAnswer uint32
-	started   atomic.Bool   // the writer may have sent some of it
+	reserved  int64         // of the memory limit
+	started   atomic.Bool   // the writer has claimed it, and may have sent some of it
 	sub       *Subscription // for an AddNotification request
 	result    chan result   // gets exactly one, unless the caller gave up
+
+	// Under the mutex of the client. The memory is free when the call is not
+	// pending and neither goroutine uses its buffers.
+	writing, reading, freed bool
 }
 
 type result struct {
@@ -191,11 +198,13 @@ func (c *Client) fail(err error) {
 	calls, subs := c.pending, c.subs
 	c.pending, c.subs = map[uint32]*call{}, map[subKey]*Subscription{}
 	close(c.dead)
+	for _, call := range calls {
+		c.free(call)
+	}
 	c.mu.Unlock()
 
 	_ = c.conn.Close()
 	for _, call := range calls {
-		c.memory.Add(-int64(call.maxAnswer))
 		call.result <- result{err: call.failed(err)}
 	}
 	for _, s := range subs {
@@ -256,9 +265,20 @@ func (c *Client) reserve(n int64) bool {
 	return true
 }
 
+// payload is the data of a request: its size, and a function that appends it.
+// It is encoded into the frame when the memory for that is reserved.
+type payload struct {
+	size   int
+	append func([]byte) ([]byte, error)
+}
+
+func raw(data []byte) payload {
+	return payload{len(data), func(b []byte) ([]byte, error) { return append(b, data...), nil }}
+}
+
 // request sends one request and waits for its answer, whose data after the
 // return code has at most maxAnswer bytes.
-func (c *Client) request(ctx context.Context, target ams.Addr, cmd uint16, data []byte, maxAnswer uint32, sub *Subscription) ([]byte, error) {
+func (c *Client) request(ctx context.Context, target ams.Addr, cmd uint16, data payload, maxAnswer uint32, sub *Subscription) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.timeout)
 	defer cancel()
 	notSent := func(err error) ([]byte, error) { return nil, fmt.Errorf("%w: %w", ErrNotSent, err) }
@@ -266,19 +286,24 @@ func (c *Client) request(ctx context.Context, target ams.Addr, cmd uint16, data 
 		return notSent(contextError(ctx))
 	}
 	limit := uint64(c.cfg.limits.FrameData)
-	if uint64(len(data)) > limit || uint64(maxAnswer)+4 > limit {
-		return notSent(fmt.Errorf("%w: %d bytes to send and %d to receive, a frame has %d", ErrLimit, len(data), maxAnswer, limit))
+	if uint64(data.size) > limit || uint64(maxAnswer)+4 > limit {
+		return notSent(fmt.Errorf("%w: %d bytes to send and %d to receive, a frame has %d", ErrLimit, data.size, maxAnswer, limit))
 	}
-	r := &call{target: target, cmd: cmd, maxAnswer: maxAnswer + 4, sub: sub, result: make(chan result, 1)}
-	if !c.reserve(int64(r.maxAnswer)) {
+	r := &call{target: target, cmd: cmd, maxAnswer: maxAnswer + 4, reserved: int64(maxAnswer) + 4 + ams.HeaderLen + int64(data.size), sub: sub, result: make(chan result, 1)}
+	if !c.reserve(r.reserved) {
 		return notSent(fmt.Errorf("%w: memory", ErrLimit))
 	}
-	if err := c.register(r); err != nil {
-		c.memory.Add(-int64(r.maxAnswer))
+	frame, err := data.append(make([]byte, ams.HeaderLen, ams.HeaderLen+data.size))
+	if err == nil {
+		err = c.register(r)
+	}
+	if err != nil {
+		c.memory.Add(-r.reserved)
 		return notSent(err)
 	}
-	h := ams.Header{Target: target, Source: c.local, Command: cmd, StateFlags: adscodec.FlagCommand, Length: uint32(len(data)), InvokeID: r.id}
-	r.frame = append(h.Append(make([]byte, 0, ams.HeaderLen+len(data))), data...)
+	h := ams.Header{Target: target, Source: c.local, Command: cmd, StateFlags: adscodec.FlagCommand, Length: uint32(data.size), InvokeID: r.id}
+	h.Append(frame[:0])
+	r.frame = frame
 
 	select {
 	case c.out <- r:
@@ -323,6 +348,36 @@ func (c *Client) register(r *call) error {
 	return nil
 }
 
+// claim gives r to the writer, unless its caller gave up. It and forget are
+// atomic together: a request that ended with [ErrNotSent] is never sent, and
+// one that may be sent ends with [ErrOutcomeUnknown].
+func (c *Client) claim(r *call) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pending[r.id] != r {
+		return false
+	}
+	r.writing = true
+	r.started.Store(true)
+	return true
+}
+
+func (c *Client) written(r *call) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r.writing = false
+	c.free(r)
+}
+
+// free gives back the memory of r when nothing uses it. c.mu is held.
+func (c *Client) free(r *call) {
+	if c.pending[r.id] == r || r.writing || r.reading || r.freed {
+		return
+	}
+	r.freed = true
+	c.memory.Add(-r.reserved)
+}
+
 // forget removes r and reports whether it was still waiting.
 func (c *Client) forget(r *call) bool {
 	c.mu.Lock()
@@ -331,7 +386,7 @@ func (c *Client) forget(r *call) bool {
 		return false
 	}
 	delete(c.pending, r.id)
-	c.memory.Add(-int64(r.maxAnswer))
+	c.free(r)
 	return true
 }
 
@@ -341,18 +396,29 @@ func (c *Client) write() {
 	for {
 		select {
 		case r := <-c.out:
-			r.started.Store(true)
-			n, err := c.conn.Write(r.frame)
-			if err != nil {
-				r.started.Store(n > 0)
+			if err := c.transmit(r); err != nil {
 				c.fail(fmt.Errorf("%w: %w", ErrConnectionLost, err))
 				return
 			}
-			c.stats.requests.Add(1)
 		case <-c.dead:
 			return
 		}
 	}
+}
+
+// transmit sends r, unless its caller gave up before.
+func (c *Client) transmit(r *call) error {
+	if !c.claim(r) {
+		return nil
+	}
+	defer c.written(r)
+	n, err := c.conn.Write(r.frame)
+	if err != nil {
+		r.started.Store(n > 0)
+		return err
+	}
+	c.stats.requests.Add(1)
+	return nil
 }
 
 func (c *Client) read() {
@@ -385,12 +451,17 @@ func (c *Client) frame(h ams.Header) error {
 		c.count(&c.stats.unmatched, "unmatched", errors.New("request sent to a client"))
 		return nil
 	}
+	c.stats.notifications.Add(1)
+	if !c.reserve(int64(h.Length)) {
+		c.loseFrame(h.Source)
+		return nil
+	}
+	defer c.memory.Add(-int64(h.Length))
 	body, err := c.conn.Body()
 	if err != nil {
 		return err
 	}
-	c.stats.notifications.Add(1)
-	samples, length, err := adscodec.ParseNotification(body, c.cfg.compatible&DotNetNotificationLength != 0)
+	n, err := adscodec.ParseNotification(body, c.cfg.compatible&DotNetNotificationLength != 0)
 	if err != nil {
 		var wrong *adscodec.NotificationLengthError
 		if errors.As(err, &wrong) && wrong.Short() {
@@ -399,30 +470,63 @@ func (c *Client) frame(h ams.Header) error {
 		c.count(&c.stats.malformed, "malformed", err)
 		return nil
 	}
-	if length == adscodec.LengthShort {
+	if n.Length == adscodec.LengthShort {
 		c.stats.compatibility.Add(1)
 	}
-	for _, s := range samples {
-		c.mu.Lock()
-		sub := c.subs[subKey{h.Source, s.Handle}]
-		c.mu.Unlock()
-		if sub == nil {
-			c.count(&c.stats.unmatched, "unmatched", errors.New("sample for an unknown notification handle"))
-			continue
+	for s := range n.Samples() {
+		if sub := c.subscription(h.Source, s.Handle); sub != nil {
+			sub.push(s)
 		}
-		sub.push(s)
 	}
 	return nil
+}
+
+func (c *Client) subscription(source ams.Addr, handle uint32) *Subscription {
+	c.mu.Lock()
+	sub := c.subs[subKey{source, handle}]
+	c.mu.Unlock()
+	if sub == nil {
+		c.count(&c.stats.unmatched, "unmatched", errors.New("sample for an unknown notification handle"))
+	}
+	return sub
+}
+
+// loseFrame reads over a notification that the memory limit has no room for.
+// It keeps nothing but counts each sample as lost for its subscription. What it
+// cannot read is left to the next frame, which finds a broken connection too.
+func (c *Client) loseFrame(source ams.Addr) {
+	var b [12]byte
+	le := binary.LittleEndian
+	next := func(n int) bool { _, err := io.ReadFull(c.conn, b[:n]); return err == nil }
+	if !next(8) {
+		return
+	}
+	for stamps := le.Uint32(b[4:]); stamps > 0 && next(12); stamps-- {
+		for count := le.Uint32(b[8:]); count > 0 && next(8); count-- {
+			handle, size := le.Uint32(b[:]), int64(le.Uint32(b[4:]))
+			if n, _ := io.CopyN(io.Discard, c.conn, size); n < size {
+				return
+			}
+			if sub := c.subscription(source, handle); sub != nil {
+				sub.lost1()
+			}
+		}
+	}
 }
 
 func (c *Client) answer(h ams.Header) error {
 	c.mu.Lock()
 	r := c.pending[h.InvokeID]
+	ours := r != nil && r.cmd == h.Command && r.target == h.Source && r.started.Load()
+	if ours {
+		r.reading = true
+	}
 	c.mu.Unlock()
-	if r == nil || r.cmd != h.Command || r.target != h.Source || !r.started.Load() {
+	if !ours {
 		c.count(&c.stats.unmatched, "unmatched", errors.New("answer without a request"))
 		return nil
 	}
+	defer c.wasRead(r)
 	var res result
 	switch {
 	case h.ErrorCode != 0: // the router or the device refused the frame itself
@@ -455,8 +559,18 @@ func (c *Client) answer(h ams.Header) error {
 		c.count(&c.stats.malformed, "malformed", res.err)
 	}
 	c.stats.answers.Add(1)
+	c.wasRead(r) // before the caller goes on
 	r.result <- res
 	return nil
+}
+
+// wasRead ends the use of r by the reader. The device has the request, or it
+// would not have answered, so the writer is done with it too.
+func (c *Client) wasRead(r *call) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r.reading, r.writing = false, false
+	c.free(r)
 }
 
 func (r *call) invalid(err error) error { return r.failed(fmt.Errorf("%w: %w", ErrInvalidAnswer, err)) }

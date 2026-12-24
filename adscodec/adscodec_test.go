@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -141,10 +142,47 @@ func TestReturnCode(t *testing.T) {
 // same with the published length.
 const oneSample = "01000000 0080e2f2cd01db01 01000000 07000000 02000000 0a00"
 
+func parseAll(b []byte, short bool) ([]Sample, NotificationLength, error) {
+	n, err := ParseNotification(b, short)
+	return slices.Collect(n.Samples()), n.Length, err
+}
+
+// A frame can hold very many empty samples: decoding them must not multiply
+// its memory.
+func TestNotificationAllocations(t *testing.T) {
+	t0 := time.Unix(1, 0)
+	in := make([]Sample, 10000)
+	for i := range in {
+		in[i].Time = t0
+	}
+	b, err := AppendNotification(nil, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	if n := testing.AllocsPerRun(10, func() {
+		n, err := ParseNotification(b, false)
+		if err != nil {
+			t.Error(err)
+		}
+		for range n.Samples() {
+			if count++; count%3 == 0 { // the caller may stop early
+				break
+			}
+		}
+	}); n > 3 {
+		t.Errorf("%v allocations", n)
+	}
+	one, err := AppendNotification(nil, in[:1])
+	if err != nil || len(one) != NotificationOverhead {
+		t.Errorf("%d bytes, %v", len(one), err)
+	}
+}
+
 func TestNotification(t *testing.T) {
 	exact, short := unhex(t, "1a000000"+oneSample), unhex(t, "16000000"+oneSample)
 	for _, accept := range []bool{false, true} {
-		got, length, err := ParseNotification(exact, accept)
+		got, length, err := parseAll(exact, accept)
 		if err != nil || length != LengthExact || len(got) != 1 || got[0].Handle != 7 || !bytes.Equal(got[0].Data, []byte{10, 0}) {
 			t.Fatalf("%+v %v %v", got, length, err)
 		}
@@ -152,19 +190,19 @@ func TestNotification(t *testing.T) {
 			t.Fatalf("%x, %v", again, err)
 		}
 	}
-	_, _, err := ParseNotification(short, false)
+	_, err := ParseNotification(short, false)
 	var le *NotificationLengthError
 	if !errors.As(err, &le) || !le.Short() || !errors.Is(err, ErrMalformed) {
 		t.Fatalf("strict: %v", err)
 	}
-	if got, length, err := ParseNotification(short, true); err != nil || length != LengthShort || len(got) != 1 {
+	if got, length, err := parseAll(short, true); err != nil || length != LengthShort || len(got) != 1 {
 		t.Fatalf("compatible: %+v %v %v", got, length, err)
 	}
 	// Only a difference of exactly 4 is accepted.
 	for _, first := range []byte{0x15, 0x17, 0x19, 0x1b, 0x1e} {
 		b := bytes.Clone(exact)
 		b[0] = first
-		if _, _, err := ParseNotification(b, true); !errors.Is(err, ErrMalformed) {
+		if _, err := ParseNotification(b, true); !errors.Is(err, ErrMalformed) {
 			t.Errorf("length %#x: %v", first, err)
 		}
 	}
@@ -181,7 +219,7 @@ func TestNotificationMalformed(t *testing.T) {
 		"hostile samples":    "10000000 01000000 0000000000000000 ffffffff",
 		"hostile sample len": "18000000 01000000 0000000000000000 01000000 07000000 ffffffff",
 	} {
-		if _, _, err := ParseNotification(unhex(t, s), true); !errors.Is(err, ErrMalformed) {
+		if _, err := ParseNotification(unhex(t, s), true); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -197,7 +235,7 @@ func TestNotificationStamps(t *testing.T) {
 	if b[4] != 2 {
 		t.Errorf("%d stamps, want 2", b[4])
 	}
-	if out, _, err := ParseNotification(b, false); err != nil || !reflect.DeepEqual(out, in) {
+	if out, _, err := parseAll(b, false); err != nil || !reflect.DeepEqual(out, in) {
 		t.Errorf("%+v, %v", out, err)
 	}
 	if got := fromFiletime(0).Year(); got != 1601 {
@@ -327,7 +365,7 @@ func FuzzParseNotification(f *testing.F) {
 	f.Add(unhex(f, "1a000000"+oneSample), false)
 	f.Add(unhex(f, "16000000"+oneSample), true)
 	f.Fuzz(func(t *testing.T, b []byte, short bool) {
-		samples, length, err := ParseNotification(b, short)
+		samples, length, err := parseAll(b, short)
 		if err != nil {
 			return
 		}

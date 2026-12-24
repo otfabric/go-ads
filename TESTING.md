@@ -35,7 +35,7 @@ Rows of the lifecycle and concurrency standards of otfabric/engineering. Long-li
 | L3 Close during a blocked read | `TestClose` | every test (`run`) |
 | L4 Close during a write | `TestBlockedWrite` | `TestSlowClient` |
 | L5 Close during a handshake | n/a: ADS has none. Dial is cancelled in `TestDialFails` | n/a |
-| L6 Cancel a pending request | `TestCancelAndLateAnswer` | n/a: the server sends no requests |
+| L6 Cancel a pending request | `TestCancelAndLateAnswer`, `TestCancelBetweenHandoverAndClaim`, `TestNotSentIsNeverSent` | n/a: the server sends no requests |
 | L7 Late answer | `TestCancelAndLateAnswer` | n/a |
 | L8 Answer after reconnect | n/a: no reconnection | n/a |
 | L9 Callback calls a method | `TestHandlers` | `TestReentrantAndRepeatedTimeouts` |
@@ -51,7 +51,7 @@ Rows of the lifecycle and concurrency standards of otfabric/engineering. Long-li
 | C4 Callback calls Close | `TestHandlers` | `TestCloseWithHandlers` |
 | C5 Every slot occupied | n/a: a subscription has its own goroutine | `TestHandlers` |
 | C6 Repeated timeouts | n/a: handlers have no time limit | `TestReentrantAndRepeatedTimeouts` |
-| C7 Late result | n/a: handlers return nothing | `TestHandlers`, `TestLateChangeEvent` |
+| C7 Late result | n/a: handlers return nothing | `TestHandlers`, `TestLateChangeEvent`, `TestChangeEventAfterClose` |
 | C8 Observer blocks or fails | `TestBlockedLogger` | `TestBlockedEvents` |
 | C9 Store fails after a commit | n/a: nothing is stored | n/a |
 | C10 Panic, `runtime.Goexit` | `TestHandlers` | `TestHandlers` |

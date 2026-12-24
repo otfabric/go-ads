@@ -5,7 +5,7 @@ package client
 import (
 	"context"
 	"fmt"
-	"sync/atomic"
+	"sync"
 
 	"github.com/otfabric/go-ads/adscodec"
 )
@@ -81,7 +81,11 @@ type Handle struct {
 	d      *Device
 	symbol adscodec.Symbol
 	handle uint32
-	closed atomic.Bool
+
+	mu     sync.Mutex
+	closed bool
+	active int           // operations that use the handle now
+	idle   chan struct{} // closed when active is 0 after Close; nil when Close need not wait
 }
 
 // Open gets a handle for a symbol.
@@ -129,26 +133,41 @@ func (c *Client) releaseHandle() {
 // Symbol returns the entry of the symbol, as it was when it was opened.
 func (h *Handle) Symbol() adscodec.Symbol { return h.symbol }
 
-func (h *Handle) check() error {
-	if h.closed.Load() {
-		return fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, ErrHandleClosed)
+// use starts an operation with the handle. Close releases the handle after
+// done: the device may give a released number to another symbol.
+func (h *Handle) use() (done func(), err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return nil, fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, ErrHandleClosed)
 	}
-	return nil
+	h.active++
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.active--; h.active == 0 && h.idle != nil {
+			close(h.idle)
+		}
+	}, nil
 }
 
 // Read reads the bytes of the symbol.
 func (h *Handle) Read(ctx context.Context) ([]byte, error) {
-	if err := h.check(); err != nil {
+	done, err := h.use()
+	if err != nil {
 		return nil, err
 	}
+	defer done()
 	return h.d.Read(ctx, adscodec.GroupValueByHandle, h.handle, int(h.symbol.Size))
 }
 
 // Write writes the bytes of the symbol.
 func (h *Handle) Write(ctx context.Context, data []byte) error {
-	if err := h.check(); err != nil {
+	done, err := h.use()
+	if err != nil {
 		return err
 	}
+	defer done()
 	return h.d.Write(ctx, adscodec.GroupValueByHandle, h.handle, data)
 }
 
@@ -177,21 +196,41 @@ func (h *Handle) WriteValue(ctx context.Context, v any) error {
 // and Length of the request are set by the handle. The subscription ends on
 // its own, not with Close of the handle.
 func (h *Handle) Subscribe(ctx context.Context, r SubscribeRequest, handler func(Sample)) (*Subscription, error) {
-	if err := h.check(); err != nil {
+	done, err := h.use()
+	if err != nil {
 		return nil, err
 	}
+	defer done()
 	r.Group, r.Offset, r.Length = adscodec.GroupValueByHandle, h.handle, int(h.symbol.Size)
 	return h.d.Subscribe(ctx, r, handler)
 }
 
 // Close releases the handle on the device. The handle cannot be used after
-// that, whatever the result. Close is safe to call more than once and from
-// multiple goroutines; only the first call sends something.
+// that, whatever the result. Operations that already use it go on, and Close
+// waits for them first: when ctx ends before they do, Close fails with
+// [ErrNotSent] and the device keeps the handle.
+//
+// Close is safe to call more than once and from multiple goroutines; only the
+// first call sends something.
 func (h *Handle) Close(ctx context.Context) error {
-	if h.closed.Swap(true) {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
 		return nil
 	}
-	h.d.c.releaseHandle()
+	h.closed = true
+	var idle chan struct{}
+	if h.active > 0 {
+		idle = make(chan struct{})
+		h.idle = idle
+	}
+	h.mu.Unlock()
+	defer h.d.c.releaseHandle()
+	if idle != nil {
+		if err := wait(ctx, idle); err != nil {
+			return fmt.Errorf("close symbol %q: %w: %w", h.symbol.Name, ErrNotSent, err)
+		}
+	}
 	return h.d.Write(ctx, adscodec.GroupReleaseHandle, 0, adscodec.AppendHandle(nil, h.handle))
 }
 

@@ -14,7 +14,7 @@ type Stats struct {
 	Requests      uint64 `json:"requests"`      // sent
 	Answers       uint64 `json:"answers"`       // delivered to a request, errors included
 	Notifications uint64 `json:"notifications"` // frames received
-	SamplesLost   uint64 `json:"samplesLost"`   // by full notification queues
+	SamplesLost   uint64 `json:"samplesLost"`   // by full notification queues or the memory limit
 	Malformed     uint64 `json:"malformed"`     // frames that were dropped or ended the connection
 	Unmatched     uint64 `json:"unmatched"`     // late answers, and samples and frames nobody waits for
 	Compatibility uint64 `json:"compatibility"` // frames accepted because of [WithCompatibility]

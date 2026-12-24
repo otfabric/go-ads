@@ -19,7 +19,7 @@ go-ads/
 
 ## Client
 
-One goroutine reads frames and one writes them. A request registers its invoke ID, queues its frame and waits for the answer, its context or the end of the connection. Whether the writer had taken the frame decides between `ErrNotSent` and `ErrOutcomeUnknown`.
+One goroutine reads frames and one writes them. A request registers its invoke ID, queues its frame and waits for the answer, its context or the end of the connection. The writer claims a request under the same lock that a caller takes to give up. So a request that ended with `ErrNotSent` is never sent, and one that the writer has claimed ends with `ErrOutcomeUnknown`.
 
 Every subscription has a goroutine that calls its handler, and a queue bounded in samples and bytes. The reader never waits for a handler or the logger.
 
@@ -31,4 +31,6 @@ All writes of clients to symbols go through one function, which checks every sym
 
 ## Memory
 
-Lengths are checked against the limits before anything is allocated. Requests, answers, queued samples and subscriptions are counted against one limit for each client or server.
+Lengths are checked against the limits before anything is allocated. Requests, answers, notifications, queued samples and subscriptions are counted against one limit for each client or server, `Limits.Memory`, before their buffers are allocated. Samples are decoded one by one from the frame. A client without room for a notification reads over it and counts its samples as lost.
+
+Not counted are fixed parts, such as the queues of answers without data (32 for each connection of a server), and what a call returns to the application, such as a decoded symbol table (bounded by `Limits.Symbols`).

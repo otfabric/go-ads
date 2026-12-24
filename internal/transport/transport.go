@@ -29,6 +29,9 @@ type Conn interface {
 	// Body reads the data of the frame of the last Next into a buffer of its
 	// own, which the caller owns.
 	Body() ([]byte, error)
+	// Read reads the next part of that data into p, for a caller that does
+	// not want to keep it. It returns io.EOF behind the last byte.
+	Read(p []byte) (int, error)
 	// Write sends one frame, header included. It does not keep it. With an
 	// error, n says how many bytes may have left.
 	Write(frame []byte) (n int, err error)
@@ -104,6 +107,16 @@ func (t *TCP) Body() ([]byte, error) {
 	}
 	t.left = 0
 	return b, nil
+}
+
+// Read implements [Conn].
+func (t *TCP) Read(p []byte) (int, error) {
+	if t.left == 0 {
+		return 0, io.EOF
+	}
+	n, err := t.r.Read(p[:min(uint64(len(p)), uint64(t.left))])
+	t.left -= uint32(n)
+	return n, truncated(err)
 }
 
 // truncated turns the end of the stream inside a frame into an error.
