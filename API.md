@@ -1,6 +1,6 @@
 # API
 
-The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.com/otfabric/go-ads). Nothing is released, so everything here may change.
+The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.com/otfabric/go-ads). Until v1.0.0 a minor version may change it; [RELEASE.md](RELEASE.md) says how to migrate.
 
 ## Package `client`
 

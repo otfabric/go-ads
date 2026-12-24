@@ -4,6 +4,8 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.1.0
 
+**Date:** 2026-12-24
+
 The first release: an ADS client and an ADS server over TCP, in pure Go without dependencies.
 
 ### Added
@@ -16,11 +18,11 @@ The first release: an ADS client and an ADS server over TCP, in pure Go without 
 
 ### Verification
 
-- Tested against Beckhoff's .NET packages 8.0.123 (client and server) and the clients of AdsLib v113.0.33, ads 0.4.4 (Rust) and ads-client 2.2.0: [INTEROPERABILITY.md](INTEROPERABILITY.md).
+- Tested against Beckhoff's .NET packages 8.0.123 (client and server) and the clients of AdsLib v113.0.33, ads 0.4.4 (Rust) and ads-client 2.2.0: [INTEROPERABILITY.md](https://github.com/otfabric/go-ads/blob/v0.1.0/INTEROPERABILITY.md).
 - Not tested against a TwinCAT runtime or a Beckhoff device.
 
 ### Known limitations
 
-- No structures, arrays or sum commands, no reconnection, no discovery, no ADS over MQTT and no Secure ADS: [LIMITATIONS.md](LIMITATIONS.md).
+- No structures, arrays or sum commands, no reconnection, no discovery, no ADS over MQTT and no Secure ADS: [LIMITATIONS.md](https://github.com/otfabric/go-ads/blob/v0.1.0/LIMITATIONS.md).
 
 ---
