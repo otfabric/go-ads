@@ -31,6 +31,7 @@ fmt.Println(addr.NetID, addr.Port) // 192.0.2.1.1.1 851
 | [LIMITATIONS.md](LIMITATIONS.md) | What is missing or unverified |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Planned releases |
 | [docs/STANDARDS.md](docs/STANDARDS.md) | Sources of the wire format |
+| [docs/adr/](docs/adr/README.md) | Architecture decisions, all proposed so far |
 | [TESTING.md](TESTING.md) | How to test |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 | [SECURITY.md](SECURITY.md) | Reporting a vulnerability |

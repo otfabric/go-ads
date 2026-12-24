@@ -15,6 +15,7 @@ This repository follows **otfabric/engineering policy 1.11**, profile **protocol
 | Wire behaviour | docs/STANDARDS.md and the sources it names |
 | What is missing or unverified | LIMITATIONS.md |
 | What comes next | docs/ROADMAP.md |
+| Design decisions | docs/adr/; do not build on a record that is only proposed |
 | How to test | TESTING.md |
 
 ## Hard rules
