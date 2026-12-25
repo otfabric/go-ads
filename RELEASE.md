@@ -7,11 +7,15 @@ Each release gets a section here before it is made. The Release workflow publish
 **Date:** 2026-12-25
 **Previous release:** v0.1.0
 
-Sum commands, device discovery and route management. The API only grew: nothing of v0.1.0 changed or went away.
+Sum commands, device discovery and route management.
+
+**Migration from v0.1.0:** none. The API only grew, and code for v0.1.0 compiles as it is.
 
 ### Added
 
-- **Sum commands** in `client` and `server`: `Device.SumRead`, `SumWrite` and `SumReadWrite` do several operations in one request (0xF080, 0xF081, 0xF082), with a result for each item. `Limits.SumItems` bounds them.
+- **Sum commands** in `client` and `server`: `Device.SumRead`, `SumWrite` and `SumReadWrite` do several operations in one request, with a result for each item. `Limits.SumItems` bounds them.
+  - Supported: sum read (0xF080), sum write (0xF081) and sum read-write (0xF082).
+  - Not supported: 0xF083 to 0xF086, the reads with a length for each item and the notifications. The server refuses them with 0x701.
 - **`discovery`**, a new package for UDP port 48899: `Identify` asks one device who it is, `Search` a network, and `AddRoute` adds a route with a user name and password. `Responder` is the device's side.
 - **The route table over ADS** in `client`: `Device.Routes`, `AddRoute` and `RemoveRoute`. They need a route to the device, and send no password.
 - **`adscodec`**: the wire format of all of these, with fuzz targets.
@@ -23,7 +27,7 @@ Sum commands, device discovery and route management. The API only grew: nothing 
 ### Behaviour to know about
 
 - The server now answers the three sum commands. v0.1.0 refused them with 0x701.
-- A sum write is not atomic: an item that fails does not undo the others.
+- A sum write is not atomic and can succeed in part: an item that fails does not undo the others. Check the result of every item, not only the error of the call.
 - Devices were seen to answer a wrong password with a message that is not valid. `discovery.AddRoute` then returns `ErrOutcomeUnknown` with `ErrInvalidAnswer`: whether the route was added is not known.
 
 ### Verification
