@@ -12,7 +12,8 @@ import (
 // come together: one that says what happened, and [ErrNotSent] or
 // [ErrOutcomeUnknown].
 var (
-	// ErrNotSent reports that no byte of the request was sent.
+	// ErrNotSent reports that no byte of the request was sent. For a write of a
+	// symbol that is the write itself, not the requests that prepare it.
 	ErrNotSent = errors.New("ads: request not sent")
 	// ErrOutcomeUnknown reports that some of the request was sent and no valid
 	// answer arrived: the device may have carried it out.
@@ -37,6 +38,10 @@ var (
 	ErrHandler = errors.New("ads: notification handler failed")
 	// ErrHandleClosed reports use of a symbol handle after its Close.
 	ErrHandleClosed = errors.New("ads: symbol handle closed")
+	// ErrStaleTypes reports a type table that is not that of the program the
+	// device runs now, or that comes from another device or client. Read it
+	// again with [Device.Types].
+	ErrStaleTypes = errors.New("ads: stale type table")
 )
 
 func contextError(ctx context.Context) error {
@@ -46,3 +51,23 @@ func contextError(ctx context.Context) error {
 	}
 	return err
 }
+
+// notWritten is the error of a write that ended before the request that would
+// have changed the device. A request before it may have failed with
+// [ErrOutcomeUnknown]. That is about the request, not about the write, so it is
+// hidden: the write matches [ErrNotSent] only, and every other cause.
+type notWritten struct {
+	symbol, stage string
+	err           error
+}
+
+func (e *notWritten) Error() string {
+	return fmt.Sprintf("write symbol %q: %v: failed to %s before it: %v", e.symbol, ErrNotSent, e.stage, e.err)
+}
+
+// Is and As stand in for Unwrap, which would show ErrOutcomeUnknown.
+func (e *notWritten) Is(target error) bool {
+	return target == ErrNotSent || target != ErrOutcomeUnknown && errors.Is(e.err, target)
+}
+
+func (e *notWritten) As(target any) bool { return errors.As(e.err, target) }

@@ -13,6 +13,15 @@
 //	plc := c.Device(ams.Addr{NetID: netID, Port: 851})
 //	v, err := plc.ReadValue(ctx, "Main.counter")
 //
+// [Device.ReadValue] converts elementary types and strings. Structures, arrays
+// and enumerations need the type table of the device:
+//
+//	types, err := plc.Types(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	v, err := plc.ReadTyped(ctx, types, "Main.motor") // map[string]any
+//
 // # One connection for each router
 //
 // An AMS router keeps one connection for each IP address. A second client, or

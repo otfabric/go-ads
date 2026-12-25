@@ -20,6 +20,9 @@ No TwinCAT runtime and no Beckhoff device was tested.
 |---|---|
 | Device information, state | Works |
 | Symbol table; handles; reads by handle and by address | Works for 15 symbols: BOOL, BYTE, integers, REAL, LREAL, STRING, WSTRING |
+| Type table | Works: 16 types |
+| A structure, an array, an enumeration and an alias | Read; the first three also written and read back |
+| Parts by name: `Main.struct1.count`, `Main.array1[1]` | Works |
 | Writes by name and by address | Works |
 | Unknown symbol | `CodeSymbolNotFound` |
 | Notifications | Works with `client.WithCompatibility(client.DotNetNotificationLength)`. Without it they are dropped and counted, and the connection stays open |
@@ -55,7 +58,9 @@ The route table over ADS was not tested against another implementation.
 | Beckhoff .NET | Information, state, symbol table, reads, writes, value conversion, notifications | Notifications need `server.WithCompatibility(server.DotNetAddNotification)` |
 | AdsLib | What the adapter offers: information, state, symbol table, reads, writes, notifications | |
 | ads (Rust) | What the adapter offers | |
-| ads-client | What the adapter offers, except value conversion | Value conversion: it asks for data type descriptions, which the server does not have |
+| ads-client | What the adapter offers | |
+
+Value conversion covers every symbol of the fixture: elementary types, strings, a structure, an array, an enumeration and an alias. ads-client uses the type table of the server for it. The .NET client also asks for the parts of the structure and the array by name.
 
 Sum commands, each with items that succeed and items that fail:
 

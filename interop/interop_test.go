@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -280,13 +281,20 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		types, err := d.Types(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name, ok := types.EnumName("E_Color", 3); !ok || name != "Green" {
+			t.Errorf("E_Color 3 is %q", name)
+		}
 		listed := map[string]adscodec.Symbol{}
 		for _, s := range symbols {
 			listed[strings.ToLower(s.Name)] = s
 		}
 		for _, s := range f.Symbols {
 			t.Run(s.Name, func(t *testing.T) {
-				want, err := s.Data()
+				want, err := f.Data(s)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -301,9 +309,15 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 				if got, err := h.Read(ctx); err != nil || !bytes.Equal(got, want) {
 					t.Errorf("by handle %x, %v; want %x", got, err, want)
 				}
-				value, err := h.ReadValue(ctx)
-				if again, err2 := adscodec.EncodeValue(s.Type, value); err != nil || err2 != nil || !bytes.Equal(again, want) {
-					t.Errorf("value %v, %v, %v", value, err, err2)
+				if value, err := h.ReadTyped(ctx, types); err != nil || !reflect.DeepEqual(value, s.Value) {
+					t.Errorf("value %#v, %v; want %#v", value, err, s.Value)
+				}
+				if _, err := adscodec.SizeOf(s.Type); err == nil {
+					if value, err := h.ReadValue(ctx); err != nil || value != s.Value {
+						t.Errorf("value %v, %v", value, err)
+					}
+				} else if _, err := h.ReadValue(ctx); !errors.Is(err, adscodec.ErrUnsupportedType) {
+					t.Error(err)
 				}
 				if got, err := d.Read(ctx, entry.Group, entry.Offset, len(want)); err != nil || !bytes.Equal(got, want) {
 					t.Errorf("by address %x, %v; want %x", got, err, want)
@@ -324,6 +338,32 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 		}
 		if got, err := d.ReadValue(ctx, "Main.scratchString"); err != nil || got != "caf\u00e9" {
 			t.Error(got, err)
+		}
+		// Structures, arrays and enumerations are written and read back.
+		for name, v := range map[string]any{
+			"Main.struct1": map[string]any{"flag": false, "count": int64(-5), "ratio": 0.5}, "Main.array1": []any{int64(5), int64(4), int64(3), int64(2), int64(-1)}, "Main.enum1": int64(2),
+		} {
+			before, err := d.ReadTyped(ctx, types, name)
+			if err != nil {
+				t.Error(err)
+			}
+			for _, v := range []any{v, before} {
+				if err := d.WriteTyped(ctx, types, name, v); err != nil {
+					t.Error(err)
+				}
+				if got, err := d.ReadTyped(ctx, types, name); err != nil || !reflect.DeepEqual(got, v) {
+					t.Errorf("%s: %v, %v; want %v", name, got, err, v)
+				}
+			}
+		}
+		if err := types.Check(ctx); err != nil {
+			t.Error(err)
+		}
+		// Parts of a structure and an array have names of their own.
+		for name, want := range map[string]int64{"Main.struct1.count": 77, "Main.array1[1]": -2} {
+			if v, err := d.ReadValue(ctx, name); err != nil || v != want {
+				t.Errorf("%s: %v, %v", name, v, err)
+			}
 		}
 		e := listed["main.scratchdint"]
 		if err := d.Write(ctx, e.Group, e.Offset, []byte{1, 2, 3, 4}); err != nil {
@@ -435,7 +475,7 @@ func testSum(t *testing.T, net string, f Fixture, target ams.Addr) {
 			if strings.HasPrefix(strings.ToUpper(s.Type), "WSTRING") {
 				continue // the server does not have it
 			}
-			data, err := s.Data()
+			data, err := f.Data(s)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -594,7 +634,7 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 			offset, scratch := 0, 0
 			var list []listed
 			for _, s := range f.Symbols {
-				data, err := s.Data()
+				data, err := f.Data(s)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -607,12 +647,7 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 					if s.Name == "Main.lreal1" {
 						check("read-raw", hexData, "--index-group", fmt.Sprint(server.SymbolGroup), "--index-offset", fmt.Sprint(offset), "--length", fmt.Sprint(len(data)))
 					}
-					value, _ := json.Marshal(s.Value)
-					if adapter == "ads-client" { // it reads the description of every type, see LIMITATIONS.md
-						refused("read-value", adscodec.CodeInvalidIndexGroup, "--symbol", s.Name)
-					} else {
-						check("read-value", fmt.Sprintf(`{"value":%s}`, value), "--symbol", s.Name)
-					}
+					check("read-value", fmt.Sprintf(`{"value":%s}`, s.JSON), "--symbol", s.Name)
 				}
 				offset += len(data)
 			}
@@ -637,7 +672,7 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 				group, now := server.SymbolGroup, fmt.Sprintf("0a0b0c%02x", i)
 				check("sum-write", `{"items":[{"adsError":0},{"adsError":1794},{"adsError":1796}]}`, "--items", fmt.Sprintf("%d:%d:%s,1:0:0000,%d:0:01", group, scratch, now, group))
 				check("read", fmt.Sprintf(`{"data":%q}`, now), "--symbol", "Main.scratchDint", "--length", "4")
-				first, err := f.Symbols[0].Data()
+				first, err := f.Data(f.Symbols[0])
 				if err != nil {
 					t.Fatal(err)
 				}

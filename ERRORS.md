@@ -25,6 +25,7 @@ The reason comes with the first two:
 | `client.ErrInvalidAnswer` | The answer does not fit the request, or cannot be decoded |
 | `client.ErrLimit` | A limit of the client was reached |
 | `client.ErrHandleClosed` | The symbol handle was closed |
+| `client.ErrStaleTypes` | The type table is from another device or client, or the program has changed: read it again. `WriteTyped` returns it with `client.ErrNotSent`; `Types` and `Types.Check` return it alone, as they change nothing |
 
 `Subscription.Err` also gives:
 
@@ -32,6 +33,8 @@ The reason comes with the first two:
 |---|---|
 | `client.ErrOverflow` | its queue was full, with `FailOnOverflow` |
 | `client.ErrHandler` | its handler panicked or called `runtime.Goexit` |
+
+`ReadTyped` and `WriteTyped` also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched. `WriteTyped` makes requests before the write, to open the symbol and to check the types. When one of those fails, nothing was written: the error matches `client.ErrNotSent` and the cause, such as `client.ErrTimeout` or an `adscodec.ReturnCode`, but never `client.ErrOutcomeUnknown`. Its text says which step failed. `Device.WriteValue` does the same when it cannot open the symbol. So for a write, look at `ErrNotSent` before the return code.
 
 ## Discovery
 
@@ -52,6 +55,7 @@ A route handler answers with the `adscodec.ReturnCode` that its error wraps, and
 |---|---|
 | `server.ErrClosed` | `Serve` or `ListenAndServe` ended because of `Close`, or was called after it |
 | `server.ErrSymbol` | A symbol cannot be added, does not exist, or has another size |
+| `server.ErrType` | A type cannot be added; none of the call was |
 
 A `Handler` that returns an `adscodec.ReturnCode`, wrapped or not, sends it to the client. Any other error becomes `adscodec.CodeDeviceError`: its text stays in the server.
 
@@ -60,8 +64,9 @@ A `Handler` that returns an `adscodec.ReturnCode`, wrapped or not, sends it to t
 | Error | Returned when |
 |---|---|
 | `adscodec.ErrMalformed` | The data does not have the layout it should have |
-| `adscodec.ErrUnsupportedType` | The type is not an elementary type or string |
-| `adscodec.ErrValue` | The value does not fit the type |
+| `adscodec.ErrUnsupportedType` | The type cannot be converted: it is not described, or `Types.Encode` cannot write it safely |
+| `adscodec.ErrValue` | The value does not fit the type, or a member or an element is missing |
+| `adscodec.ErrTypeLimit` | Types nest too deeply, or a value has too many parts; `Device.Types` returns it with `client.ErrLimit` |
 | `ams.ErrInvalidAddress` | The text is not a canonical AMS NetID or `<NetID>:<port>` address |
 | `ams.ErrShortHeader` | Fewer than `ams.HeaderLen` bytes were given |
 

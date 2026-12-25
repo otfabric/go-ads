@@ -8,6 +8,7 @@ Every wire field is taken from a published Beckhoff page, or marked here as obse
 | AMS/TCP header (6 bytes), ADS commands | [TwinCAT ADS/AMS specification](https://infosys.beckhoff.com/content/1033/tcadscommon/12440276875.html), [BC9xx0 ADS protocol](https://infosys.beckhoff.com/content/1033/bc9xx0/2802214411.html) | Implemented in `internal/transport` and `adscodec` |
 | Return codes | [ADS return codes](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html) | Implemented in `adscodec`, those the module uses or a device commonly returns |
 | Index groups 0xF003 to 0xF00F, symbol entries | `AdsDef.h` of [Beckhoff/ADS](https://github.com/Beckhoff/ADS) | Implemented in `adscodec` |
+| Type table (0xF00E), one type by name (0xF011) | `AdsDef.h` has the number 0xF00E only. The layout is observed, see [Data types](#data-types) | Implemented in `adscodec` |
 | Sum commands 0xF080, 0xF081, 0xF082; at most 500 items | [Specification of the ADS system services](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/117463563.html), `AdsDef.h` | Implemented in `adscodec`; see [Sum commands](#sum-commands) |
 | Discovery, and a route with a password (UDP 48899) | The code of Beckhoff's [AdsLib v113.0.33](https://github.com/Beckhoff/ADS/blob/77953d58f2690436e82db9954e2e55878c5edaa4/AdsLib/AdsLib.cpp); no page describes the layout. The port and the broadcast search are in [Secure ADS](https://infosys.beckhoff.com/content/1033/secure_ads/6917981195.html) | Implemented in `adscodec` and `discovery`; see [Discovery and routes](#discovery-and-routes) |
 | Route table over ADS (AMS port 10000, index groups 801 to 803) | Observed in open-source implementations. Beckhoff documents function blocks for it ([FB_EnumRouteEntry](https://infosys.beckhoff.com/content/1033/tcplclib_tc2_utilities/34984075.html), [FB_AddRouteEntry](https://infosys.beckhoff.com/content/1033/tcplclib_tc2_utilities/34973323.html), [FB_RemoveRouteEntry](https://infosys.beckhoff.com/content/1033/tcplclib_tc2_utilities/35020939.html)), not the layout | Implemented in `adscodec` and `client`; see [Discovery and routes](#discovery-and-routes) |
@@ -26,6 +27,24 @@ What the published pages leave open, and what this module does:
 | 0xF083 | The page shows only return codes in front of the data. ads-rs sends and expects a length behind each, and [go-ads of RuneRoven](https://github.com/RuneRoven/go-ads/blob/ee6f3a5741a1d0be88e6045dc3a90f2f2612356d/docs/PROTOCOL.md) reports the same for TwinCAT 2 and 3 | Not implemented; refused with 0x701 |
 | 0xF084, 0xF085, 0xF086 | The page and `AdsDef.h` differ | Not implemented; refused with 0x701 |
 | A sum command as an item of another | Not published | Refused with 0x701, for that item |
+
+## Data types
+
+No published page describes an entry of the type table. The layout comes from the [protocol description of PLC4X](https://github.com/apache/plc4x/blob/bc5a0093a9a1b38bb4a3bdda570899aa814c66b8/protocols/ads/src/main/resources/protocols/ads/ads.mspec), [ads-client](https://github.com/jisotalo/ads-client) 2.2.0 and [ads-rs](https://github.com/birkenfeld/ads-rs/blob/98cfd02fd935b51778fbc4b576d7e4aeca885297/src/symbol.rs). It was checked with two tables: one that PLC4X recorded from TwinCAT 3.1.4026, and that of Beckhoff's .NET server.
+
+| Element | Source | Here |
+|---|---|---|
+| The 42 bytes in front, name, type, comment, dimensions, members | All three implementations, both tables | Implemented |
+| GUID, copy mask, methods, attributes, enumeration values, behind the members and each with a flag | PLC4X and ads-client | Read over, except the enumeration values. When this part is not as expected, the entry has no enumeration values and is used without them |
+| Index group 0xF011 | ads-client; the .NET server answers it | The server answers it. The client reads the whole table |
+| Version of an entry | Only 1 was seen | Any other is refused |
+| Pointers and references | In the recorded table their names start with `POINTER TO` and `REFERENCE TO`. `PVOID` is a pointer too ([Special data types](https://infosys.beckhoff.com/content/1033/tc3_plc_intro/2529448075.html), [ADR](https://infosys.beckhoff.com/content/1033/tc3_plc_intro/2529015179.html)), which its entry does not show. The flag for references is not used: the .NET server sets it for enumerations and aliases | Recognised by the name |
+| A bit member | Flag 0x20; offset and size count bits | Read as BOOL, single bits only |
+| The hidden address at the start of a function block | In the recorded table, a function block without members has 8 bytes | A structure with unexplained bytes is not written |
+| A member without bytes in the structure (properties, static variables) | Offset 0xFFFFFFFF or flag 0x20000 | Left out |
+| Symbol version (0xF008), one byte | The number is in `AdsDef.h`. ads-client watches it to notice a changed program; the .NET server answers it | Read before and after the type table, and before a typed write |
+| Methods of a type | A flag announces them | A type with methods is not written |
+| Index of an element in a name: `a[1,2]` | Element names in the .NET packages, for one dimension; IEC 61131-3 for more | The server finds `a[1,2]`, and not `a[1][2]` for an array with two dimensions |
 
 ## Discovery and routes
 

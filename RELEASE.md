@@ -2,6 +2,45 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.3.0
+
+**Date:** 2026-12-25
+**Previous release:** v0.2.0
+
+Structures, arrays and enumerations.
+
+**Migration from v0.2.0:** code compiles as it is, unless you use package `interop`. If you test the errors of `Device.WriteValue`, read the first point under "Behaviour to know about".
+
+### Breaking
+
+- Package `interop`, which supports the tests of this module: `Symbol.Data` is now `Fixture.Data`, because a value needs the types of its fixture. No other package is affected, and adsctl does not use it.
+
+### Added
+
+- **`client`**: `Device.Types` reads the type table of a device. With it, `ReadTyped` and `WriteTyped` convert structures, arrays, enumerations and aliases, on a `Device` by name and on a `Handle`.
+- **`server`**: `AddTypes` describes types. Clients can read the type table (0xF00E) or one type by name (0xF011), and reach a part of a symbol by name, such as `Main.motors[1].speed`.
+- **`adscodec`**: `DataType` and `Types`, the wire format and the conversion without I/O, with fuzz targets.
+- **Limits** in `client`: `Types`, `TypeDepth` and `TypeValues`. `Limits.FrameData` bounds a value to write. A type that contains itself is refused when the table is read.
+
+### Behaviour to know about
+
+- When a write fails before it is sent, for example because the symbol cannot be opened, the error now matches `ErrNotSent` and the cause, and never `ErrOutcomeUnknown`. This also changes `Device.WriteValue`, which returned the error of the earlier request as it was. A return code can therefore come with `ErrNotSent`.
+- `WriteTyped` writes the whole symbol and needs every member. To change one member, write that by its name.
+- `WriteTyped` refuses what it could damage: pointers, `PVOID`, references, unions, function blocks, and structures with bytes that no member explains.
+- A type table belongs to one device, one client and one symbol version. `WriteTyped` checks that before it writes, with one more request, and returns `ErrStaleTypes` and `ErrNotSent` when the program has changed: read the table again. A change between the check and the write can still go unnoticed. `ReadTyped` does not check the version: [LIMITATIONS.md](https://github.com/otfabric/go-ads/blob/v0.3.0/LIMITATIONS.md#behaviour-to-know-about).
+
+### Verification
+
+- Tested against ads-interop v0.3.0, in both directions: [INTEROPERABILITY.md](https://github.com/otfabric/go-ads/blob/v0.3.0/INTEROPERABILITY.md). The value conversion of ads-client 2.2.0, which needs a type table, now works with the server.
+- The layout of the type table is not published. It was checked with a table that another project recorded from TwinCAT 3.1.4026, and with that of Beckhoff's .NET server.
+- Not tested: a TwinCAT runtime or a Beckhoff device. Unions, bit members and arrays with several dimensions were not read from another implementation.
+
+### Known limitations
+
+- No conversion to Go structs, no reconnection, no AMS router, no ADS over MQTT and no Secure ADS: [LIMITATIONS.md](https://github.com/otfabric/go-ads/blob/v0.3.0/LIMITATIONS.md).
+
+---
+
 ## v0.2.0
 
 **Date:** 2026-12-25
