@@ -21,13 +21,13 @@ Structures, arrays and enumerations.
 - **`client`**: `Device.Types` reads the type table of a device. With it, `ReadTyped` and `WriteTyped` convert structures, arrays, enumerations and aliases, on a `Device` by name and on a `Handle`.
 - **`server`**: `AddTypes` describes types. Clients can read the type table (0xF00E) or one type by name (0xF011), and reach a part of a symbol by name, such as `Main.motors[1].speed`.
 - **`adscodec`**: `DataType` and `Types`, the wire format and the conversion without I/O, with fuzz targets.
-- **Limits** in `client`: `Types`, `TypeDepth` and `TypeValues`. A type that contains itself is refused when the table is read.
+- **Limits** in `client`: `Types`, `TypeDepth` and `TypeValues`. `Limits.FrameData` bounds a value to write. A type that contains itself is refused when the table is read.
 
 ### Behaviour to know about
 
 - `WriteTyped` writes the whole symbol and needs every member. To change one member, write that by its name.
-- `WriteTyped` refuses what it could damage: pointers, references, unions, function blocks, and structures with bytes that no member explains.
-- After an online change or a download, read the type table again before you write.
+- `WriteTyped` refuses what it could damage: pointers, `PVOID`, references, unions, function blocks, and structures with bytes that no member explains.
+- A type table belongs to one device, one client and one symbol version. `WriteTyped` checks that before it writes, with one more request, and returns `ErrStaleTypes` and `ErrNotSent` when the program has changed: read the table again. A change between the check and the write can still go unnoticed. `ReadTyped` does not check the version: [LIMITATIONS.md](https://github.com/otfabric/go-ads/blob/v0.3.0/LIMITATIONS.md#behaviour-to-know-about).
 
 ### Verification
 

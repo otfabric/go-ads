@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -78,7 +79,7 @@ func TestRecordedTwinCAT(t *testing.T) {
 		{"DT", "01000000", uint64(1), true},
 		{"LTIME", "0100000000000000", uint64(1), true},
 		{"UXINT", "0100000000000000", uint64(1), true},
-		{"PVOID", "0100000000000000", uint64(1), true},
+		{"PVOID", "0100000000000000", uint64(1), false},
 		{"Tc2_System.T_MaxString", text("abc", 256), "abc", true},
 		{"CLSID", "0102030405060708090a0b0c0d0e0f10", guid, true},
 		{"ST_Bits", "05800000 0000c03f 01000000", bits, true},
@@ -333,6 +334,163 @@ func TestTypeCyclesAndLimits(t *testing.T) {
 	}
 	if _, err := few.Encode("huge", 1); !errors.Is(err, ErrTypeLimit) {
 		t.Error(err)
+	}
+}
+
+// An address and a type with methods are refused wherever they are.
+func TestEncodeRefusesAddressesAndMethods(t *testing.T) {
+	methods := DataType{Name: "FB", DataType: 65, Size: 2, Flags: TypeFlagMethods, Members: []DataType{item("i", "INT", 2, 0, 2)}}
+	table := []DataType{
+		{Name: "PVOID", Type: "UXINT", DataType: 65, Size: 8},
+		{Name: " PVOID", Type: "UXINT", DataType: 65, Size: 8},
+		{Name: "T_Alias", Type: "PVOID", DataType: 65, Size: 8},
+		{Name: "T_Alias2", Type: "T_Alias", DataType: 65, Size: 8},
+		{Name: "T_Array", Type: "PVOID", DataType: 65, Size: 16, Dimensions: []Dimension{{0, 2}}},
+		structure("S", 8, item("p", "PVOID", 65, 0, 8)),
+		structure("S_Lib", 8, item("p", "Tc2_System.pvoid", 21, 0, 8)),
+		structure("S_Array", 16, DataType{Name: "p", Type: "PVOID", DataType: 65, Size: 16, Dimensions: []Dimension{{0, 2}}}),
+		methods,
+		{Name: "FB_Alias", Type: "FB", DataType: 65, Size: 2},
+		{Name: "FB_Array", Type: "FB", DataType: 65, Size: 4, Dimensions: []Dimension{{0, 2}}},
+		structure("FB_In", 2, item("f", "FB", 65, 0, 2)),
+		{Name: "FB_Number", DataType: 2, Size: 2, Flags: TypeFlagMethods},
+	}
+	types, err := NewTypes(table, TypeLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range table {
+		v, err := types.Decode(e.Name, make([]byte, e.Size))
+		if err != nil {
+			t.Errorf("%s: %v", e.Name, err)
+		}
+		if b, err := types.Encode(e.Name, v); !errors.Is(err, ErrUnsupportedType) || b != nil {
+			t.Errorf("%s: %x, %v", e.Name, b, err)
+		}
+	}
+}
+
+// Every part counts: arrays in arrays, bits, and members that have no bytes.
+func TestTypeBudget(t *testing.T) {
+	bitN := func(name string, at uint32) DataType {
+		return DataType{Name: name, Type: "BIT", DataType: 33, Offset: at, Size: 1, Flags: TypeFlagBitValues}
+	}
+	static := DataType{Name: "x", Type: "INT", DataType: 2, Size: 2, Flags: TypeFlagStatic}
+	list := []DataType{
+		{Name: "grid", Type: "BYTE", DataType: 17, Size: 4, Dimensions: []Dimension{{0, 4}, {0, 1}, {0, 1}}},                     // 1 + 4 + 4 arrays, 4 values
+		structure("grids", 4, DataType{Name: "g", Type: "BYTE", DataType: 17, Size: 4, Dimensions: []Dimension{{0, 2}, {0, 2}}}), // 1 + 1 + 2 + 4
+		structure("bits", 1, bitN("a", 0), bitN("b", 1), bitN("c", 2)),                                                           // 1 + 3
+		structure("static", 0, static, DataType{Name: "y", Offset: OffsetNone}),                                                  // 1 + 2
+		structure("text", 4, item("s", "STRING(3)", 30, 0, 4)),                                                                   // 1 + 1
+	}
+	for name, parts := range map[string]int{"grid": 13, "grids": 8, "bits": 4, "static": 3, "text": 2} {
+		for left := parts - 1; left <= parts; left++ {
+			types, err := NewTypes(list, TypeLimits{Values: left})
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, _ := types.SizeOf(name)
+			v, err := types.Decode(name, make([]byte, n))
+			if left == parts && err != nil || left < parts && !errors.Is(err, ErrTypeLimit) {
+				t.Errorf("decode %s with %d parts: %v", name, left, err)
+			}
+			if name == "static" {
+				continue
+			}
+			if left < parts {
+				free, _ := NewTypes(list, TypeLimits{})
+				v, _ = free.Decode(name, make([]byte, n))
+			}
+			_, err = types.Encode(name, v)
+			if left == parts && err != nil || left < parts && !errors.Is(err, ErrTypeLimit) {
+				t.Errorf("encode %s with %d parts: %v", name, left, err)
+			}
+		}
+	}
+}
+
+// A type or a member can claim any size: nothing is allocated for it before
+// the limits are checked.
+func TestTypeBytes(t *testing.T) {
+	union := structure("union", 8)
+	for i := range 4 {
+		union.Members = append(union.Members, item(string(rune('a'+i)), "STRING(7)", 30, 0, 8))
+	}
+	types, err := NewTypes([]DataType{{Name: "huge", DataType: 65, Size: 1 << 30}, union,
+		structure("liar", 4, item("s", "STRING(1000000)", 30, 0, 4)), {Name: "nine", Type: "BYTE", DataType: 17, Size: 32, Dimensions: []Dimension{{0, 32}}}}, TypeLimits{Bytes: 31})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 4 members of 8 bytes each are 32.
+	if _, err := types.Decode("union", make([]byte, 8)); !errors.Is(err, ErrTypeLimit) {
+		t.Error(err)
+	}
+	if _, err := types.Decode("nowhere", make([]byte, 32)); !errors.Is(err, ErrUnsupportedType) {
+		t.Error(err)
+	}
+	for _, name := range []string{"nine", "STRING(31)"} {
+		if _, err := types.Decode(name, make([]byte, 32)); !errors.Is(err, ErrTypeLimit) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		v    any
+		want error
+	}{
+		"huge": {nil, ErrTypeLimit}, "nine": {make([]byte, 32), ErrTypeLimit}, "STRING(1000000)": {"a", ErrTypeLimit},
+		"liar": {map[string]any{"s": "a"}, ErrMalformed},
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := types.Encode(name, c.v)
+		runtime.ReadMemStats(&after)
+		if n := after.TotalAlloc - before.TotalAlloc; !errors.Is(err, c.want) || n > 100_000 {
+			t.Errorf("%s: %v, %d bytes", name, err, n)
+		}
+	}
+	if _, err := NewTypes(nil, TypeLimits{Bytes: -1}); !errors.Is(err, ErrTypeLimit) {
+		t.Error(err)
+	}
+	wide := structure("wide", 1)
+	wide.Members = make([]DataType, 65535)
+	for i := range wide.Members {
+		wide.Members[i].Offset = OffsetNone
+	}
+	many, err := NewTypes([]DataType{wide, {Name: "many", Type: "wide", DataType: 65, Size: 1 << 20, Dimensions: []Dimension{{0, 1 << 20}}}}, TypeLimits{Values: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := testing.AllocsPerRun(1, func() {
+		if _, err := many.Decode("many", make([]byte, 1<<20)); !errors.Is(err, ErrTypeLimit) {
+			t.Error(err)
+		}
+	}); n > 50 {
+		t.Errorf("%v allocations", n)
+	}
+}
+
+func TestComposed(t *testing.T) {
+	types, err := NewTypes([]DataType{
+		structure("S", 2, item("i", "INT", 2, 0, 2)), {Name: "A", Type: "B", Size: 2}, {Name: "B", Type: "s", Size: 2},
+		{Name: "L", Type: "INT", DataType: 2, Size: 4, Dimensions: []Dimension{{0, 2}}},
+		// The names of elementary types say what they are, whatever the table does.
+		{Name: "INT", Type: "FOO", Size: 2}, {Name: "FOO", Type: "INT", Size: 2}, structure("DINT", 4, item("i", "INT", 2, 0, 2)),
+		{Name: "POINTER TO S", Type: "S", Size: 8}, {Name: "PVOID", Type: "S", Size: 8}, {Name: "E", Size: 2},
+	}, TypeLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"S": "S", "a": "S", "L": "L", "INT": "", "FOO": "", "DINT": "", "POINTER TO S": "", "PVOID": "", "E": "", "x": "", "": ""} {
+		if e, ok := types.Composed(DataType{Type: name}); e.Name != want || ok != (want != "") {
+			t.Errorf("%s: %+v", name, e)
+		}
+	}
+	m := DataType{Name: "m", Type: "S", Size: 4, Dimensions: []Dimension{{0, 2}}}
+	if e, ok := types.Composed(m); !ok || e.Name != "m" {
+		t.Errorf("%+v", e)
+	}
+	if _, ok := (*Types)(nil).Composed(DataType{Type: "S"}); ok {
+		t.Error("a nil table has something")
 	}
 }
 

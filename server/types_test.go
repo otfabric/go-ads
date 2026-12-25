@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/otfabric/go-ads/adscodec"
+	"github.com/otfabric/go-ads/client"
 	"github.com/otfabric/go-ads/server"
 )
 
@@ -53,6 +54,23 @@ func TestTypes(t *testing.T) {
 			t.Errorf("%+v, %v", s, err)
 		}
 		code(t, "read-only", d.WriteTyped(ctx, types, "T.state", "On"), adscodec.CodeInvalidAccess)
+
+		// The server changes: the table is not used for a write any more.
+		if err := types.Check(ctx); err != nil {
+			t.Error(err)
+		}
+		if err := b.AddTypes(adscodec.DataType{Name: "T_New", Type: "INT", DataType: 2, Size: 2}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.WriteTyped(ctx, types, "T.motors", want); !errors.Is(err, client.ErrStaleTypes) || !errors.Is(err, client.ErrNotSent) {
+			t.Error(err)
+		}
+		if types, err = d.Types(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.WriteTyped(ctx, types, "T.motors", want); err != nil {
+			t.Error(err)
+		}
 
 		raw, err := d.ReadWrite(ctx, adscodec.GroupTypeByName, 0, 4096, []byte("e_state\x00"))
 		if err != nil {

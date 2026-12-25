@@ -38,10 +38,12 @@ No published page describes an entry of the type table. The layout comes from th
 | GUID, copy mask, methods, attributes, enumeration values, behind the members and each with a flag | PLC4X and ads-client | Read over, except the enumeration values. When this part is not as expected, the entry has no enumeration values and is used without them |
 | Index group 0xF011 | ads-client; the .NET server answers it | The server answers it. The client reads the whole table |
 | Version of an entry | Only 1 was seen | Any other is refused |
-| Pointers and references | In the recorded table their names start with `POINTER TO` and `REFERENCE TO`. The flag for references is not used: the .NET server sets it for enumerations and aliases | Recognised by the name |
+| Pointers and references | In the recorded table their names start with `POINTER TO` and `REFERENCE TO`. `PVOID` is a pointer too ([Special data types](https://infosys.beckhoff.com/content/1033/tc3_plc_intro/2529448075.html), [ADR](https://infosys.beckhoff.com/content/1033/tc3_plc_intro/2529015179.html)), which its entry does not show. The flag for references is not used: the .NET server sets it for enumerations and aliases | Recognised by the name |
 | A bit member | Flag 0x20; offset and size count bits | Read as BOOL, single bits only |
 | The hidden address at the start of a function block | In the recorded table, a function block without members has 8 bytes | A structure with unexplained bytes is not written |
 | A member without bytes in the structure (properties, static variables) | Offset 0xFFFFFFFF or flag 0x20000 | Left out |
+| Symbol version (0xF008), one byte | The number is in `AdsDef.h`. ads-client watches it to notice a changed program; the .NET server answers it | Read before and after the type table, and before a typed write |
+| Methods of a type | A flag announces them | A type with methods is not written |
 | Index of an element in a name: `a[1,2]` | Element names in the .NET packages, for one dimension; IEC 61131-3 for more | The server finds `a[1,2]`, and not `a[1][2]` for an array with two dimensions |
 
 ## Discovery and routes

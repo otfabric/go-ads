@@ -25,6 +25,7 @@ The reason comes with the first two:
 | `client.ErrInvalidAnswer` | The answer does not fit the request, or cannot be decoded |
 | `client.ErrLimit` | A limit of the client was reached |
 | `client.ErrHandleClosed` | The symbol handle was closed |
+| `client.ErrStaleTypes` | The type table is from another device or client, or the program has changed: read it again. `WriteTyped` returns it with `client.ErrNotSent`; `Types` and `Types.Check` return it alone, as they change nothing |
 
 `Subscription.Err` also gives:
 
@@ -33,7 +34,7 @@ The reason comes with the first two:
 | `client.ErrOverflow` | its queue was full, with `FailOnOverflow` |
 | `client.ErrHandler` | its handler panicked or called `runtime.Goexit` |
 
-`ReadTyped` and `WriteTyped` also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched.
+`ReadTyped` and `WriteTyped` also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched. `WriteTyped` makes requests before the write, to open the symbol and to check the types. When one of those fails, its error is returned as it is, and nothing was written.
 
 ## Discovery
 

@@ -15,7 +15,8 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Device.Routes`, `Device.AddRoute`, `Device.RemoveRoute` | The route table of a TwinCAT device, through its system service (`adscodec.PortSystemService`) |
 | `Device.Symbols`, `Device.Symbol` | The symbol table, or one entry |
 | `Device.ReadValue`, `Device.WriteValue` | One access to a symbol by name, with conversion |
-| `Device.Types` | The type table, an `adscodec.Types` |
+| `Device.Types`, `Types` | The type table of a device: an `adscodec.Types`, tied to the device, the client and the symbol version |
+| `Types.Check` | Whether the program has changed since; `WriteTyped` asks before it writes |
 | `Device.ReadTyped`, `Device.WriteTyped`, `Handle.ReadTyped`, `Handle.WriteTyped` | Structures, arrays, enumerations and aliases too, with the type table |
 | `Device.Open`, `Handle` | Repeated access to a symbol |
 | `Device.Subscribe`, `Handle.Subscribe`, `SubscribeRequest`, `Subscription`, `Sample` | Notifications, with a queue and an `OverflowPolicy` (`DropOldest`, `FailOnOverflow`) for each subscription |
@@ -24,7 +25,7 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Client.Stats` | Counters, see [OBSERVABILITY.md](OBSERVABILITY.md) |
 | `WithLocalAddr`, `WithRequestTimeout`, `WithFrameTimeout`, `WithLimits`, `WithLogger`, `WithDialer` | Options (`Option`, `Limits`) |
 | `WithCompatibility`, `Compatibility`, `DotNetNotificationLength` | Accept a known deviation |
-| `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrClosed`, `ErrConnectionLost`, `ErrLimit`, `ErrInvalidAnswer`, `ErrOverflow`, `ErrHandler`, `ErrHandleClosed` | See [ERRORS.md](ERRORS.md) |
+| `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrClosed`, `ErrConnectionLost`, `ErrLimit`, `ErrInvalidAnswer`, `ErrOverflow`, `ErrHandler`, `ErrHandleClosed`, `ErrStaleTypes` | See [ERRORS.md](ERRORS.md) |
 
 A client does not reconnect and never repeats a request. `Close` and `Unsubscribe` do not wait for a notification handler; `Done` and `Wait` do.
 
@@ -90,11 +91,11 @@ The data of the ADS commands. It does no I/O.
 | `DataType`, `DataType.Append`, `Dimension`, `EnumValue`, `OffsetNone`, `ParseDataType`, `ParseDataTypes` | Type tables |
 | `TypeFlagDataType`, `TypeFlagDataItem`, `TypeFlagBitValues`, `TypeFlagProperty`, `TypeFlagGUID`, `TypeFlagCopyMask`, `TypeFlagMethods`, `TypeFlagAttributes`, `TypeFlagEnum`, `TypeFlagStatic` | Flags of a type or a member |
 | `NewTypes`, `Types`, `TypeLimits` | A table that converts values |
-| `Types.Decode`, `Types.Encode`, `Types.EnumName`, `Types.SizeOf`, `Types.Lookup`, `Types.List` | Its methods |
+| `Types.Decode`, `Types.Encode`, `Types.EnumName`, `Types.SizeOf`, `Types.Lookup`, `Types.Composed`, `Types.List` | Its methods |
 | `EncodeValue`, `DecodeValue`, `SizeOf`, `DataTypeID` | IEC 61131-3 elementary types and strings |
 | `ErrMalformed`, `ErrUnsupportedType`, `ErrValue`, `ErrTypeLimit` | See [ERRORS.md](ERRORS.md) |
 
-`Types.Decode` gives a structure as `map[string]any`, an array as `[]any` and an enumeration as its number. `Types.Encode` takes the same, every member and element included, and enumerations by name too. It refuses pointers, unions, function blocks and structures with bytes that no member explains: see [LIMITATIONS.md](LIMITATIONS.md#behaviour-to-know-about).
+`Types.Decode` gives a structure as `map[string]any`, an array as `[]any` and an enumeration as its number. `Types.Encode` takes the same, every member and element included, and enumerations by name too. It refuses pointers (`PVOID` too), unions, function blocks and structures with bytes that no member explains: see [LIMITATIONS.md](LIMITATIONS.md#behaviour-to-know-about).
 
 ## Package `ams`
 

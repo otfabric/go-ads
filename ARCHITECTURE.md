@@ -36,9 +36,11 @@ The type table is built and checked when `AddTypes` is called. A name that is no
 
 ## Types
 
-`adscodec.Types` holds a type table and does not change. `NewTypes` finds types that contain themselves, so no later step can run without end. A conversion counts the values it makes against `TypeLimits.Values`, because a few bytes can describe very many.
+`adscodec.Types` holds a type table and does not change. `NewTypes` finds types that contain themselves, so no later step can run without end. A conversion counts every part it makes against `TypeLimits.Values`, because a few bytes can describe very many: arrays in arrays, bits and members without bytes included. `TypeLimits.Bytes` bounds the size of a value to write, before its buffer is allocated, and what the members of a union read from the same bytes. The client sets it to `Limits.FrameData`.
 
-The application keeps the table and passes it to each call. The client does not cache one: only the application knows when a program was downloaded.
+The server finds parts of a symbol with `Types.Composed`, so it follows aliases by the same rules as the codec.
+
+The application keeps the table and passes it to each call. A `client.Types` knows its device, its client and the symbol version (0xF008) that held before and after it was read. `WriteTyped` reads the version again before it writes, which costs one request.
 
 ## Discovery
 

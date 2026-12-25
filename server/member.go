@@ -35,20 +35,22 @@ func (t *table) member(name string) (entry, bool) {
 }
 
 func (t *table) walk(e entry, path string) (entry, bool) {
+	item := adscodec.DataType{Type: e.Type}
 	for path != "" {
-		typ, ok := t.composed(e.Type)
+		typ, ok := t.types.Composed(item)
 		if !ok {
 			return entry{}, false
 		}
 		var part adscodec.DataType
 		var name string
-		if path[0] == '[' {
+		switch path[0] {
+		case '[':
 			var indices string
 			if indices, path, ok = strings.Cut(path[1:], "]"); !ok {
 				return entry{}, false
 			}
 			part, name, ok = element(typ, indices)
-		} else {
+		case '.':
 			path = path[1:]
 			n := strings.IndexAny(path, ".[")
 			if n < 0 {
@@ -56,29 +58,18 @@ func (t *table) walk(e entry, path string) (entry, bool) {
 			}
 			part, ok = memberOf(typ, path[:n])
 			name, path = "."+part.Name, path[n:]
+		default:
+			return entry{}, false
 		}
 		if !ok || len(e.Name)+len(name) > math.MaxUint16 || uint64(part.Offset)+uint64(part.Size) > uint64(e.Size) {
 			return entry{}, false
 		}
+		item = part
 		e.Name += name
 		e.Type, e.Comment, e.DataType = part.Type, part.Comment, part.DataType
 		e.Offset, e.Size = e.Offset+part.Offset, part.Size
 	}
 	return e, true
-}
-
-// composed returns the structure or the array that a type stands for.
-func (t *table) composed(name string) (adscodec.DataType, bool) {
-	for {
-		e, ok := t.types.Lookup(name)
-		if !ok || len(e.Members)+len(e.Dimensions) > 0 {
-			return e, ok
-		}
-		if e.Type == "" || strings.EqualFold(e.Type, name) { // a longer circle was refused by AddTypes
-			return e, false
-		}
-		name = e.Type
-	}
 }
 
 func memberOf(typ adscodec.DataType, name string) (adscodec.DataType, bool) {
@@ -101,15 +92,17 @@ func element(typ adscodec.DataType, indices string) (adscodec.DataType, string, 
 	at, count := uint64(0), uint64(1)
 	for i, d := range typ.Dimensions {
 		n, err := strconv.ParseInt(list[i], 10, 32)
+		if strconv.FormatInt(n, 10) != list[i] {
+			return typ, "", false // such as 007 or +7
+		}
 		if n -= int64(d.Lower); err != nil || n < 0 || n >= int64(d.Length) {
 			return typ, "", false
 		}
-		list[i] = strconv.FormatInt(n+int64(d.Lower), 10)
 		at, count = at*uint64(d.Length)+uint64(n), count*uint64(d.Length)
 		if count > uint64(typ.Size) {
 			return typ, "", false
 		}
 	}
 	size := uint64(typ.Size) / count
-	return adscodec.DataType{Type: typ.Type, DataType: typ.DataType, Offset: uint32(at * size), Size: uint32(size)}, "[" + strings.Join(list, ",") + "]", true
+	return adscodec.DataType{Type: typ.Type, DataType: typ.DataType, Offset: uint32(at * size), Size: uint32(size)}, "[" + indices + "]", true
 }

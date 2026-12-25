@@ -10,15 +10,66 @@ import (
 	"github.com/otfabric/go-ads/adscodec"
 )
 
+// Types is the type table of one device, read over one connection. It does not
+// change, and any number of goroutines may use it.
+type Types struct {
+	*adscodec.Types
+	d       Device
+	version uint8 // of the symbol table
+}
+
 // Types reads the type table of the device, which [Handle.ReadTyped] and
 // [Handle.WriteTyped] need. It can be large: the answer has to fit one frame,
 // see [Limits].
 //
 // The table describes the PLC program that runs now. After an online change or
-// a download, read it again, and before anything is written: a structure may
-// have the same name and size and other members. The byte at
-// [adscodec.GroupSymbolVersion] changes with the program.
-func (d *Device) Types(ctx context.Context) (*adscodec.Types, error) {
+// a download, read it again: a structure may have the same name and size and
+// other members. The device counts such changes, and Types fails with
+// [ErrStaleTypes] when the count changed while it read the table; see
+// [Types.Check] for later.
+func (d *Device) Types(ctx context.Context) (*Types, error) {
+	version, err := d.symbolVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	table, err := d.typeTable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	t := &Types{table, *d, version}
+	if err := t.Check(ctx); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func (d *Device) symbolVersion(ctx context.Context) (uint8, error) {
+	b, err := d.Read(ctx, adscodec.GroupSymbolVersion, 0, 1)
+	if err != nil {
+		return 0, err
+	}
+	if len(b) != 1 {
+		return 0, d.invalid("read symbol version", fmt.Errorf("%w: %d bytes, want 1", adscodec.ErrMalformed, len(b)))
+	}
+	return b[0], nil
+}
+
+// Check asks the device whether the table is still that of its program, and
+// returns [ErrStaleTypes] when it is not. It sends one request.
+//
+// The device counts in one byte, so 256 changes look like none.
+func (t *Types) Check(ctx context.Context) error {
+	version, err := t.d.symbolVersion(ctx)
+	if err != nil {
+		return err
+	}
+	if version != t.version {
+		return fmt.Errorf("types of %s: %w: symbol version %d, now %d", t.d.addr, ErrStaleTypes, t.version, version)
+	}
+	return nil
+}
+
+func (d *Device) typeTable(ctx context.Context) (*adscodec.Types, error) {
 	info, err := d.uploadInfo(ctx)
 	if err != nil {
 		return nil, err
@@ -37,9 +88,9 @@ func (d *Device) Types(ctx context.Context) (*adscodec.Types, error) {
 			return nil, d.invalid("read types", err)
 		}
 	}
-	types, err := adscodec.NewTypes(list, adscodec.TypeLimits{Depth: l.TypeDepth, Values: l.TypeValues})
+	types, err := adscodec.NewTypes(list, adscodec.TypeLimits{Depth: l.TypeDepth, Values: l.TypeValues, Bytes: l.FrameData})
 	if errors.Is(err, adscodec.ErrTypeLimit) {
-		return nil, fmt.Errorf("read types %s: %w: %w", d.addr, ErrLimit, err)
+		return nil, fmt.Errorf("read types %s: %w", d.addr, limit(err))
 	}
 	if err != nil {
 		return nil, d.invalid("read types", err)
@@ -49,7 +100,12 @@ func (d *Device) Types(ctx context.Context) (*adscodec.Types, error) {
 
 // ReadTyped reads the symbol and converts it with [adscodec.Types.Decode]:
 // structures, arrays and enumerations too.
-func (h *Handle) ReadTyped(ctx context.Context, types *adscodec.Types) (any, error) {
+//
+// types has to come from the same device and client, [ErrStaleTypes]
+// otherwise. ReadTyped does not ask whether the program has changed since, so
+// after an online change a value can end up under the name of another member:
+// see [Types.Check].
+func (h *Handle) ReadTyped(ctx context.Context, types *Types) (any, error) {
 	if err := h.typed(types); err != nil {
 		return nil, err
 	}
@@ -59,7 +115,7 @@ func (h *Handle) ReadTyped(ctx context.Context, types *adscodec.Types) (any, err
 	}
 	v, err := types.Decode(h.symbol.Type, b)
 	if err != nil {
-		return nil, fmt.Errorf("symbol %q: %w", h.symbol.Name, err)
+		return nil, fmt.Errorf("symbol %q: %w", h.symbol.Name, limit(err))
 	}
 	return v, nil
 }
@@ -67,22 +123,43 @@ func (h *Handle) ReadTyped(ctx context.Context, types *adscodec.Types) (any, err
 // WriteTyped converts v with [adscodec.Types.Encode] and writes the whole
 // symbol with one request. An error of the conversion comes with [ErrNotSent].
 //
+// Before it writes, it runs [Types.Check], and writes nothing when that fails:
+// [ErrStaleTypes] comes with [ErrNotSent]. An online change between the check
+// and the write is not noticed here. A device that then refuses the handle,
+// with [adscodec.CodeSymbolVersionInvalid], prevents the write.
+//
 // Reading a structure, changing a member and writing it back also writes the
 // other members, with values the PLC may have changed in between. To change
 // one member, open that: "Main.motor.speed".
-func (h *Handle) WriteTyped(ctx context.Context, types *adscodec.Types, v any) error {
+func (h *Handle) WriteTyped(ctx context.Context, types *Types, v any) error {
 	if err := h.typed(types); err != nil {
 		return err
 	}
 	b, err := types.Encode(h.symbol.Type, v)
 	if err != nil {
+		return fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, limit(err))
+	}
+	if err := types.Check(ctx); errors.Is(err, ErrStaleTypes) {
 		return fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, err)
+	} else if err != nil {
+		return fmt.Errorf("symbol %q: not written: %w", h.symbol.Name, err)
 	}
 	return h.Write(ctx, b)
 }
 
+// limit adds ErrLimit to an error about a limit of the codec.
+func limit(err error) error {
+	if errors.Is(err, adscodec.ErrTypeLimit) {
+		return fmt.Errorf("%w: %w", ErrLimit, err)
+	}
+	return err
+}
+
 // typed checks that types describes the symbol.
-func (h *Handle) typed(types *adscodec.Types) error {
+func (h *Handle) typed(types *Types) error {
+	if types == nil || types.d != *h.d {
+		return fmt.Errorf("symbol %q: %w: %w: the table is not from this connection to %s", h.symbol.Name, ErrNotSent, ErrStaleTypes, h.d.addr)
+	}
 	n, err := types.SizeOf(h.symbol.Type)
 	if err != nil {
 		return fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, err)
@@ -94,7 +171,7 @@ func (h *Handle) typed(types *adscodec.Types) error {
 }
 
 // ReadTyped reads a symbol once; see [Handle.ReadTyped].
-func (d *Device) ReadTyped(ctx context.Context, types *adscodec.Types, name string) (any, error) {
+func (d *Device) ReadTyped(ctx context.Context, types *Types, name string) (any, error) {
 	h, err := d.Open(ctx, name)
 	if err != nil {
 		return nil, err
@@ -104,7 +181,7 @@ func (d *Device) ReadTyped(ctx context.Context, types *adscodec.Types, name stri
 }
 
 // WriteTyped writes a symbol once; see [Handle.WriteTyped].
-func (d *Device) WriteTyped(ctx context.Context, types *adscodec.Types, name string, v any) error {
+func (d *Device) WriteTyped(ctx context.Context, types *Types, name string, v any) error {
 	h, err := d.Open(ctx, name)
 	if err != nil {
 		return err

@@ -328,8 +328,9 @@ func (t DataType) inline() bool {
 }
 
 // isPointer tells whether a type is an address. The name says so; no flag does
-// on every device.
+// on every device. PVOID may have the name of its library in front.
 func isPointer(name string) bool {
-	name = strings.ToUpper(name)
-	return strings.HasPrefix(name, "POINTER TO ") || strings.HasPrefix(name, "REFERENCE TO ")
+	name = strings.ToUpper(strings.TrimSpace(name)) // as lookup does
+	return strings.HasPrefix(name, "POINTER TO ") || strings.HasPrefix(name, "REFERENCE TO ") ||
+		name[strings.LastIndexByte(name, '.')+1:] == "PVOID"
 }

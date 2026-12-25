@@ -356,6 +356,9 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 				}
 			}
 		}
+		if err := types.Check(ctx); err != nil {
+			t.Error(err)
+		}
 		// Parts of a structure and an array have names of their own.
 		for name, want := range map[string]int64{"Main.struct1.count": 77, "Main.array1[1]": -2} {
 			if v, err := d.ReadValue(ctx, name); err != nil || v != want {

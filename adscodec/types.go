@@ -17,8 +17,14 @@ var ErrTypeLimit = errors.New("adscodec: type limit reached")
 // TypeLimits bounds the work that a type table can cause. A zero field means
 // the default.
 type TypeLimits struct {
-	Depth  int // of types in types: structures, arrays and their dimensions, aliases; 64
-	Values int // structures, arrays and elementary values in one value; 1,000,000
+	Depth int // of types in types: structures, arrays and their dimensions, aliases; 64
+	// Values bounds the parts of one value: structures, each dimension of an
+	// array, elementary values, bits, and members without bytes; 1,000,000.
+	Values int
+	// Bytes bounds the size of a value to encode, and the bytes that one is
+	// decoded from. Bytes that several members of a union share count for each
+	// of them; 16 MiB.
+	Bytes int
 }
 
 // Types is a type table, ready to convert values. It does not change, and any
@@ -39,7 +45,7 @@ type Types struct {
 // fine. A type that no entry describes is no error: it matters only for the
 // values that have it.
 func NewTypes(types []DataType, limits TypeLimits) (*Types, error) {
-	if limits.Depth < 0 || limits.Values < 0 {
+	if limits.Depth < 0 || limits.Values < 0 || limits.Bytes < 0 {
 		return nil, fmt.Errorf("%w: %+v", ErrTypeLimit, limits)
 	}
 	if limits.Depth == 0 {
@@ -47,6 +53,9 @@ func NewTypes(types []DataType, limits TypeLimits) (*Types, error) {
 	}
 	if limits.Values == 0 {
 		limits.Values = 1_000_000
+	}
+	if limits.Bytes == 0 {
+		limits.Bytes = defaultBytes
 	}
 	t := &Types{limits: limits, list: append([]DataType(nil), types...), exact: map[string]int{}, folded: map[string]int{}, align: make([]int, len(types))}
 	for i := len(types) - 1; i >= 0; i-- {
@@ -106,8 +115,10 @@ func (t *Types) SizeOf(typ string) (int, error) {
 	return int(t.list[i].Size), nil
 }
 
-// maxSize bounds what Encode allocates for a size that a device gave.
-const maxSize = 1 << 30
+const (
+	maxSize      = 1 << 30 // fits an int on every platform
+	defaultBytes = 16 << 20
+)
 
 // under returns the type an alias, a subrange or an enumeration stands for.
 func (t DataType) under() (string, bool) {
@@ -220,23 +231,68 @@ func alignment(id, size uint32) int {
 	return 8
 }
 
+// Composed returns the structure or the array that item is made of. It follows
+// aliases as Decode does. item is a member, or DataType{Type: name} for a type
+// by its name. It returns false for anything that has no parts, and for an
+// address.
+func (t *Types) Composed(item DataType) (DataType, bool) {
+	if t.arrayMember(&item) {
+		return item, true
+	}
+	name := item.Type
+	for range t.depthLimit() {
+		i, ok := t.composed(name)
+		if !ok {
+			break
+		}
+		e := t.list[i]
+		if len(e.Dimensions)+len(e.Members) > 0 {
+			return e, true
+		}
+		if name, ok = e.under(); !ok {
+			break
+		}
+	}
+	return DataType{}, false
+}
+
 // conversion is one call of Decode or Encode.
 type conversion struct {
 	*Types
-	left int // values it may still convert
+	left  int // parts it may still convert
+	bytes int // bytes it may still decode
 }
 
 func (t *Types) conversion() *conversion {
 	if t == nil {
-		return &conversion{nil, 1}
+		return &conversion{nil, 1, defaultBytes}
 	}
-	return &conversion{t, t.limits.Values}
+	return &conversion{t, t.limits.Values, t.limits.Bytes}
 }
 
 func (c *conversion) count() error {
 	if c.left--; c.left < 0 {
 		return fmt.Errorf("%w: a value of more than %d parts", ErrTypeLimit, c.limits.Values)
 	}
+	return nil
+}
+
+// countMembers checks that there is room for the members of a structure before
+// anything is allocated for them. Each is counted when it is converted.
+func (c *conversion) countMembers(e *DataType) error {
+	if len(e.Members) > c.left {
+		c.left = 0
+		return c.count()
+	}
+	return nil
+}
+
+// countBytes counts what one elementary value or string is decoded from.
+func (c *conversion) countBytes(n int) error {
+	if n > c.bytes {
+		return fmt.Errorf("%w: a value of too many bytes", ErrTypeLimit)
+	}
+	c.bytes -= n
 	return nil
 }
 
@@ -269,14 +325,17 @@ func (c *conversion) decode(typ string, id uint32, b []byte) (any, error) {
 		return nil, err
 	}
 	if isPointer(typ) {
-		return decodeUnknown("", 0, b, true), nil
+		return c.decodeUnknown("", 0, b, true)
 	}
 	if _, err := lookup(typ); err == nil {
+		if err := c.countBytes(len(b)); err != nil {
+			return nil, err
+		}
 		return DecodeValue(typ, b)
 	}
 	i, ok := c.find(typ)
 	if !ok {
-		return decodeUnknown(typ, id, b, false), nil
+		return c.decodeUnknown(typ, id, b, false)
 	}
 	e := &c.list[i]
 	if uint64(e.Size) != uint64(len(b)) {
@@ -291,7 +350,7 @@ func (c *conversion) decode(typ string, id uint32, b []byte) (any, error) {
 	case ok:
 		return c.decode(under, e.DataType, b)
 	}
-	return decodeUnknown(e.Name, e.DataType, b, false), nil
+	return c.decodeUnknown(e.Name, e.DataType, b, false)
 }
 
 // native returns the elementary type of a type that the table does not break
@@ -321,19 +380,22 @@ func native(typ string, id uint32, size int) (string, bool) {
 	return "", false
 }
 
-func decodeUnknown(typ string, id uint32, b []byte, pointer bool) any {
+func (c *conversion) decodeUnknown(typ string, id uint32, b []byte, pointer bool) (any, error) {
+	if err := c.countBytes(len(b)); err != nil {
+		return nil, err
+	}
 	if pointer {
 		id = map[int]uint32{4: 19, 8: 21}[len(b)]
 	}
 	if name, ok := native(typ, id, len(b)); ok {
 		if v, err := DecodeValue(name, b); err == nil {
-			return v
+			return v, nil
 		}
 	}
 	if len(b) == 0 {
-		return map[string]any{} // a structure without members
+		return map[string]any{}, nil // a structure without members
 	}
-	return bytes.Clone(b)
+	return bytes.Clone(b), nil
 }
 
 // elements returns the number of elements of an array, and the size of one.
@@ -354,6 +416,8 @@ func elements(dimensions []Dimension, size int) (n, each int, err error) {
 	return n, size / n, nil
 }
 
+// decodeArray decodes an array that the caller has counted. It counts the
+// arrays in it, one for each index of the dimensions before the last.
 func (c *conversion) decodeArray(typ string, id uint32, dimensions []Dimension, b []byte) (any, error) {
 	n, each, err := elements(dimensions, len(b))
 	if err != nil {
@@ -369,7 +433,9 @@ func (c *conversion) decodeArray(typ string, id uint32, dimensions []Dimension, 
 			var v any
 			var err error
 			if len(dimensions) > 1 {
-				v, err = level(dimensions[1:])
+				if err = c.count(); err == nil {
+					v, err = level(dimensions[1:])
+				}
 			} else {
 				v, err = c.decode(typ, id, b[:each])
 				b = b[each:]
@@ -386,12 +452,12 @@ func (c *conversion) decodeArray(typ string, id uint32, dimensions []Dimension, 
 
 // arrayMember tells whether a member is an array whose type names only the
 // elements.
-func (c *conversion) arrayMember(m *DataType) bool {
+func (t *Types) arrayMember(m *DataType) bool {
 	if len(m.Dimensions) == 0 {
 		return false
 	}
-	i, ok := c.find(m.Type)
-	return !ok || len(c.list[i].Dimensions) == 0 || c.list[i].Size != m.Size
+	i, ok := t.composed(m.Type)
+	return !ok || len(t.list[i].Dimensions) == 0 || t.list[i].Size != m.Size
 }
 
 func member(e, m *DataType, b []byte) ([]byte, error) {
@@ -413,9 +479,18 @@ func bit(e, m *DataType, b []byte) (at uint32, mask byte, err error) {
 }
 
 func (c *conversion) decodeStruct(e *DataType, b []byte) (any, error) {
+	if err := c.countMembers(e); err != nil {
+		return nil, err
+	}
 	out := make(map[string]any, len(e.Members))
 	for i := range e.Members {
 		m := &e.Members[i]
+		// decode counts the others.
+		if !m.inline() || m.Flags&TypeFlagBitValues != 0 || c.arrayMember(m) {
+			if err := c.count(); err != nil {
+				return nil, err
+			}
+		}
 		if !m.inline() {
 			continue
 		}
@@ -456,16 +531,20 @@ func (c *conversion) decodeStruct(e *DataType, b []byte) (any, error) {
 // otherwise. Bytes between members that the alignment explains are zero.
 //
 // It refuses with [ErrUnsupportedType] what it cannot write safely, on its own
-// or inside another type: pointers and references, unions, function blocks,
-// types the table does not describe, and structures with bytes that belong to
+// or inside another type: pointers, PVOID and references, unions, function
+// blocks and other types with methods, types the table does not describe, and structures with bytes that belong to
 // no member. Zeros there could stop a PLC. Write the members one by one.
 func (t *Types) Encode(typ string, v any) ([]byte, error) {
 	size, err := t.SizeOf(typ)
 	if err != nil {
 		return nil, err
 	}
+	c := t.conversion()
+	if size > c.bytes {
+		return nil, fmt.Errorf("%w: %s has %d bytes, the limit is %d", ErrTypeLimit, typ, size, c.bytes)
+	}
 	out := make([]byte, size)
-	if err := t.conversion().encode(typ, 0, v, out); err != nil {
+	if err := c.encode(typ, 0, v, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -489,6 +568,9 @@ func (c *conversion) encode(typ string, id uint32, v any, out []byte) error {
 	if uint64(e.Size) != uint64(len(out)) {
 		return malformed("%s of %d bytes, want %d", typ, len(out), e.Size)
 	}
+	if e.Flags&TypeFlagMethods != 0 {
+		return unsupported("%s is a function block: it has methods", e.Name)
+	}
 	if name, ok := v.(string); ok && len(e.Enum) > 0 {
 		if v, ok = e.enumValue(name); !ok {
 			return fmt.Errorf("%w: %s has no name %q", ErrValue, e.Name, name)
@@ -507,12 +589,13 @@ func (c *conversion) encode(typ string, id uint32, v any, out []byte) error {
 }
 
 func encodeInto(typ string, v any, out []byte) error {
+	// The name can stand for far more bytes than there are: check it first.
+	if n, err := SizeOf(typ); err != nil || n != len(out) {
+		return malformed("%s of %d bytes, want %d", typ, len(out), n)
+	}
 	b, err := EncodeValue(typ, v)
 	if err != nil {
 		return err
-	}
-	if len(b) != len(out) {
-		return malformed("%s of %d bytes, want %d", typ, len(out), len(b))
 	}
 	copy(out, b)
 	return nil
@@ -529,6 +612,7 @@ func encodeUnknown(typ string, id uint32, v any, out []byte) error {
 	return encodeInto(name, v, out)
 }
 
+// encodeArray counts as decodeArray does.
 func (c *conversion) encodeArray(typ string, id uint32, dimensions []Dimension, v any, out []byte) error {
 	n, each, err := elements(dimensions, len(out))
 	if err != nil {
@@ -551,7 +635,9 @@ func (c *conversion) encodeArray(typ string, id uint32, dimensions []Dimension, 
 		for i := range v.Len() {
 			var err error
 			if e := v.Index(i); len(dimensions) > 1 {
-				err = level(dimensions[1:], e)
+				if err = c.count(); err == nil {
+					err = level(dimensions[1:], e)
+				}
 			} else {
 				err = c.encode(typ, id, e.Interface(), out[:each])
 				out = out[each:]
@@ -571,6 +657,9 @@ func (c *conversion) encodeStruct(index int, v any, out []byte) error {
 	if !ok {
 		return fmt.Errorf("%w: %T for the structure %s, want map[string]any", ErrValue, v, e.Name)
 	}
+	if err := c.countMembers(e); err != nil {
+		return err
+	}
 	if err := c.covered(index, len(out)); err != nil {
 		return err
 	}
@@ -579,6 +668,11 @@ func (c *conversion) encodeStruct(index int, v any, out []byte) error {
 		f, ok := fields[m.Name]
 		if !ok {
 			return fmt.Errorf("%w: %s needs a value for %q", ErrValue, e.Name, m.Name)
+		}
+		if m.Flags&TypeFlagBitValues != 0 || c.arrayMember(m) {
+			if err := c.count(); err != nil {
+				return err
+			}
 		}
 		if m.Flags&TypeFlagBitValues != 0 {
 			at, mask, _ := bit(e, m, out) // covered has checked it
@@ -664,7 +758,7 @@ func (c *conversion) covered(index, size int) error {
 func (t *Types) EnumName(typ string, v any) (string, bool) {
 	neg, abs, ok := toInteger(v)
 	for range 1 + t.depthLimit() {
-		i, found := t.find(typ)
+		i, found := t.composed(typ)
 		if !ok || !found {
 			return "", false
 		}
