@@ -58,7 +58,9 @@ A `client.Types` knows its device, its client and the `Revision` of the program 
 
 A `MethodHandle` is a `TypedHandle` on `instance#method` with an `adscodec.MethodCodec`, which client and server share. The codec checks inputs, outputs and return value when it is made, so nothing runs whose result could not be read. `Call` compares the revision, sends one request, and compares the revision again before it converts the result. Once the device has answered with a success, every later error becomes `ErrMethodResultUnavailable`, which hides what that error says about its own request ([ADR 0006](docs/adr/0006-remote-method-calls.md)).
 
-In the server a handle stands for the bytes of a symbol or for a method. A call goes to the handler of the application, in a handler slot and outside the locks, as a change does.
+In the server a handle stands for the bytes of a symbol or for a method. A call goes to the handler of the application, in a handler slot and outside the locks, as a change does. The inputs are converted in that slot too, after the memory for them was counted against `Limits.Memory`.
+
+`adscodec/signature.go` checks the descriptions of all values of a method, on every level: each type is in the table, nothing contradicts itself, and there is no flag that is not known to be harmless. So types that are added later cannot change what a registered method takes. `AddTypes` and `AddSymbol` check every method with a handler again before they change anything.
 
 ## Discovery
 

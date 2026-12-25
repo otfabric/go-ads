@@ -21,12 +21,15 @@ A call runs code in the PLC, so read this first:
 
 - `client.MethodHandle` with `Call`, `Method`, `Check`, `Types`, `Revision` and `Close`. `Call` takes every input by name. It compares the revision of the program before the call, and again before it converts the result.
 - `client.AllowUndetectedOnlineChange`. A device without a counter of online changes, such as TwinCAT 2, needs it to open a method. Without it, opening fails with `client.ErrNoOnlineChangeDetection`.
-- `server.Server.HandleMethod` for the methods that the types of a server list. A method without a handler is refused with 0x701. The size of the inputs, and the room for the result, are checked before the handler runs.
-- `adscodec.DataType.Methods`, `Types.Method`, and `Types.MethodCodec` with the conversion. A method with pointers, references, interfaces, `VAR_IN_OUT`, `TcRpcLengthIs`, or an array as a parameter or return value is refused before anything is sent.
+- `server.Server.HandleMethod` for the methods that the types of a server list. A method without a handler is refused with 0x701. The size of the inputs, and the room for the result, are checked before the handler runs. The inputs are converted in the handler slot, and that memory counts against `Limits.Memory`. While a method has a handler, `AddTypes` and `AddSymbol` refuse what would change its address or its values.
+- `adscodec.DataType.Methods`, `Types.Method`, and `Types.MethodCodec` with the conversion. A method with pointers, references, interfaces, `VAR_IN_OUT`, `TcRpcLengthIs`, or an array as a parameter or return value is refused before anything is called. So is one with a type that the table does not fully describe, or with a flag that is not known to be harmless.
+- `adscodec.MethodAddress` and `SplitMethodAddress` for the name `instance#method`. `#` in the name of an instance or a method is refused.
 
 ### Changed
 
 - `adscodec.DataType.Append`, and with it `server.Server.AddTypes`, writes the methods of a type. They were left out before. `DataType` has a new field, so a literal without field names no longer compiles.
+- `adscodec.Types.Encode`, and with it `TypedHandle.Write`, refuses a type or a member that the device flags as an address, such as an interface pointer with the type `ULINT`. Before, only the name of a pointer was looked at.
+- `server.Server.AddSymbol` refuses a name with `#`, and `AddTypes` a member with one.
 
 ### Fixed
 

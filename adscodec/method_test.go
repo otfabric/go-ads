@@ -105,13 +105,31 @@ func TestMethodCodec(t *testing.T) {
 }
 
 func TestMethodNames(t *testing.T) {
-	fb := DataType{Name: "FB", DataType: 65, Flags: TypeFlagMethods, Methods: []Method{{Name: "start", VTableIndex: 1}, {Name: "Start", VTableIndex: 2}}}
+	fb := DataType{Name: "FB", DataType: 65, Flags: TypeFlagMethods, Methods: []Method{{Name: "Start", VTableIndex: 1}, {Name: "stop"}, {Name: "Stop"}, {Name: "In#Start"}, {}}}
 	types := table(t, fb, DataType{Name: "Alias", Type: "FB", DataType: 65}, structure("S", 2, item("i", "INT", 2, 0, 2)),
 		DataType{Name: "Unreadable", DataType: 65, Flags: TypeFlagMethods}, DataType{Name: "Number", Type: "INT", DataType: 2, Size: 2})
-	for name, index := range map[string]uint32{"start": 1, "Start": 2, "START": 1} {
-		if m, err := types.Method("ALIAS", name); err != nil || m.VTableIndex != index {
+	for _, name := range []string{"start", "Start", "START"} {
+		if m, err := types.Method("ALIAS", name); err != nil || m.VTableIndex != 1 {
 			t.Errorf("%s: %+v, %v", name, m, err)
 		}
+	}
+	for _, name := range []string{"stop", "Stop", "STOP", "In#Start", "", " ", "Start\x00"} {
+		if m, err := types.Method("FB", name); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%q: %+v, %v", name, m, err)
+		}
+	}
+	for _, name := range []string{"", "In#Start"} {
+		if _, err := types.MethodCodec(Method{Name: name}); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	for _, address := range []string{"", "#", "a", "a#", "#b", "a##b", "a#b#c", "a#b#", " #b", "a\x00#b"} {
+		if i, m, err := SplitMethodAddress(address); !errors.Is(err, ErrMalformed) || i+m != "" {
+			t.Errorf("%q: %q, %q, %v", address, i, m, err)
+		}
+	}
+	if i, m, err := SplitMethodAddress("Main.a[1].b#Start"); err != nil || i != "Main.a[1].b" || m != "Start" {
+		t.Error(i, m, err)
 	}
 	for _, typ := range []string{"S", "Number", "INT", "POINTER TO FB", "unknown"} {
 		if _, err := types.Method(typ, "Start"); !errors.Is(err, ErrNoMethod) {
@@ -275,6 +293,11 @@ func fuzzMethod(t *testing.T, types *Types, m Method, data []byte) {
 	codec, err := types.MethodCodec(m)
 	if err != nil || codec.InputSize() > 4096 || codec.ResultSize() > 4096 {
 		return
+	}
+	for _, p := range m.Parameters {
+		if e, ok := types.Lookup(p.Type); ok && e.Flags&typeFlagsAddress != 0 {
+			t.Fatalf("%s: %s is flagged as an address", m.Name, p.Type)
+		}
 	}
 	in, out := make([]byte, codec.InputSize()), make([]byte, codec.ResultSize())
 	copy(in, data)

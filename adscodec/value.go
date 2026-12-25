@@ -265,9 +265,14 @@ func latin1(s string) ([]byte, error) {
 }
 
 func fromLatin1(b []byte) string {
-	out := make([]rune, len(b))
-	for i, c := range b {
-		out[i] = rune(c)
+	size := len(b)
+	for _, c := range b {
+		size += int(c >> 7) // two bytes in UTF-8
 	}
-	return string(out)
+	var out strings.Builder
+	out.Grow(size)
+	for _, c := range b {
+		out.WriteRune(rune(c))
+	}
+	return out.String()
 }

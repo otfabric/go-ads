@@ -63,6 +63,8 @@ A method with the attribute [`TcRpcEnable`](https://infosys.beckhoff.com/content
 | The description: behind the members, after the GUID and the copy mask, each method and parameter with its length in front | ads-client and PLC4X; checked with a table of the .NET server. The table recorded from TwinCAT has no callable method | Implemented. When it is not as expected, the entry can be used for values, and no method of it can be opened |
 | ADS data type of a parameter and of a return value | The .NET server sends 0 | The type goes by its name |
 | Names | The .NET server takes a method in any case | The same |
+| `#` in the name of an instance or a method | Observed nowhere; the address would be ambiguous | Refused |
+| Flags that say that a value is an address: 0x4, 0x8, 0x400, 0x800000, 0x8000000 | Names in the documentation of [Beckhoff.TwinCAT.Ads](https://www.nuget.org/packages/Beckhoff.TwinCAT.Ads) (`AdsDataTypeFlags`), numbers in ads-client. 0x800000 is in the table recorded from TwinCAT, on pointers | Not written as a value. For a method, every flag that is not known to be harmless is refused |
 
 What was seen with the .NET server, and what the server here does instead:
 

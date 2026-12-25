@@ -41,7 +41,7 @@ type table struct {
 
 	types      *adscodec.Types
 	typeUpload []byte
-	methods    map[string]method // with a handler, by the name as it was added
+	methods    map[methodKey]method // with a handler
 }
 
 type entry struct {
@@ -52,7 +52,12 @@ type entry struct {
 // region is a range of the memory that one name stands for.
 type region struct{ offset, size uint32 }
 
-// AddSymbol adds a symbol. It may be called while the server runs.
+// reserved are the characters that no name may have: one ends a name on the
+// wire, the other separates a method from its instance.
+const reserved = "#\x00"
+
+// AddSymbol adds a symbol. It may be called while the server runs. A name with
+// "#" is refused: that is for methods.
 func (s *Server) AddSymbol(sym Symbol) error {
 	fail := func(format string, args ...any) error {
 		return fmt.Errorf("%w %q: %s", ErrSymbol, sym.Name, fmt.Sprintf(format, args...))
@@ -62,7 +67,7 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	defer t.mu.Unlock()
 	size, err := t.types.SizeOf(sym.Type)
 	switch {
-	case sym.Name == "" || strings.ContainsRune(sym.Name, 0):
+	case sym.Name == "" || strings.ContainsAny(sym.Name, reserved):
 		return fail("invalid name")
 	case err == nil && sym.Size != 0 && sym.Size != size:
 		return fail("size %d, but %s has %d", sym.Size, sym.Type, size)
@@ -104,9 +109,14 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	if t.byName == nil {
 		t.byName = map[string]int{}
 	}
-	t.upload = upload
 	t.byName[key] = len(t.entries)
 	t.entries = append(t.entries, e)
+	if err := t.methodsHoldLocked(); err != nil {
+		delete(t.byName, key)
+		t.entries = t.entries[:len(t.entries)-1]
+		return fail("%v", err)
+	}
+	t.upload = upload
 	if sym.Data != nil {
 		t.mem = append(t.mem, sym.Data...)
 	} else {
@@ -118,8 +128,10 @@ func (s *Server) AddSymbol(sym Symbol) error {
 
 // AddTypes adds entries to the type table, for symbols with structures, arrays
 // and enumerations. Offsets and sizes are the caller's: the server checks only
-// that members are in their type, and that no type contains itself. It may be
-// called while the server runs; a type cannot be changed.
+// that members are in their type, that no type contains itself, and that no two
+// methods of a type have the same name. It may be called while the server runs; a
+// type cannot be changed. A type that would change or contradict the values of a
+// method with a handler is refused.
 func (s *Server) AddTypes(types ...adscodec.DataType) error {
 	t := &s.table
 	t.mu.Lock()
@@ -132,7 +144,21 @@ func (s *Server) AddTypes(types ...adscodec.DataType) error {
 		if e.Name == "" || strings.ContainsRune(e.Name, 0) {
 			return fail("invalid name")
 		}
+		methods := map[string]bool{}
+		for _, m := range e.Methods {
+			if _, err := adscodec.MethodAddress("instance", m.Name); err != nil {
+				return fail("%v", err)
+			}
+			if key := strings.ToUpper(m.Name); methods[key] {
+				return fail("two methods %s", m.Name)
+			} else {
+				methods[key] = true
+			}
+		}
 		for _, m := range e.Members {
+			if strings.ContainsAny(m.Name, reserved) {
+				return fail("the member %q has an invalid name", m.Name)
+			}
 			size := uint64(e.Size)
 			if m.Flags&adscodec.TypeFlagBitValues != 0 {
 				size *= 8
@@ -165,7 +191,13 @@ func (s *Server) AddTypes(types ...adscodec.DataType) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrType, err)
 	}
-	t.types, t.typeUpload = all, upload
+	before := t.types
+	t.types = all
+	if err := t.methodsHoldLocked(); err != nil {
+		t.types = before
+		return fmt.Errorf("%w: %w", ErrType, err)
+	}
+	t.typeUpload = upload
 	t.version++
 	return nil
 }
@@ -199,6 +231,10 @@ func (s *Server) SetValue(name string, data []byte) error {
 func (t *table) find(name string) (entry, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
+	return t.findLocked(name)
+}
+
+func (t *table) findLocked(name string) (entry, bool) {
 	if i, ok := t.byName[strings.ToLower(name)]; ok {
 		return t.entries[i], true
 	}

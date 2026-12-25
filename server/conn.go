@@ -43,7 +43,7 @@ type conn struct {
 // target is what a handle stands for: the bytes of a symbol, or a method.
 type target struct {
 	region
-	method string // its key in the table
+	method *callee // nil for bytes
 }
 
 type outFrame struct {
@@ -404,7 +404,7 @@ func (c *conn) byHandle(handle uint32) (region, bool) {
 	c.handleMu.Lock()
 	defer c.handleMu.Unlock()
 	r, ok := c.handles[handle]
-	return r.region, ok && r.method == ""
+	return r.region, ok && r.method == nil
 }
 
 func (c *conn) writeRequest(h ams.Header, r adscodec.WriteRequest) bool {
@@ -459,10 +459,10 @@ func (c *conn) readWriteRequest(h ams.Header, r adscodec.ReadWriteRequest) bool 
 		return c.sumRequest(h, r)
 	case adscodec.GroupValueByHandle:
 		c.handleMu.Lock()
-		key := c.handles[r.Offset].method
+		to := c.handles[r.Offset].method
 		c.handleMu.Unlock()
-		if key != "" {
-			return c.call(h, r, key)
+		if to != nil {
+			return c.call(h, r, to)
 		}
 	}
 	if o, ok := c.readWriteOwn(r); ok {
@@ -487,10 +487,13 @@ func (c *conn) readWriteOwn(r adscodec.ReadWriteRequest) (outcome, bool) {
 	default:
 		return outcome{}, false
 	}
-	name, key := decodeName(r.Data), ""
+	name := decodeName(r.Data)
+	var method *callee
 	e, ok := c.s.table.find(name)
 	if !ok && r.Group == adscodec.GroupHandleByName {
-		key, _, ok = c.s.table.method(name)
+		if to, found := c.s.table.callee(name); found {
+			method, ok = to, true
+		}
 	}
 	if !ok {
 		return failed(adscodec.CodeSymbolNotFound), true
@@ -519,7 +522,7 @@ func (c *conn) readWriteOwn(r adscodec.ReadWriteRequest) (outcome, bool) {
 			break
 		}
 	}
-	c.handles[c.nextHandle] = target{region{e.Offset, e.Size}, key}
+	c.handles[c.nextHandle] = target{region{e.Offset, e.Size}, method}
 	return bytesOutcome(adscodec.AppendHandle(nil, c.nextHandle)), true
 }
 

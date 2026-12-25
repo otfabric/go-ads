@@ -4,6 +4,7 @@ package client
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"slices"
 	"testing"
@@ -68,7 +69,11 @@ func (p *program) run(t *testing.T, d *device, before func(n int)) {
 				p.reads = append(p.reads, "version")
 				answer = counted(p.version)
 			case adscodec.GroupUploadInfo2:
-				answer = counted(adscodec.UploadInfo{Types: 1, TypeBytes: uint32(len(p.types))}.Append(nil)...)
+				count := uint32(0)
+				for rest := p.types; len(rest) >= 4; count++ {
+					rest = rest[min(len(rest), max(4, int(binary.LittleEndian.Uint32(rest)))):]
+				}
+				answer = counted(adscodec.UploadInfo{Types: count, TypeBytes: uint32(len(p.types))}.Append(nil)...)
 			case adscodec.GroupTypeUpload:
 				answer = counted(p.types...)
 			case adscodec.GroupValueByHandle:

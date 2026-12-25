@@ -53,7 +53,8 @@ func AllowUndetectedOnlineChange() MethodOption {
 //
 // Nothing is called. A method that this package cannot call safely fails with
 // [adscodec.ErrUnsupportedType]: see [adscodec.Types.MethodCodec]. One that the
-// type table does not list fails with [adscodec.ErrNoMethod].
+// type table does not list fails with [adscodec.ErrNoMethod], and names that
+// [adscodec.MethodAddress] refuses with [adscodec.ErrMalformed].
 func (d *Device) OpenMethod(ctx context.Context, types *Types, instance, method string, opts ...MethodOption) (*MethodHandle, error) {
 	m, err := d.openMethod(ctx, types, instance, method, opts)
 	if err != nil {
@@ -73,7 +74,10 @@ func (d *Device) openMethod(ctx context.Context, types *Types, instance, method 
 	for _, o := range opts {
 		o(&cfg)
 	}
-	name := instance + "#" + method
+	name, err := adscodec.MethodAddress(instance, method)
+	if err != nil {
+		return nil, fmt.Errorf("method %q of %q: %w: %w", method, instance, ErrNotSent, err)
+	}
 	if err := types.from(d, name); err != nil {
 		return nil, err
 	}
@@ -98,7 +102,7 @@ func (d *Device) openMethod(ctx context.Context, types *Types, instance, method 
 	if err != nil {
 		return nil, fmt.Errorf("method %s: %w: %w", name, ErrNotSent, limit(err))
 	}
-	h, err := d.getHandle(ctx, instance+"#"+m.Name)
+	h, err := d.getHandle(ctx, instance+"#"+m.Name) // checked above
 	if err != nil {
 		return nil, types.seen(err)
 	}

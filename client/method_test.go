@@ -25,7 +25,11 @@ func methodProgram(t *testing.T) *program {
 			{Name: "Start", ReturnType: "BOOL", ReturnSize: 1, ReturnDataType: 33, Parameters: []adscodec.Parameter{
 				{Name: "ramp", Type: "BOOL", DataType: 33, Size: 1, Flags: in}, {Name: "speed", Type: "INT", DataType: 2, Size: 2, Flags: in}, {Name: "job", Type: "DINT", DataType: 3, Size: 4, Flags: out}}},
 			{Name: "Address", Parameters: []adscodec.Parameter{{Name: "p", Type: "POINTER TO INT", Size: 8, Flags: in}}},
-		}})
+			{Name: "Interface", Parameters: []adscodec.Parameter{{Name: "p", Type: "IFace", DataType: 21, Size: 8, Flags: in}}},
+			{Name: "InterfaceOut", Parameters: []adscodec.Parameter{{Name: "p", Type: "Holder", DataType: 65, Size: 8, Flags: out}}},
+			{Name: "Twice"}, {Name: "TWICE"}, {Name: "In#Start"},
+		}}, adscodec.DataType{Name: "IFace", Type: "ULINT", DataType: 21, Size: 8, Flags: 0x400},
+		adscodec.DataType{Name: "Holder", DataType: 65, Size: 8, Members: []adscodec.DataType{{Name: "p", Type: "IFace", DataType: 21, Size: 8}}})
 	p.vars["x#Start"] = nil
 	p.result = func() []byte { return counted(1, 5, 0, 0, 0) }
 	return p
@@ -245,6 +249,25 @@ func TestOpenMethodFails(t *testing.T) {
 	open(t, same, func(t *testing.T, p *program, d *Device, types *Types) {
 		both(t, d, types, "Stop", []error{adscodec.ErrNoMethod, ErrNotSent})
 		both(t, d, types, "Address", []error{adscodec.ErrUnsupportedType, ErrNotSent})
+		// Nothing is asked of the device after the entry of the symbol: no handle.
+		for name, target := range map[string]error{"Interface": adscodec.ErrUnsupportedType, "InterfaceOut": adscodec.ErrUnsupportedType, "Twice": adscodec.ErrMalformed} {
+			asked := p.asked
+			both(t, d, types, name, []error{target, ErrNotSent})
+			if n := p.asked - asked; n != 2*(8+1) || p.open != 0 {
+				t.Errorf("%s: %d requests, %d handles", name, n, p.open)
+			}
+		}
+		for _, name := range [][2]string{{"x", "In#Start"}, {"x#In", "Start"}, {"x", ""}, {"", "Start"}, {"x\x00", "Start"}} {
+			asked := p.asked
+			_, err := d.CallMethod(t.Context(), types, name[0], name[1], inputs)
+			only(t, err, ErrNotSent, adscodec.ErrMalformed)
+			if p.asked != asked {
+				t.Errorf("%q: %d requests", name, p.asked-asked)
+			}
+		}
+		if len(p.called) != 0 {
+			t.Errorf("called %x", p.called)
+		}
 		both(t, d, nil, "Start", []error{ErrStaleTypes, ErrNotSent})
 		p.entry.Type = "INT"
 		both(t, d, types, "Start", []error{adscodec.ErrUnsupportedType, ErrNotSent})

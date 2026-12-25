@@ -169,12 +169,17 @@ func parseMethod(c *cursor) (Method, bool) {
 }
 
 // Method finds a method of a type, or of the type that an alias stands for. The
-// name is not case-sensitive, but one that is written the same way comes first.
+// name is not case-sensitive.
 //
 // It fails with [ErrNoMethod], or with [ErrMalformed] when the device describes
-// the methods of the type in a way that this package cannot read. A device may
-// not list the methods that a function block inherits.
+// the methods of the type in a way that this package cannot read, when two of
+// them differ in upper and lower case only, or when the name cannot be that of a
+// method; see [MethodAddress]. A device may not list the methods that a function
+// block inherits.
 func (t *Types) Method(typ, name string) (Method, error) {
+	if _, err := MethodAddress("instance", name); err != nil {
+		return Method{}, err
+	}
 	at := typ
 	for range t.depthLimit() {
 		i, ok := t.composed(at)
@@ -188,12 +193,13 @@ func (t *Types) Method(typ, name string) (Method, error) {
 			}
 			found := -1
 			for n, m := range e.Methods {
-				if m.Name == name {
-					return m, nil
+				if !strings.EqualFold(m.Name, name) {
+					continue
 				}
-				if found < 0 && strings.EqualFold(m.Name, name) {
-					found = n
+				if found >= 0 {
+					return Method{}, malformed("%s has two methods %s", e.Name, name)
 				}
+				found = n
 			}
 			if found >= 0 {
 				return e.Methods[found], nil
@@ -220,6 +226,7 @@ type MethodCodec struct {
 	method          Method
 	inputs, outputs []Parameter
 	in, out         int
+	memory          int64
 }
 
 // MethodCodec checks that a method can be called with values. It refuses with
@@ -232,12 +239,22 @@ type MethodCodec struct {
 //   - a parameter whose length is in another one
 //   - an array as a parameter or return value; one in a structure is fine
 //   - a type that [Types.Encode] refuses, for an output too
-//   - a size that is not that of the type
+//   - a type that is not described down to its elementary types. For values
+//     alone, an ADS data type ID is enough
+//   - a flag that says that a type or a member is an address, or that is not
+//     known to be harmless
+//   - a size or a data type ID that contradicts the type
+//
+// So adding types to a table never changes how a method is converted.
 func (t *Types) MethodCodec(m Method) (*MethodCodec, error) {
+	if _, err := MethodAddress("instance", m.Name); err != nil {
+		return nil, err
+	}
 	if m.Flags&MethodFlagNotCallable != 0 {
 		return nil, unsupported("method %s is flagged as not callable", m.Name)
 	}
-	c := &MethodCodec{types: t, method: m}
+	c := &MethodCodec{types: t, method: m, memory: 2 * structureMemory(len(m.Parameters))}
+	described := &signature{t, map[int]int64{}}
 	// One budget for all parameters: a table can name the same large type in
 	// each of them.
 	decode, encode := t.conversion(), t.conversion()
@@ -257,7 +274,12 @@ func (t *Types) MethodCodec(m Method) (*MethodCodec, error) {
 			return fmt.Errorf("%s: %w: the values have more than %d bytes", what, ErrTypeLimit, limit)
 		}
 		*total += n
-		// What can be encoded shows with a value of zeros.
+		memory, err := described.value(typ, id, uint64(n), 0)
+		if err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		}
+		c.memory = atMost(c.memory + memory)
+		// The bytes between members, and the limits, show with a value of zeros.
 		v, err := decode.decode(typ, id, make([]byte, n))
 		if err == nil {
 			err = encode.encode(typ, id, v, make([]byte, n))
@@ -307,6 +329,11 @@ func (c *MethodCodec) InputSize() int { return c.in }
 
 // ResultSize returns the length of the encoded return value and outputs.
 func (c *MethodCodec) ResultSize() int { return c.out }
+
+// Memory returns how many bytes DecodeInputs and EncodeResult allocate
+// together, at most and about. For small values in large arrays, that is many
+// times what is sent.
+func (c *MethodCodec) Memory() int64 { return c.memory + c.memory/4 + int64(c.out) }
 
 // EncodeInputs converts the inputs, by the names that the method has for them.
 // Each is needed, and any other name is an error: [ErrValue].

@@ -22,7 +22,7 @@ type Limits struct {
 	Handles       int // symbol handles for each connection; 4096
 	SumItems      int // items of a sum command; 500, the most Beckhoff specifies
 	Handlers      int // handlers running at once, abandoned ones and those whose answer waits for a slow client included; 32
-	Memory        int // bytes in requests, answers and subscriptions of every connection together; 64 MiB
+	Memory        int // bytes in requests, answers, subscriptions and the converted values of method calls, of every connection together; 64 MiB
 }
 
 func (l Limits) withDefaults() (Limits, error) {

@@ -72,6 +72,12 @@ func (t *Types) index() {
 		for _, m := range e.Members {
 			add(m.Type)
 		}
+		for _, m := range e.Methods {
+			add(m.ReturnType)
+			for _, p := range m.Parameters {
+				add(p.Type)
+			}
+		}
 		t.alias[i] = e.Type != "" && !strings.EqualFold(e.Type, e.Name) && !t.names[e.Name].pointer
 		if len(e.Enum) > 0 {
 			t.enums[i] = newEnumIndex(e.Enum)

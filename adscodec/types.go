@@ -431,7 +431,8 @@ func (c *conversion) decodeArray(typ string, id uint32, dimensions []Dimension, 
 	}
 	var level func(dimensions []Dimension) ([]any, error)
 	level = func(dimensions []Dimension) ([]any, error) {
-		var out []any
+		// There are at most as many as bytes, and as parts that may follow.
+		out := make([]any, 0, min(uint64(dimensions[0].Length), uint64(max(c.left, 0))))
 		for i := range dimensions[0].Length {
 			var v any
 			var err error
@@ -535,9 +536,10 @@ func (c *conversion) decodeStruct(e *DataType, b []byte) (any, error) {
 // otherwise. Bytes between members that the alignment explains are zero.
 //
 // It refuses with [ErrUnsupportedType] what it cannot write safely, on its own
-// or inside another type: pointers, PVOID and references, unions, function
-// blocks and other types with methods, types the table does not describe, and structures with bytes that belong to
-// no member. Zeros there could stop a PLC. Write the members one by one.
+// or inside another type: pointers, PVOID, references and what a flag says to be
+// an address, unions, function blocks and other types with methods, types the
+// table does not describe, and structures with bytes that belong to no member.
+// Zeros there could stop a PLC. Write the members one by one.
 func (t *Types) Encode(typ string, v any) ([]byte, error) {
 	size, err := t.SizeOf(typ)
 	if err != nil {
@@ -573,6 +575,9 @@ func (c *conversion) encode(typ string, id uint32, v any, out []byte) error {
 	}
 	if e.Flags&TypeFlagMethods != 0 {
 		return unsupported("%s is a function block: it has methods", e.Name)
+	}
+	if e.Flags&typeFlagsAddress != 0 {
+		return unsupported("%s is flagged as an address", e.Name)
 	}
 	if name, ok := v.(string); ok && len(e.Enum) > 0 {
 		if v, ok = c.enumValue(i, name); !ok {
@@ -736,6 +741,9 @@ func (c *conversion) covered(index, size int) error {
 			return malformed("%s has two members %q", e.Name, m.Name)
 		}
 		names[m.Name] = true
+		if m.Flags&typeFlagsAddress != 0 {
+			return unsupported("%s.%s is flagged as an address", e.Name, m.Name)
+		}
 		from, bits, align := 8*uint64(m.Offset), 8*uint64(m.Size), 0
 		if m.Flags&TypeFlagBitValues != 0 {
 			if m.Size != 1 {

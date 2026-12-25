@@ -20,6 +20,8 @@ The files in [tmc/testdata](tmc/testdata/README.md) are `.tmc` files of public p
 
 `TestMethodRunsOnce` calls a method that counts how often it ran, and loses, cuts or changes the answer on the way. The count is 1 in each case, also an hour later.
 
+`server/safety_test.go` has the cases in which a method could get something else than the client sent: addresses that only a flag tells about, types that are added later, and ambiguous names. The handlers fail the test when they run. The requests are also sent without the checks of the client.
+
 `TestMethodCodec` compares inputs and results with [adscodec/testdata/methods](adscodec/testdata/methods/README.md), the output of an encoder that shares no code with this module.
 
 The type tables in [adscodec/testdata/types](adscodec/testdata/types/README.md) were recorded from a TwinCAT 3.1.4026 runtime by another project, and from Beckhoff's .NET server. The README there gives source and licence.

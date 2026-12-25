@@ -126,7 +126,7 @@ func TestMethodRequests(t *testing.T) {
 		if err != nil || sum[0].Err() == nil {
 			t.Error("in a sum command:", sum, err)
 		}
-		for _, name := range []string{"Main.pump#Other", "Main.other#Start", "Main.rw#Start", "#Start", "Main.pump#"} {
+		for _, name := range []string{"Main.pump#Other", "Main.other#Start", "Main.rw#Start", "#Start", "Main.pump#", "Main.pump#Start#", "Main.pump##Start", "Main.pump#Start#Start"} {
 			_, err := d.ReadWrite(ctx, adscodec.GroupHandleByName, 0, 4, []byte(name+"\x00"))
 			code(t, name, err, adscodec.CodeSymbolNotFound)
 		}
@@ -140,7 +140,7 @@ func TestMethodRequests(t *testing.T) {
 		if out, err := raw(100, 1, 2); err != nil || len(out) != 5 {
 			t.Errorf("%x, %v", out, err)
 		}
-		for name, r := range map[string]server.Result{"nothing": {}, "no output": {Return: true}, "type": {Return: 1.5, Outputs: map[string]any{"job": 1}}, "range": {Return: true, Outputs: map[string]any{"job": 1 << 40}}} {
+		for name, r := range map[string]server.Result{"nothing": {}, "no output": {Return: true}, "type": {Return: 1.5, Outputs: map[string]any{"job": 1}}, "range": {Return: true, Outputs: map[string]any{"job": int64(1 << 40)}}} {
 			answer = r
 			_, err := raw(5, 1, 2)
 			code(t, name, err, adscodec.CodeDeviceError)

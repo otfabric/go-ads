@@ -51,7 +51,7 @@ A method call runs code in the PLC. The error of `MethodHandle.Call` matches exa
 
 After the last two, look at the state of the machine before you call again. `Device.CallMethod` gives the same errors, and `client.ErrNotSent` when it cannot open the method. An error of the release of the handle does not change the outcome. An error number or `FALSE` that the method returns is a result and not an error.
 
-`Device.OpenMethod` calls nothing. It also returns `adscodec.ErrNoMethod`, and `adscodec.ErrUnsupportedType` for a method that cannot be called safely.
+`Device.OpenMethod` calls nothing. It also returns `adscodec.ErrNoMethod`, `adscodec.ErrUnsupportedType` for a method that cannot be called safely, and `adscodec.ErrMalformed` for a name with `#` or two methods with the same name. All come with `client.ErrNotSent`.
 
 ## Discovery
 
