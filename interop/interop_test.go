@@ -30,13 +30,13 @@ const subnet = "10.214.0."
 
 var clients = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client"}
 
-// The images of ads-interop v0.2.1, from the manifest.json of its release.
+// The images of ads-interop v0.3.0, from the manifest.json of its release.
 var images = map[string]string{
-	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:f7b1df4c4f1bb1fb60f5924983a54f7ebe17fb77309f4b8e2eb819da122b6c91",
-	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:6898e87ff2ad43fd6cb410016c7818b9d8ab1d5f89b2617d75f0faf546d80e75",
-	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:7a2db44de921f6cf3a4365acb2393ead2f9395ddd2465b655d5c86eccdf16108",
-	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:f184b0a589e80fbd73d6d3dcf6021c586f2859731716933095649fbd7a847abe",
-	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:6de06c22d0cdd33d02b524a3e1d2b4cf41f9cb894d01de2486b26f500d9c0f35",
+	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:913f85e36896e7d221c0adb4059b8f5455677791d0cd876e4dd083ee08b7d730",
+	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:8ef2ea01b15173a35b4f92ab082aa03e09a00b12195070b3c418e154d3b5dd32",
+	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:4b1302bb93d030e49be38943a7e8a433a1711f46df25ed03aabcafecf3b89395",
+	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:daf192e53cbce63aa2795172c6313bdb84ea70f18d9120a360ed3af10b9dfb46",
+	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:c4441ab5c5356b56d5f620057fd22455b7b212798bd96b138cbceaa02fcbe155",
 }
 
 // image returns the image of an adapter: the pinned one, unless
@@ -143,7 +143,6 @@ func TestInterop(t *testing.T) {
 
 type capabilities struct {
 	Client []string `json:"clientOperations"`
-	Server []string `json:"serverOperations"`
 }
 
 func capabilitiesOf(t *testing.T, adapter string) (c capabilities) {
@@ -162,9 +161,6 @@ func testUDP(t *testing.T, net string, f Fixture, target ams.Addr, raw []byte) {
 	v := f.DeviceVersion
 	t.Run("client", func(t *testing.T) {
 		t.Parallel()
-		if !slices.Contains(capabilitiesOf(t, "ads-rs").Server, "add-route") {
-			t.Skip("the server of ads-rs does not offer it")
-		}
 		id := container(t, "--network", net, "--ip", subnet+"13", "-p", "127.0.0.1::48899/udp", image("ads-rs"), "server")
 		eventually(t, "the server is healthy", func() bool { return docker(t, "inspect", "-f", "{{.State.Health.Status}}", id) == "healthy" })
 		address := docker(t, "port", id, "48899/udp")
@@ -188,9 +184,6 @@ func testUDP(t *testing.T, net string, f Fixture, target ams.Addr, raw []byte) {
 		for i, adapter := range []string{"adslib", "ads-rs", "ads-async"} {
 			t.Run(adapter, func(t *testing.T) {
 				t.Parallel()
-				if !slices.Contains(capabilitiesOf(t, adapter).Client, "add-route") {
-					t.Skip("the client does not offer it")
-				}
 				host, local := fmt.Sprintf("%s%d", subnet, 50+i), fmt.Sprintf("192.0.2.%d.1.1", 60+i)
 				id := container(t, append(append([]string{"--ip", host}, args...), "-udp", ":48899")...)
 				eventually(t, "the server runs", func() bool { return docker(t, "inspect", "-f", "{{.State.Running}}", id) == "true" })

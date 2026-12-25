@@ -34,6 +34,7 @@
 
 - No test ran against a TwinCAT runtime or a Beckhoff device.
 - The route table over ADS (`Routes`, `AddRoute`, `RemoveRoute` of `client.Device`) was tested only against handlers written here. Its layout comes from two open-source implementations.
+- Adding a route over UDP was tested against a server that checks the user but keeps no route. That shows that the messages are right, not that a TwinCAT device installs the route.
 - Search was tested on loopback, not with a broadcast on a network.
 - WriteControl was tested only between the client and the server of this module.
 - No independent server gives an error for a single item of a sum read. The client is tested with answers of TwinCAT 2.11 and 3.1.4026 that another project recorded.

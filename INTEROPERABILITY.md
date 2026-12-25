@@ -2,7 +2,7 @@
 
 `make interop` tests this module against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop).
 
-**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.2.1, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
+**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.3.0, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
 
 | Implementation | Version |
 |---|---|
@@ -37,7 +37,7 @@ The server of ads-rs is the device that the tests of that crate run against.
 
 ## Discovery and routes over UDP
 
-These ran against images built from the unreleased v0.3.0 of ads-interop. The pinned images do not have the operations yet, so the workflow skips these tests until they are pinned.
+These tests show that the messages agree, not that a TwinCAT device installs a route: the server of ads-rs builds its answers with the message type of that crate, checks the user and keeps no route.
 
 | Our side | Other side | Identify | Add a route | Wrong password |
 |---|---|---|---|---|
