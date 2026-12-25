@@ -2,6 +2,30 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.3.1
+
+**Date:** 2026-12-25
+**Previous release:** v0.3.0
+
+A fix for a resource exhaustion: a device could keep a client busy for minutes with a small type table. Update if you use `Types` with devices or networks that you do not trust. The API is the same.
+
+Only v0.3.0 is affected. adsctl v0.3.0 uses it, and gets the fix with v0.3.1. A security advisory for both follows then.
+
+### Security
+
+- **Names of enumerations.** `EnumName`, and `Encode` with a name, searched an enumeration from the front: up to 65,535 names for each value, and an array can have a million values. At 150 µs for a search through all names, that adds up to more than two minutes. Both lookups now use an index.
+- **Names of types.** `Decode` and `Encode` examined the name of a type again for every element of an array. With a name of 65,000 bytes, 100,000 elements took 85 seconds, and the default limits allow ten times as many. The names are now examined once, when the table is made. What is left is about a microsecond for each element with such a name.
+
+### Unchanged
+
+- When several names of an enumeration have the same value, `EnumName` returns the first in the table. `Encode` takes the first name that is written the same way, or else the first that differs only in upper and lower case. The documentation says so now, and tests check it.
+
+### Behaviour to know about
+
+- `NewTypes`, and so `Device.Types`, does this work in advance: for the largest enumeration, 65,535 names, about 6 ms and 5 MB with short names, and 80 ms and 23 MB with names of 255 bytes. Part of the memory is needed only for a moment.
+
+---
+
 ## v0.3.0
 
 **Date:** 2026-12-25

@@ -36,6 +36,10 @@ type Types struct {
 	exact  map[string]int
 	folded map[string]int // upper case, the first of each
 	align  []int          // of each entry, in bytes
+	alias  []bool         // of each entry: it stands for another type
+
+	names map[string]resolved // every type name in the table
+	enums map[int]enumIndex   // by entry
 }
 
 // NewTypes makes a type table. Names are not case-sensitive, but one that is
@@ -62,6 +66,7 @@ func NewTypes(types []DataType, limits TypeLimits) (*Types, error) {
 		t.exact[types[i].Name] = i
 		t.folded[strings.ToUpper(types[i].Name)] = i
 	}
+	t.index()
 	w := walk{t, make([]int, len(types))}
 	for i := range t.list {
 		if _, err := w.entry(i, 1); err != nil {
@@ -102,11 +107,12 @@ func (t *Types) find(name string) (int, bool) {
 
 // SizeOf returns the size of a type in bytes.
 func (t *Types) SizeOf(typ string) (int, error) {
-	if n, err := SizeOf(typ); err == nil {
-		return n, nil
+	r := t.resolve(typ)
+	if r.elementary {
+		return r.value.size, nil
 	}
-	i, ok := t.find(typ)
-	if !ok {
+	i := r.entry
+	if i < 0 {
 		return 0, fmt.Errorf("%w: %q", ErrUnsupportedType, typ)
 	}
 	if t.list[i].Size > maxSize {
@@ -119,11 +125,6 @@ const (
 	maxSize      = 1 << 30 // fits an int on every platform
 	defaultBytes = 16 << 20
 )
-
-// under returns the type an alias, a subrange or an enumeration stands for.
-func (t DataType) under() (string, bool) {
-	return t.Type, t.Type != "" && !strings.EqualFold(t.Type, t.Name) && !isPointer(t.Name)
-}
 
 // walk finds types that contain themselves, and the alignment of each type.
 type walk struct {
@@ -148,7 +149,7 @@ func (w walk) entry(i, level int) (int, error) {
 		deepest, align = max(deepest, d), max(align, a)
 		return err
 	}
-	under, ok := e.under()
+	under, ok := w.under(i)
 	switch {
 	case len(e.Dimensions) > 0:
 		if err := add(e.Type, e.DataType, 0); err != nil {
@@ -200,17 +201,16 @@ func (w walk) named(name string, id, size uint32, level int) (depth, align int, 
 
 // composed returns the entry of a type that is not elementary and no address.
 func (t *Types) composed(name string) (int, bool) {
-	if _, err := lookup(name); err == nil || isPointer(name) {
-		return 0, false
-	}
-	return t.find(name)
+	r := t.resolve(name)
+	return r.entry, !r.elementary && !r.pointer && r.entry >= 0
 }
 
 func (t *Types) alignOf(name string, id, size uint32) int {
 	if i, ok := t.composed(name); ok {
 		return t.align[i]
 	}
-	if v, err := lookup(name); err == nil {
+	if r := t.resolve(name); r.elementary {
+		v := r.value
 		switch v.kind {
 		case kindString:
 			return 1
@@ -255,7 +255,7 @@ func (t *Types) Composed(item DataType) (DataType, bool) {
 		if len(e.Dimensions)+len(e.Members) > 0 {
 			return e, true
 		}
-		if name, ok = e.under(); !ok {
+		if name, ok = t.under(i); !ok {
 			break
 		}
 	}
@@ -318,10 +318,8 @@ func unsupported(format string, args ...any) error {
 //   - a date or a time: the number the device keeps, as uint64
 //   - anything the table does not describe: a copy of its bytes, as []byte
 func (t *Types) Decode(typ string, b []byte) (any, error) {
-	if _, ok := t.find(typ); !ok {
-		if _, err := lookup(typ); err != nil {
-			return nil, err
-		}
+	if r := t.resolve(typ); r.entry < 0 && !r.elementary {
+		return nil, unsupported("%q", typ)
 	}
 	return t.conversion().decode(typ, 0, b)
 }
@@ -330,24 +328,23 @@ func (c *conversion) decode(typ string, id uint32, b []byte) (any, error) {
 	if err := c.count(); err != nil {
 		return nil, err
 	}
-	if isPointer(typ) {
-		return c.decodeUnknown("", 0, b, true)
-	}
-	if _, err := lookup(typ); err == nil {
+	r := c.resolve(typ)
+	switch {
+	case r.pointer:
+		return c.decodeUnknown(platformNone, 0, b, true)
+	case r.elementary:
 		if err := c.countBytes(len(b)); err != nil {
 			return nil, err
 		}
-		return DecodeValue(typ, b)
+		return r.value.decode(typ, b)
+	case r.entry < 0:
+		return c.decodeUnknown(r.platform, id, b, false)
 	}
-	i, ok := c.find(typ)
-	if !ok {
-		return c.decodeUnknown(typ, id, b, false)
-	}
-	e := &c.list[i]
+	e := &c.list[r.entry]
 	if uint64(e.Size) != uint64(len(b)) {
 		return nil, malformed("%s of %d bytes, want %d", typ, len(b), e.Size)
 	}
-	under, ok := e.under()
+	under, ok := c.under(r.entry)
 	switch {
 	case len(e.Dimensions) > 0:
 		return c.decodeArray(e.Type, e.DataType, e.Dimensions, b)
@@ -356,19 +353,19 @@ func (c *conversion) decode(typ string, id uint32, b []byte) (any, error) {
 	case ok:
 		return c.decode(under, e.DataType, b)
 	}
-	return c.decodeUnknown(e.Name, e.DataType, b, false)
+	return c.decodeUnknown(c.resolve(e.Name).platform, e.DataType, b, false)
 }
 
 // native returns the elementary type of a type that the table does not break
-// down further, from its name or its ADS data type ID.
-func native(typ string, id uint32, size int) (string, bool) {
-	switch strings.TrimLeft(strings.ToUpper(typ), "_") {
-	case "UXINT", "XWORD": // 4 or 8 bytes, as the platform has
+// down further, from what its name says or its ADS data type ID.
+func native(p platform, id uint32, size int) (string, bool) {
+	switch p {
+	case platformUnsigned:
 		if size == 4 {
 			return "UDINT", true
 		}
 		return "ULINT", size == 8
-	case "XINT":
+	case platformSigned:
 		if size == 4 {
 			return "DINT", true
 		}
@@ -386,14 +383,14 @@ func native(typ string, id uint32, size int) (string, bool) {
 	return "", false
 }
 
-func (c *conversion) decodeUnknown(typ string, id uint32, b []byte, pointer bool) (any, error) {
+func (c *conversion) decodeUnknown(p platform, id uint32, b []byte, pointer bool) (any, error) {
 	if err := c.countBytes(len(b)); err != nil {
 		return nil, err
 	}
 	if pointer {
 		id = map[int]uint32{4: 19, 8: 21}[len(b)]
 	}
-	if name, ok := native(typ, id, len(b)); ok {
+	if name, ok := native(p, id, len(b)); ok {
 		if v, err := DecodeValue(name, b); err == nil {
 			return v, nil
 		}
@@ -531,7 +528,8 @@ func (c *conversion) decodeStruct(e *DataType, b []byte) (any, error) {
 
 // Encode converts a Go value to the bytes of a type. It takes what Decode
 // returns, and also a slice or an array of any type for an array, and a name
-// for an enumeration.
+// for an enumeration: the first that is written the same way, or else the first
+// that differs only in upper and lower case.
 //
 // A structure needs every member, and an array every element: [ErrValue]
 // otherwise. Bytes between members that the alignment explains are zero.
@@ -560,17 +558,16 @@ func (c *conversion) encode(typ string, id uint32, v any, out []byte) error {
 	if err := c.count(); err != nil {
 		return err
 	}
-	if isPointer(typ) {
+	r := c.resolve(typ)
+	switch {
+	case r.pointer:
 		return unsupported("%s is an address", typ)
+	case r.elementary:
+		return encodeInto(r.value, typ, v, out)
+	case r.entry < 0:
+		return encodeUnknown(typ, r.platform, id, v, out)
 	}
-	if _, err := lookup(typ); err == nil {
-		return encodeInto(typ, v, out)
-	}
-	i, ok := c.find(typ)
-	if !ok {
-		return encodeUnknown(typ, id, v, out)
-	}
-	e := &c.list[i]
+	i, e := r.entry, &c.list[r.entry]
 	if uint64(e.Size) != uint64(len(out)) {
 		return malformed("%s of %d bytes, want %d", typ, len(out), e.Size)
 	}
@@ -578,11 +575,11 @@ func (c *conversion) encode(typ string, id uint32, v any, out []byte) error {
 		return unsupported("%s is a function block: it has methods", e.Name)
 	}
 	if name, ok := v.(string); ok && len(e.Enum) > 0 {
-		if v, ok = e.enumValue(name); !ok {
+		if v, ok = c.enumValue(i, name); !ok {
 			return fmt.Errorf("%w: %s has no name %q", ErrValue, e.Name, name)
 		}
 	}
-	under, ok := e.under()
+	under, ok := c.under(r.entry)
 	switch {
 	case len(e.Dimensions) > 0:
 		return c.encodeArray(e.Type, e.DataType, e.Dimensions, v, out)
@@ -591,15 +588,15 @@ func (c *conversion) encode(typ string, id uint32, v any, out []byte) error {
 	case ok:
 		return c.encode(under, e.DataType, v, out)
 	}
-	return encodeUnknown(e.Name, e.DataType, v, out)
+	return encodeUnknown(e.Name, c.resolve(e.Name).platform, e.DataType, v, out)
 }
 
-func encodeInto(typ string, v any, out []byte) error {
+func encodeInto(t valueType, typ string, v any, out []byte) error {
 	// The name can stand for far more bytes than there are: check it first.
-	if n, err := SizeOf(typ); err != nil || n != len(out) {
-		return malformed("%s of %d bytes, want %d", typ, len(out), n)
+	if t.size != len(out) {
+		return malformed("%s of %d bytes, want %d", typ, len(out), t.size)
 	}
-	b, err := EncodeValue(typ, v)
+	b, err := t.encode(typ, v)
 	if err != nil {
 		return err
 	}
@@ -607,15 +604,19 @@ func encodeInto(typ string, v any, out []byte) error {
 	return nil
 }
 
-func encodeUnknown(typ string, id uint32, v any, out []byte) error {
+func encodeUnknown(typ string, p platform, id uint32, v any, out []byte) error {
 	if m, ok := v.(map[string]any); ok && len(m)+len(out) == 0 {
 		return nil // a structure without members
 	}
-	name, ok := native(typ, id, len(out))
+	name, ok := native(p, id, len(out))
 	if !ok {
 		return unsupported("nothing describes the %d bytes of %q", len(out), typ)
 	}
-	return encodeInto(name, v, out)
+	t, err := lookup(name)
+	if err != nil {
+		return err
+	}
+	return encodeInto(t, name, v, out)
 }
 
 // encodeArray counts as decodeArray does.
@@ -760,7 +761,8 @@ func (c *conversion) covered(index, size int) error {
 }
 
 // EnumName returns the name of a value of an enumeration, or of an alias of
-// one. v is any integer.
+// one. v is any integer. Of several names for a value, it returns the first in
+// the table.
 func (t *Types) EnumName(typ string, v any) (string, bool) {
 	neg, abs, ok := toInteger(v)
 	for range 1 + t.depthLimit() {
@@ -769,12 +771,10 @@ func (t *Types) EnumName(typ string, v any) (string, bool) {
 			return "", false
 		}
 		e := &t.list[i]
-		for _, n := range e.Enum {
-			if en, ea, _ := toInteger(n.Value); en == neg && ea == abs {
-				return n.Name, true
-			}
+		if name, ok := t.enumName(i, neg, abs); ok {
+			return name, true
 		}
-		if typ, found = e.under(); !found || len(e.Dimensions) > 0 || len(e.Members) > 0 {
+		if typ, found = t.under(i); !found || len(e.Dimensions) > 0 || len(e.Members) > 0 {
 			return "", false
 		}
 	}
@@ -786,15 +786,4 @@ func (t *Types) depthLimit() int {
 		return 0
 	}
 	return t.limits.Depth
-}
-
-func (t DataType) enumValue(name string) (any, bool) {
-	for _, same := range []func(a, b string) bool{func(a, b string) bool { return a == b }, strings.EqualFold} {
-		for _, n := range t.Enum {
-			if same(n.Name, name) {
-				return n.Value, true
-			}
-		}
-	}
-	return nil, false
 }

@@ -94,6 +94,10 @@ func DecodeValue(typ string, b []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return t.decode(typ, b)
+}
+
+func (t valueType) decode(typ string, b []byte) (any, error) {
 	if len(b) != t.size {
 		return nil, malformed("%s of %d bytes, want %d", typ, len(b), t.size)
 	}
@@ -134,13 +138,18 @@ func EncodeValue(typ string, v any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	bad := fmt.Errorf("%w: %v (%T) as %s", ErrValue, v, v, typ)
+	return t.encode(typ, v)
+}
+
+func (t valueType) encode(typ string, v any) ([]byte, error) {
+	// Only made when it is needed: v and typ can be long.
+	bad := func() error { return fmt.Errorf("%w: %v (%T) as %s", ErrValue, v, v, typ) }
 	out := make([]byte, 8)
 	switch t.kind {
 	case kindBool:
 		on, ok := v.(bool)
 		if !ok {
-			return nil, bad
+			return nil, bad()
 		}
 		if on {
 			out[0] = 1
@@ -150,11 +159,11 @@ func EncodeValue(typ string, v any) ([]byte, error) {
 	case kindFloat:
 		f, ok := toFloat(v)
 		if !ok {
-			return nil, bad
+			return nil, bad()
 		}
 		if t.size == 4 {
 			if !math.IsInf(f, 0) && math.IsInf(float64(float32(f)), 0) {
-				return nil, bad
+				return nil, bad()
 			}
 			le.PutUint32(out, math.Float32bits(float32(f)))
 		} else {
@@ -166,7 +175,7 @@ func EncodeValue(typ string, v any) ([]byte, error) {
 		switch {
 		case !ok, t.kind == kindUint && (neg || bits < 64 && abs >= 1<<bits),
 			t.kind == kindInt && !neg && abs >= 1<<(bits-1), t.kind == kindInt && neg && abs > 1<<(bits-1):
-			return nil, bad
+			return nil, bad()
 		}
 		if neg {
 			abs = -abs
@@ -176,10 +185,10 @@ func EncodeValue(typ string, v any) ([]byte, error) {
 	return out[:t.size:t.size], nil
 }
 
-func encodeString(t valueType, v any, bad error) ([]byte, error) {
+func encodeString(t valueType, v any, bad func() error) ([]byte, error) {
 	s, ok := v.(string)
 	if !ok || strings.ContainsRune(s, 0) {
-		return nil, bad
+		return nil, bad()
 	}
 	var enc []byte
 	if t.kind == kindWString {
@@ -189,10 +198,10 @@ func encodeString(t valueType, v any, bad error) ([]byte, error) {
 	} else if e, err := latin1(s); err == nil {
 		enc = e
 	} else {
-		return nil, bad
+		return nil, bad()
 	}
 	if len(enc) >= t.size {
-		return nil, bad
+		return nil, bad()
 	}
 	return append(enc, make([]byte, t.size-len(enc))...), nil
 }
