@@ -23,7 +23,8 @@ const (
 // and the addresses of its symbols.
 //
 // Two that are equal say less, see [Revision.HasOnlineChanges]. A device can
-// also change right after it was asked.
+// also change right after it was asked. So a check of the revision before a write
+// is best effort: it does not make the two one transaction.
 type Revision struct {
 	// SymbolVersion is one byte that changes with a download. An online change
 	// does not change it.

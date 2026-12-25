@@ -4,11 +4,10 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.6.0
 
-**Status:** draft
 **Date:** 2026-12-25
 **Previous release:** v0.5.0
 
-`WriteTyped` now notices an online change of a TwinCAT 3 program, and writes nothing with the types from before it. There is nothing to migrate.
+`WriteTyped` now looks for an online change of a TwinCAT 3 program, and writes nothing with the types from before one it finds. This is detection as good as the device allows. It is no transaction, and no protection against every online change: see the limitations below. There is nothing to migrate.
 
 ### Added
 
