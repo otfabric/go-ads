@@ -18,6 +18,8 @@ A Go implementation of ADS (Automation Device Specification) and AMS, the protoc
 - `tmc`: reads the types and symbols of a TwinCAT project from its `.tmc` file
 - `adscodec` and `ams`: the wire format, without I/O
 
+New to ADS? Start with [PROTOCOL.md](PROTOCOL.md).
+
 ADS has no encryption and no authentication. Use it on a protected network, and read [SECURITY.md](SECURITY.md).
 
 ## Install
@@ -67,6 +69,7 @@ result, err := plc.CallMethod(ctx, types, "Main.pump", "Start", map[string]any{"
 
 | Document | Content |
 |---|---|
+| [PROTOCOL.md](PROTOCOL.md) | ADS for newcomers |
 | [API.md](API.md) | What the packages offer |
 | [ERRORS.md](ERRORS.md) | Errors and how to test for them |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Packages, goroutines and locks |
