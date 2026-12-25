@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"reflect"
 	"runtime"
 	"slices"
@@ -244,5 +245,34 @@ func TestSumClientLimit(t *testing.T) {
 		}
 		_, err = d.SumRead(t.Context(), make([]adscodec.ReadRequest, 501))
 		code(t, "more than 500", err, adscodec.CodeInvalidSize)
+	})
+}
+
+// Symbols by handle: opened, written, read and closed with sum commands.
+func TestSumHandles(t *testing.T) {
+	run(t, nil, func(t *testing.T, b *bench) {
+		d, ctx := dial(t, b), t.Context()
+		opened, err := d.SumOpen(ctx, []string{"Main.rw2", "Main.nope", "Main.ro", "Main.rw"})
+		if err != nil || len(opened) != 4 {
+			t.Fatal(opened, err)
+		}
+		code(t, "unknown", opened[1].Err, adscodec.CodeSymbolNotFound)
+		rw2, ro, rw := opened[0].Handle, opened[2].Handle, opened[3].Handle
+		if s := rw2.Symbol(); s.Name != "Main.rw2" || s.Type != "DINT" || s.Size != 4 || rw.Symbol().Comment != "a comment" {
+			t.Errorf("%+v, %+v", s, rw.Symbol())
+		}
+		got, err := d.SumWriteHandles(ctx, []client.HandleWrite{{Handle: rw2, Data: []byte{1, 2, 3, 4}}, {Handle: ro, Data: []byte{9, 9}}, {Handle: rw, Data: []byte{5, 6}}})
+		same(t, "write", got, err, res{}, fail(adscodec.CodeInvalidAccess), res{})
+		got, err = d.SumReadHandles(ctx, []*client.Handle{rw, ro, rw2})
+		same(t, "read", got, err, res{Data: []byte{5, 6}}, res{Data: []byte{1, 0}}, res{Data: []byte{1, 2, 3, 4}})
+		got, err = d.SumClose(ctx, []*client.Handle{rw2, nil, ro, rw})
+		same(t, "close", got, err, res{}, res{}, res{}, res{})
+		if _, err := d.SumWriteHandles(ctx, []client.HandleWrite{{Handle: rw, Data: []byte{0, 0}}}); !errors.Is(err, client.ErrHandleClosed) || !errors.Is(err, client.ErrNotSent) {
+			t.Error(err)
+		}
+		// The device has forgotten them as well.
+		got, err = d.SumRead(ctx, []adscodec.ReadRequest{rd(adscodec.GroupValueByHandle, 1, 2), rd(adscodec.GroupValueByHandle, 2, 2), rd(adscodec.GroupValueByHandle, 3, 2)})
+		gone := fail(adscodec.CodeSymbolNotFound)
+		same(t, "after", got, err, gone, gone, gone)
 	})
 }

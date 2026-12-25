@@ -27,6 +27,7 @@ What the published pages leave open, and what this module does:
 | 0xF083 | The page shows only return codes in front of the data. ads-rs sends and expects a length behind each, and [go-ads of RuneRoven](https://github.com/RuneRoven/go-ads/blob/ee6f3a5741a1d0be88e6045dc3a90f2f2612356d/docs/PROTOCOL.md) reports the same for TwinCAT 2 and 3 | Not implemented; refused with 0x701 |
 | 0xF084, 0xF085, 0xF086 | The page and `AdsDef.h` differ | Not implemented; refused with 0x701 |
 | A sum command as an item of another | Not published | Refused with 0x701, for that item |
+| Symbols by handle in a sum command | A [sample of Beckhoff](https://infosys.beckhoff.com/content/1033/tc3_adsdll2/124836107.html) gets handles with 0xF082 and releases them with 0xF081, with the handle in the data and the index offset 0. The .NET API writes by handle ([SumHandleWrite](https://infosys.beckhoff.com/content/1033/tcadsnetref/7313704075.html)); its page does not show the bytes | `SumOpen` and `SumClose` do as the sample. `SumWriteHandles` sends items with 0xF005 and the handle as index offset, as for a single write. ads-rs 0.4.4 accepts that write, but wants the handle to release in the index offset (observed) |
 
 ## Data types
 

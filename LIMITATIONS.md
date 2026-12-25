@@ -26,7 +26,8 @@
 - The server refuses a subscription whose sample does not fit one frame: `server.Limits.FrameData` less 28 bytes.
 - A sum read does not say how many bytes the device had for an item. A value shorter than asked for is filled up, so ask for the size of the symbol.
 - A sum write is not atomic: an item that fails does not undo the others.
-- `client.Handle` cannot be used in a sum command. Use the index group and offset of the symbol.
+- `SumWrite` with the index groups and offsets of symbols can write to other symbols after an online change. `SumWriteHandles` uses handles, which the device can refuse then. Neither protects a structure whose layout changed.
+- `SumOpen`, `SumReadHandles`, `SumWriteHandles` and `SumClose` do not fall back to single requests on a device without sum commands.
 - `Handle.Close` waits for the operations that use the handle.
 - The server looks at values once in each cycle, so a value that changes twice within a cycle gives one sample.
 - The server ignores the maximum delay a client asks for: it sends each sample at once.
@@ -46,4 +47,5 @@
 - Search was tested on loopback, not with a broadcast on a network.
 - WriteControl was tested only between the client and the server of this module.
 - No independent server gives an error for a single item of a sum read. The client is tested with answers of TwinCAT 2.11 and 3.1.4026 that another project recorded.
+- `SumOpen` as a whole was tested only against the server of this module. No reference server has both sum commands and entries of symbols: against ads-rs, handles, the write by handle and its errors were tested one by one.
 - Certification: none.

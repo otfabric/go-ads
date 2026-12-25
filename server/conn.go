@@ -45,6 +45,33 @@ type outFrame struct {
 	reserved     int64
 	notification bool
 	starts       *subscription // of which this is the answer
+	slot         *slot         // of the handler that this is the answer for
+}
+
+// slot is one of the places for handlers. The handler and the answer to its
+// request each hold it: it is free when the handler has ended and the answer
+// has left the queue, or will not be sent.
+type slot struct {
+	holders atomic.Int32
+	free    func()
+}
+
+func (s *slot) release() {
+	if s.holders.Add(-1) == 0 {
+		s.free()
+	}
+}
+
+// drop releases what a frame holds that is not sent.
+func (c *conn) drop(f outFrame) {
+	c.s.memory.Add(-f.reserved)
+	c.freeSlot(f)
+}
+
+func (c *conn) freeSlot(f outFrame) {
+	if f.slot != nil {
+		f.slot.release()
+	}
 }
 
 func (c *conn) close(reason error) {
@@ -62,6 +89,10 @@ func (c *conn) write() {
 	for {
 		select {
 		case f := <-c.out:
+			// Before the client can see the answer and send the next request, and
+			// not before the frame has left the queue: a client that does not read
+			// would otherwise make any number of handlers wait for room in it.
+			c.freeSlot(f)
 			_, err := c.t.Write(f.b)
 			c.s.memory.Add(-f.reserved)
 			if err != nil {
@@ -88,7 +119,7 @@ func (c *conn) drain() {
 	for {
 		select {
 		case f := <-c.out:
-			c.s.memory.Add(-f.reserved)
+			c.drop(f)
 		default:
 			return
 		}
@@ -103,18 +134,22 @@ func (c *conn) send(f outFrame) {
 			c.drain()
 		}
 	case <-c.ctx.Done():
-		c.s.memory.Add(-f.reserved)
+		c.drop(f)
 	}
 }
 
 // answer sends the answer to a request: a return code, and data after it for
 // CodeOK.
 func (c *conn) answer(h ams.Header, code adscodec.ReturnCode, data []byte) {
+	c.send(answerFrame(h, code, data))
+}
+
+func answerFrame(h ams.Header, code adscodec.ReturnCode, data []byte) outFrame {
 	if code != adscodec.CodeOK {
 		data = make([]byte, fixedFields(h.Command))
 	}
 	b := adscodec.AppendResult(answerHeader(h, 0, 4+len(data)), code)
-	c.send(outFrame{b: append(b, data...)})
+	return outFrame{b: append(b, data...)}
 }
 
 // fixedFields returns the length of the fields behind the return code that an
@@ -147,21 +182,27 @@ func answerHeader(req ams.Header, code adscodec.ReturnCode, n int) []byte {
 // frame. They must fit what the client asked for, limit. The memory is reserved
 // before it is allocated, and copied once.
 func (c *conn) data(h ams.Header, size int, limit uint32, add func(b []byte) []byte) {
+	c.send(c.dataFrame(h, size, limit, add))
+}
+
+func (c *conn) dataFrame(h ams.Header, size int, limit uint32, add func(b []byte) []byte) outFrame {
 	if uint64(size) > uint64(limit) || size+8 > c.s.cfg.limits.FrameData {
-		c.answer(h, adscodec.CodeInvalidSize, nil)
-		return
+		return answerFrame(h, adscodec.CodeInvalidSize, nil)
 	}
 	if !c.s.reserve(int64(size)) {
-		c.answer(h, adscodec.CodeNoMemory, nil)
-		return
+		return answerFrame(h, adscodec.CodeNoMemory, nil)
 	}
 	b := adscodec.AppendResult(answerHeader(h, 0, size+8), adscodec.CodeOK)
 	b = binary.LittleEndian.AppendUint32(b, uint32(size))
-	c.send(outFrame{b: add(b), reserved: int64(size)})
+	return outFrame{b: add(b), reserved: int64(size)}
 }
 
 func (c *conn) counted(h ams.Header, data []byte, limit uint32) {
-	c.data(h, len(data), limit, func(b []byte) []byte { return append(b, data...) })
+	c.data(h, len(data), limit, appendTo(data))
+}
+
+func appendTo(data []byte) func([]byte) []byte {
+	return func(b []byte) []byte { return append(b, data...) }
 }
 
 func (c *conn) read() {
@@ -528,17 +569,29 @@ func (c *conn) run(h ams.Header, limit int, held int64, event func(adscodec.Retu
 		return false
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
+	place := &slot{free: func() { <-s.handlers }}
+	place.holders.Store(2)
 	var answered atomic.Bool
+	// finish answers once, and reports whether it did. It cancels the handler
+	// first: a client that does not read can hold up the answer.
 	finish := func(code adscodec.ReturnCode, data []byte) bool {
-		if c.ctx.Err() != nil || !answered.CompareAndSwap(false, true) {
+		if !answered.CompareAndSwap(false, true) {
+			return false
+		}
+		cancel()
+		if c.ctx.Err() != nil {
+			place.release() // no answer
 			return false
 		}
 		event(code, "")
+		var f outFrame
 		if code == adscodec.CodeOK && (h.Command == adscodec.CmdRead || h.Command == adscodec.CmdReadWrite) {
-			c.counted(h, data, uint32(limit))
+			f = c.dataFrame(h, len(data), uint32(limit), appendTo(data))
 		} else {
-			c.answer(h, code, nil)
+			f = answerFrame(h, code, nil)
 		}
+		f.slot = place
+		c.send(f)
 		return true
 	}
 	s.mu.Lock()
@@ -554,21 +607,19 @@ func (c *conn) run(h ams.Header, limit int, held int64, event func(adscodec.Retu
 		select {
 		case <-timer.C:
 			finish(adscodec.CodeDeviceTimeout, nil)
-			cancel()
 		case <-ctx.Done():
 		}
 	})
 	s.goLocked(false, func() {
 		code, data := adscodec.CodeDeviceError, []byte(nil)
 		defer func() {
-			_ = recover() // code is still CodeDeviceError
+			_ = recover()   // code is still CodeDeviceError
+			place.release() // before the client can see the answer
 			if !finish(code, data) {
 				s.stats.late.Add(1)
 				event(code, lateReason)
 			}
-			cancel()
 			s.memory.Add(-held)
-			<-s.handlers
 		}()
 		code, data = fn(ctx)
 	})

@@ -30,6 +30,8 @@ Every connection has a goroutine that reads requests, one that writes answers, a
 
 A sum command runs its items in order, each through the code of a single request. If one of them is for application code, the whole command takes one handler place and has one time limit; items that have not begun when it passes are left out. The answer is bounded by what the items ask for, and its memory is reserved before the first item runs.
 
+A slot for a handler has two holders: the handler, until it returns, and the answer to its request, until the writer of the connection takes it from the queue to send it. So an answer about a timeout counts as well. To free the slot earlier would let a client that does not read collect any number of waiting handlers; later would refuse the next request of a client that has its answer.
+
 All writes of clients to symbols go through one function, which checks every symbol that the range touches before it changes a byte.
 
 The type table is built and checked when `AddTypes` is called. A name that is no symbol is looked up as a part of one, so `Main.motor.speed` gets a handle to its bytes inside `Main.motor`, with the access rights of that symbol.
