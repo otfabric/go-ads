@@ -68,9 +68,10 @@ func clone(list []adscodec.DataType) []adscodec.DataType {
 //
 // The table describes the PLC program that runs now. After an online change or
 // a download, read it again: a structure may have the same name and size and
-// other members. The device counts such changes, and Types fails with
-// [ErrStaleTypes] when the count changed while it read the table; see
-// [Types.Check] for later.
+// other members. The application has to know when that happens, because the
+// device may not tell: see [Types.Check]. Types runs that check on the table it
+// read, and fails with [ErrStaleTypes] when the symbol version changed
+// meanwhile.
 func (d *Device) Types(ctx context.Context) (*Types, error) {
 	version, err := d.symbolVersion(ctx)
 	if err != nil {
@@ -98,10 +99,13 @@ func (d *Device) symbolVersion(ctx context.Context) (uint8, error) {
 	return b[0], nil
 }
 
-// Check asks the device whether the table is still that of its program, and
-// returns [ErrStaleTypes] when it is not. It sends one request.
+// Check asks the device for its symbol version, and returns [ErrStaleTypes]
+// when it is not the one the table was read with. It sends one request.
 //
-// The device counts in one byte, so 256 changes look like none.
+// An error means that the table is outdated. No error does not mean that it is
+// current: according to Beckhoff, an online change of a PLC program does not
+// change the symbol version. The version is also one byte, so 256 changes look
+// like none.
 func (t *Types) Check(ctx context.Context) error {
 	if t.codec() == nil {
 		return fmt.Errorf("%w: no table", ErrStaleTypes)
@@ -149,9 +153,8 @@ func (d *Device) typeTable(ctx context.Context) (*adscodec.Types, error) {
 // structures, arrays and enumerations too.
 //
 // types has to come from the same device and client, [ErrStaleTypes]
-// otherwise. ReadTyped does not ask whether the program has changed since, so
-// after an online change a value can end up under the name of another member:
-// see [Types.Check].
+// otherwise. ReadTyped does not run [Types.Check]. After a change of the
+// program, a value can end up under the name of another member.
 func (h *Handle) ReadTyped(ctx context.Context, types *Types) (any, error) {
 	if err := h.typed(types); err != nil {
 		return nil, err
@@ -171,9 +174,11 @@ func (h *Handle) ReadTyped(ctx context.Context, types *Types) (any, error) {
 // symbol with one request. An error of the conversion comes with [ErrNotSent].
 //
 // Before it writes, it runs [Types.Check], and writes nothing when that fails:
-// the error matches [ErrNotSent] and the cause, such as [ErrStaleTypes]. An online change between the check
-// and the write is not noticed here. A device that then refuses the handle,
-// with [adscodec.CodeSymbolVersionInvalid], prevents the write.
+// the error matches [ErrNotSent] and the cause, such as [ErrStaleTypes]. That
+// check does not notice an online change. The device may then refuse the handle
+// with [adscodec.CodeSymbolVersionInvalid], but a structure that kept its size
+// can also be written with its old layout. So read the table again after every
+// online change, before you write.
 //
 // Reading a structure, changing a member and writing it back also writes the
 // other members, with values the PLC may have changed in between. To change

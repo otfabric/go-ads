@@ -83,7 +83,7 @@ func nameData(name string) ([]byte, error) {
 // Close or, on most devices, the end of the connection. It belongs to the
 // connection of its client and cannot be used on another.
 //
-// After an online change of a PLC program, the device refuses a handle with
+// After an online change of a PLC program, the device can refuse a handle with
 // [adscodec.CodeSymbolVersionInvalid]: close it and open the symbol again.
 type Handle struct {
 	d      *Device

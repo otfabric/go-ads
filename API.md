@@ -17,7 +17,7 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Device.ReadValue`, `Device.WriteValue` | One access to a symbol by name, with conversion |
 | `Device.Types`, `Types` | The type table of a device, tied to the device, the client and the symbol version |
 | `Types.List`, `Types.Lookup`, `Types.SizeOf`, `Types.EnumName`, `Types.Decode`, `Types.Encode` | Read it and convert with it, as with an `adscodec.Types` |
-| `Types.Check` | Whether the program has changed since; `WriteTyped` asks before it writes |
+| `Types.Check` | Whether the symbol version has changed since; `WriteTyped` asks before it writes. It does not notice an online change |
 | `Device.ReadTyped`, `Device.WriteTyped`, `Handle.ReadTyped`, `Handle.WriteTyped` | Structures, arrays, enumerations and aliases too, with the type table |
 | `Device.Open`, `Handle` | Repeated access to a symbol |
 | `Device.Subscribe`, `Handle.Subscribe`, `SubscribeRequest`, `Subscription`, `Sample` | Notifications, with a queue and an `OverflowPolicy` (`DropOldest`, `FailOnOverflow`) for each subscription |

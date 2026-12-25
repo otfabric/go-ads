@@ -30,7 +30,7 @@ const (
 	GroupValueByHandle uint32 = 0xF005 // Read, Write, notifications: the offset is the handle
 	GroupReleaseHandle uint32 = 0xF006 // Write: the data is the handle
 	GroupInfoByName    uint32 = 0xF007 // ReadWrite: name to index group, offset and size
-	GroupSymbolVersion uint32 = 0xF008 // Read: a byte that changes with the symbol table
+	GroupSymbolVersion uint32 = 0xF008 // Read: a byte that changes with the symbol table, but not with an online change
 	GroupInfoByNameEx  uint32 = 0xF009 // ReadWrite: name to [Symbol]
 	GroupSymbolUpload  uint32 = 0xF00B // Read: every [Symbol]
 	GroupUploadInfo    uint32 = 0xF00C // Read: the first 8 bytes of [UploadInfo]

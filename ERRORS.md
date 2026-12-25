@@ -25,7 +25,7 @@ The reason comes with the first two:
 | `client.ErrInvalidAnswer` | The answer does not fit the request, or cannot be decoded |
 | `client.ErrLimit` | A limit of the client was reached |
 | `client.ErrHandleClosed` | The symbol handle was closed |
-| `client.ErrStaleTypes` | The type table is from another device or client, or the program has changed: read it again. `WriteTyped` returns it with `client.ErrNotSent`; `Types` and `Types.Check` return it alone, as they change nothing |
+| `client.ErrStaleTypes` | The type table is from another device or client, or the symbol version of the device has changed: read it again. An online change does not cause this error. `WriteTyped` returns it with `client.ErrNotSent`; `Types` and `Types.Check` return it alone, as they change nothing |
 
 `Subscription.Err` also gives:
 

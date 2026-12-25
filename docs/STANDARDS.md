@@ -42,7 +42,8 @@ No published page describes an entry of the type table. The layout comes from th
 | A bit member | Flag 0x20; offset and size count bits | Read as BOOL, single bits only |
 | The hidden address at the start of a function block | In the recorded table, a function block without members has 8 bytes | A structure with unexplained bytes is not written |
 | A member without bytes in the structure (properties, static variables) | Offset 0xFFFFFFFF or flag 0x20000 | Left out |
-| Symbol version (0xF008), one byte | The number is in `AdsDef.h`. ads-client watches it to notice a changed program; the .NET server answers it | Read before and after the type table, and before a typed write |
+| Symbol version (0xF008), one byte | The number is in `AdsDef.h`, not in the [specification of the system services](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/117463563.html), so a device may not have it. It changes when the ADS server restarts, and not with an online change of a PLC program ([AdsSymbolVersionChanged](https://infosys.beckhoff.com/content/1033/tc3_adsnetref/7312917643.html)). The .NET server answers it; those of ads-rs and ads-async refuse it, with 0x702 and 0x704 | Read before and after the type table, and before a typed write. A new version proves that the table is outdated; the same version proves nothing |
+| Symbol handle after an online change | It can become invalid: 0x711, and a new handle is needed ([return codes](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html)) | The error is passed on. No handle is opened again |
 | Methods of a type | A flag announces them | A type with methods is not written |
 | Index of an element in a name: `a[1,2]` | Element names in the .NET packages, for one dimension; IEC 61131-3 for more | The server finds `a[1,2]`, and not `a[1][2]` for an array with two dimensions |
 
