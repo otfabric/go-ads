@@ -2,7 +2,7 @@
 
 ## Not implemented
 
-- Conversion to and from Go structs: `ReadTyped` gives `map[string]any` and `[]any`.
+- Conversion to and from Go structs: a typed read gives `map[string]any` and `[]any`.
 - The methods, attributes and GUIDs of a type.
 - Dates and times as `time.Time`: they are the number the device keeps.
 - The sum commands 0xF083 to 0xF086: reads with the length of each item, and notifications. The server refuses them with 0x701, which stops the sum read of the ads crate (0xF083). The published sources contradict each other or the devices about them, see [docs/STANDARDS.md](docs/STANDARDS.md#sum-commands).
@@ -15,14 +15,14 @@
 
 - An AMS router keeps one connection for each IP address. A client on a machine that already runs an AMS router, such as TwinCAT, can break that router's connection to the device.
 - The symbol table has to fit one frame: `client.Limits.FrameData`, 16 MiB by default.
-- `WriteTyped` writes the whole symbol. If you read a structure, change a member and write it back, you also write back the other members, which the PLC may have changed in between. To change one member, write that: `Main.motor.speed`.
-- `WriteTyped` refuses what it could damage: pointers, `PVOID` and references, unions, function blocks and other types with methods, types without a description, and structures with bytes that no member explains. Write their members one by one.
+- `TypedHandle.Write` and `Device.WriteTyped` write the whole symbol. If you read a structure, change a member and write it back, you also write back the other members, which the PLC may have changed in between. To change one member, write that: `Main.motor.speed`.
+- They refuse what they could damage: pointers, `PVOID` and references, unions, function blocks and other types with methods, types without a description, and structures with bytes that no member explains. Write their members one by one.
 - A type table is that of the PLC program when it was read. After an online change or a download, read it again. `Types.Check` tells when.
-- **An online change can still go unnoticed.** The check is best effort, not a guarantee: only the PLC program itself could make a check and a write one step. Before `WriteTyped` writes, it compares the `Revision` of the device with that of the type table: the symbol version, and the counter of online changes and the compile time that TwinCAT 3 keeps ([docs/STANDARDS.md](docs/STANDARDS.md#data-types)). It then can still write a structure with its old layout, and so change other members than you meant, unless the device refuses the handle:
+- **An online change can still go unnoticed.** The check is best effort, not a guarantee: only the PLC program itself could make a check and a write one step. Right before `TypedHandle.Write` and `Device.WriteTyped` write, they compare the `Revision` of the device with that of the type table: the symbol version, and the counter of online changes and the compile time that TwinCAT 3 keeps ([docs/STANDARDS.md](docs/STANDARDS.md#data-types)). They then can still write a structure with its old layout, and so change other members than you meant, unless the device refuses the handle:
   - when the change comes after the check read the counter, and before the write. The check is a series of requests and not a snapshot: after the counter, it releases the handle and reads the symbol version once more, and then the write goes out;
-  - when the device does not have the counter, such as TwinCAT 2: `Types.Revision().HasOnlineChanges` is false then, and nothing else says so;
-  - when a `Handle` was opened before the change and the table was read after it: open the symbol again after you read a new table, or use `Device.WriteTyped`.
-- `ReadTyped` does not ask for the revision. After a change of the program, a value can end up under the name of another member until the table is read again. Call `Types.Check` where that matters.
+  - when the device does not have the counter, such as TwinCAT 2: `TypedHandle.Revision().HasOnlineChanges` is false then, and nothing else says so. The symbol and its types can then be from different programs too.
+- `TypedHandle.Read` does not ask for the revision, so that repeated reads stay fast. After a change of the program that nothing found yet, a value can end up under the name of another member. Call `TypedHandle.Check` after it where that matters. `Device.ReadTyped` does that itself.
+- `Handle` does not know the revision. `Handle.Write`, `Handle.WriteValue`, `Device.WriteValue` and the sum commands do not look for an online change: a `DINT` can be written to what has become a `REAL`, unless the device refuses the handle. `OpenTyped` takes elementary types too.
 - The order of members and the bytes between them come from the device, not from alignment rules here.
 - Names and `STRING` values are converted as Latin-1. The code page a device reports is not used.
 - The server sends the first sample of a subscription 20 ms after it wrote the answer, or one cycle if that is shorter. AdsLib drops a sample that comes before it has stored the handle, and ADS has no message that says when a client is ready. So the pause makes a lost first sample unlikely, but a client or network that stalls for longer can still lose it. With notifications on change, such a client sees the value when it changes next; one that must not miss it reads the symbol after it subscribed.

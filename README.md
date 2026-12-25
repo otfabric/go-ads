@@ -36,7 +36,12 @@ plc := c.Device(ams.Addr{NetID: netID, Port: 851})
 v, err := plc.ReadValue(ctx, "Main.counter")
 
 types, err := plc.Types(ctx) // describes structures, arrays and enumerations
-motor, err := plc.ReadTyped(ctx, types, "Main.motor") // map[string]any
+motor, err := plc.OpenTyped(ctx, types, "Main.motor")
+if err != nil {
+	return err
+}
+defer motor.Close(ctx)
+value, err := motor.Read(ctx) // map[string]any
 ```
 
 [e2e/example_test.go](e2e/example_test.go) is a complete program with a server, a client and a notification.

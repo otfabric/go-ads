@@ -283,6 +283,10 @@ func TestOnlineChange(t *testing.T) {
 	if r := types.Revision(); !r.HasOnlineChanges || r.OnlineChanges != 0 || r.Timestamp != 1<<24 {
 		t.Error(r)
 	}
+	h, err := d.OpenTyped(ctx, types, "Main.s")
+	if err != nil {
+		t.Fatal(err)
+	}
 	write := func(v int) error { return d.WriteTyped(ctx, types, "Main.s", map[string]any{"a": v}) }
 	if err := write(1); err != nil {
 		t.Fatal(err)
@@ -291,6 +295,12 @@ func TestOnlineChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := write(2); !errors.Is(err, client.ErrStaleTypes) || !errors.Is(err, client.ErrNotSent) {
+		t.Error(err)
+	}
+	if err := h.Write(ctx, map[string]any{"a": 2}); !errors.Is(err, client.ErrStaleTypes) || !errors.Is(err, client.ErrNotSent) {
+		t.Error(err)
+	}
+	if err := h.Close(ctx); err != nil {
 		t.Error(err)
 	}
 	if b, err := s.Value("Main.s"); err != nil || !bytes.Equal(b, []byte{1, 0}) {

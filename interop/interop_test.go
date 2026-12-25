@@ -315,8 +315,18 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 				if got, err := h.Read(ctx); err != nil || !bytes.Equal(got, want) {
 					t.Errorf("by handle %x, %v; want %x", got, err, want)
 				}
-				if value, err := h.ReadTyped(ctx, types); err != nil || !reflect.DeepEqual(value, s.Value) {
+				typed, err := d.OpenTyped(ctx, types, s.Name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if value, err := typed.Read(ctx); err != nil || !reflect.DeepEqual(value, s.Value) {
 					t.Errorf("value %#v, %v; want %#v", value, err, s.Value)
+				}
+				if typed.Revision().HasOnlineChanges {
+					t.Error("the reference has a counter of online changes")
+				}
+				if err := typed.Close(ctx); err != nil {
+					t.Error(err)
 				}
 				if _, err := adscodec.SizeOf(s.Type); err == nil {
 					if value, err := h.ReadValue(ctx); err != nil || value != s.Value {
@@ -360,6 +370,21 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 				if got, err := d.ReadTyped(ctx, types, name); err != nil || !reflect.DeepEqual(got, v) {
 					t.Errorf("%s: %v, %v; want %v", name, got, err, v)
 				}
+			}
+			h, err := d.OpenTyped(ctx, types, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range []any{v, before} {
+				if err := h.Write(ctx, v); err != nil {
+					t.Error(err)
+				}
+				if got, err := h.Read(ctx); err != nil || !reflect.DeepEqual(got, v) {
+					t.Errorf("%s with one handle: %v, %v; want %v", name, got, err, v)
+				}
+			}
+			if err := h.Close(ctx); err != nil {
+				t.Error(err)
 			}
 		}
 		if err := types.Check(ctx); err != nil {

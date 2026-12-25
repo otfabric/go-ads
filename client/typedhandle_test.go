@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: MIT
+
+package client
+
+import (
+	"bytes"
+	"errors"
+	"reflect"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/otfabric/go-ads/adscodec"
+)
+
+var motor = map[string]any{"a": int64(5), "b": int64(6)}
+
+// opened runs test with the types of a program and a symbol opened with them.
+func opened(t *testing.T, before func(p *program), test func(t *testing.T, p *program, cl *Client, h *TypedHandle)) {
+	t.Helper()
+	run(t, []Option{WithRequestTimeout(time.Second)}, func(t *testing.T, cl *Client, d *device) {
+		p := newProgram(t)
+		if before != nil {
+			before(p)
+		}
+		go p.run(t, d, nil)
+		dev := cl.Device(plcAddr)
+		types, err := dev.Types(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := dev.OpenTyped(t.Context(), types, "x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		test(t, p, cl, h)
+	})
+}
+
+func TestTypedHandle(t *testing.T) {
+	opened(t, nil, func(t *testing.T, p *program, cl *Client, h *TypedHandle) {
+		if v, err := h.Read(t.Context()); err != nil || !reflect.DeepEqual(v, map[string]any{"a": int64(1), "b": int64(2)}) {
+			t.Error(v, err)
+		}
+		for range 2 {
+			if err := h.Write(t.Context(), motor); err != nil {
+				t.Error(err)
+			}
+		}
+		if len(p.written) != 2 || !bytes.Equal(p.written[0], []byte{5, 0, 6, 0}) {
+			t.Errorf("wrote %x", p.written)
+		}
+		if h.Symbol().Type != "S" || h.Types().Revision() != h.Revision() || !h.Revision().HasOnlineChanges {
+			t.Errorf("%+v, %v", h.Symbol(), h.Revision())
+		}
+		if b, err := h.Raw().Read(t.Context()); err != nil || len(b) != 4 {
+			t.Errorf("%x, %v", b, err)
+		}
+		asked := p.asked
+		want(t, h.Write(t.Context(), map[string]any{"a": 1}), ErrNotSent, adscodec.ErrValue)
+		if err := h.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+		want(t, h.Close(t.Context()))
+		want(t, h.Write(t.Context(), motor), ErrNotSent, ErrHandleClosed)
+		_, err := h.Read(t.Context())
+		want(t, err, ErrNotSent, ErrHandleClosed)
+		if p.asked != asked+1 || p.open != 0 || cl.Stats().Handles != 0 {
+			t.Errorf("%d requests, %d and %d handles left", p.asked-asked, p.open, cl.Stats().Handles)
+		}
+	})
+}
+
+// The program changes before each request of OpenTyped in turn, also to one in
+// which the symbol has the same name, type and size, and other members.
+func TestOnlineChangeWhileOpening(t *testing.T) {
+	otherLayout := typeTable(t, adscodec.DataType{Name: "S", DataType: 65, Size: 4, Members: []adscodec.DataType{
+		{Name: "b", Type: "INT", DataType: 2, Size: 2}, {Name: "a", Type: "INT", DataType: 2, Offset: 2, Size: 2}}})
+	for name, change := range map[string]func(p *program){
+		"online change": func(p *program) { p.vars[onlineChanges], p.types = number(4), otherLayout },
+		"compiled":      func(p *program) { p.vars[appTimestamp] = number(1) },
+		"download":      func(p *program) { p.version++ },
+		"no counter":    func(p *program) { delete(p.vars, onlineChanges) },
+		"no access": func(p *program) {
+			p.refused = map[string]adscodec.ReturnCode{onlineChanges: adscodec.CodeInvalidAccess}
+		},
+	} {
+		refused := 0
+		for n := range 18 { // two looks of eight requests, the handle and the entry
+			run(t, nil, func(t *testing.T, cl *Client, d *device) {
+				p := newProgram(t)
+				var start int
+				go p.run(t, d, func(int) {
+					if start > 0 && p.asked == start+n {
+						change(p)
+					}
+				})
+				dev := cl.Device(plcAddr)
+				types, err := dev.Types(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				start = p.asked
+				h, err := dev.OpenTyped(t.Context(), types, "x")
+				if err == nil {
+					// The change came after the last look at what changed. The next
+					// one finds it.
+					err = h.Write(t.Context(), motor)
+					want(t, err, ErrNotSent)
+					_ = h.Close(t.Context())
+				} else {
+					refused++
+				}
+				if name == "no access" {
+					want(t, err, adscodec.CodeInvalidAccess)
+				} else if !errors.Is(err, ErrStaleTypes) && !errors.Is(err, ErrInvalidAnswer) { // the value of a variable that is gone
+					t.Errorf("%s before request %d: %v", name, n, err)
+				}
+				if len(p.written) != 0 || p.open != 0 || cl.Stats().Handles != 0 {
+					t.Errorf("%s before request %d: wrote %x, %d and %d handles left", name, n, p.written, p.open, cl.Stats().Handles)
+				}
+			})
+		}
+		if refused < 12 {
+			t.Errorf("%s: only %d refused", name, refused)
+		}
+	}
+}
+
+// Whichever request of OpenTyped fails, no handle is left.
+func TestOpenTypedFails(t *testing.T) {
+	for n := range 18 {
+		run(t, nil, func(t *testing.T, cl *Client, d *device) {
+			p := newProgram(t)
+			go p.run(t, d, nil)
+			dev := cl.Device(plcAddr)
+			types, err := dev.Types(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at, releases := p.asked+n, 0
+			p.fail = func(request int) bool { return request == at }
+			h, err := dev.OpenTyped(t.Context(), types, "x")
+			if want(t, err, adscodec.CodeBusy); h != nil {
+				t.Error("a handle and an error")
+			}
+			// The device keeps a handle that it refused to release: requests 3 and 6
+			// of a look.
+			if look := n % 10; look == 3 || look == 6 {
+				releases = 1
+			}
+			if p.open != releases || cl.Stats().Handles != 0 {
+				t.Errorf("request %d: %d and %d handles left", n, p.open, cl.Stats().Handles)
+			}
+		})
+	}
+	for name, c := range map[string]struct {
+		entry adscodec.Symbol
+		err   error
+	}{
+		"another size":   {adscodec.Symbol{Name: "x", Type: "S", Size: 6}, adscodec.ErrUnsupportedType},
+		"unknown type":   {adscodec.Symbol{Name: "x", Type: "T", Size: 4}, adscodec.ErrUnsupportedType},
+		"unknown symbol": {adscodec.Symbol{}, adscodec.CodeSymbolNotFound},
+	} {
+		run(t, nil, func(t *testing.T, cl *Client, d *device) {
+			p := newProgram(t)
+			if p.entry = c.entry; c.entry.Name == "" {
+				delete(p.vars, "x")
+			}
+			go p.run(t, d, nil)
+			dev := cl.Device(plcAddr)
+			types, err := dev.Types(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = dev.OpenTyped(t.Context(), types, "x")
+			if want(t, err, c.err); p.open != 0 || cl.Stats().Handles != 0 {
+				t.Errorf("%s: %d and %d handles left", name, p.open, cl.Stats().Handles)
+			}
+		})
+	}
+}
+
+// Types from elsewhere are refused before anything is sent.
+func TestOpenTypedForeignTypes(t *testing.T) {
+	opened(t, nil, func(t *testing.T, p *program, cl *Client, h *TypedHandle) {
+		other := plcAddr
+		other.Port++
+		types, asked := h.Types(), p.asked
+		for name, c := range map[string]struct {
+			d     *Device
+			types *Types
+		}{
+			"another device": {cl.Device(other), types},
+			"another client": {cl.Device(plcAddr), &Types{types.table, Device{&Client{}, plcAddr}, types.revision}},
+			"no table":       {cl.Device(plcAddr), nil},
+			"the zero value": {cl.Device(plcAddr), &Types{}},
+		} {
+			_, err := c.d.OpenTyped(t.Context(), c.types, "x")
+			want(t, err, ErrStaleTypes)
+			want(t, c.d.WriteTyped(t.Context(), c.types, "x", motor), ErrStaleTypes, ErrNotSent)
+			if p.asked != asked {
+				t.Errorf("%s: %d requests", name, p.asked-asked)
+			}
+		}
+	})
+}
+
+// After a change was found, nothing is sent with the handle but its release, also
+// when the revision is the old one again.
+func TestTypedHandleStaysStale(t *testing.T) {
+	for name, find := range map[string]func(t *testing.T, p *program, h *TypedHandle){
+		"write": func(t *testing.T, p *program, h *TypedHandle) {
+			p.vars[onlineChanges] = number(4)
+			want(t, h.Write(t.Context(), motor), ErrNotSent, ErrStaleTypes)
+			p.vars[onlineChanges] = number(3)
+		},
+		"check": func(t *testing.T, p *program, h *TypedHandle) {
+			p.version++
+			want(t, h.Check(t.Context()), ErrStaleTypes)
+			p.version--
+		},
+		"the counter is gone": func(t *testing.T, p *program, h *TypedHandle) {
+			delete(p.vars, onlineChanges)
+			want(t, h.Write(t.Context(), motor), ErrNotSent, ErrStaleTypes)
+			p.vars[onlineChanges] = number(3)
+		},
+		"the handle is invalid, read": func(t *testing.T, p *program, h *TypedHandle) {
+			p.broken = map[string]adscodec.ReturnCode{"x": adscodec.CodeSymbolVersionInvalid}
+			_, err := h.Read(t.Context())
+			want(t, err, adscodec.CodeSymbolVersionInvalid, ErrStaleTypes)
+			p.broken = nil
+		},
+		"the handle of the counter is invalid": func(t *testing.T, p *program, h *TypedHandle) {
+			p.stuck = map[string]adscodec.ReturnCode{onlineChanges: adscodec.CodeSymbolVersionInvalid}
+			want(t, h.Write(t.Context(), motor), ErrNotSent, ErrStaleTypes, adscodec.CodeSymbolVersionInvalid)
+			p.stuck = nil
+		},
+	} {
+		opened(t, nil, func(t *testing.T, p *program, cl *Client, h *TypedHandle) {
+			find(t, p, h)
+			asked := p.asked
+			_, err := h.Read(t.Context())
+			for _, err := range []error{err, h.Write(t.Context(), motor), h.Check(t.Context())} {
+				want(t, err, ErrStaleTypes)
+			}
+			if p.asked != asked || len(p.written) != 0 {
+				t.Errorf("%s: %d requests after it, wrote %x", name, p.asked-asked, p.written)
+			}
+			if err := h.Close(t.Context()); err != nil || p.open != 0 {
+				t.Errorf("%s: %v, %d handles left", name, err, p.open)
+			}
+		})
+	}
+	// The device refuses the write itself: it was sent, and nothing repeats it.
+	opened(t, nil, func(t *testing.T, p *program, cl *Client, h *TypedHandle) {
+		at := p.asked + 8
+		p.invalid = func(request int) bool { return request == at }
+		if err := h.Write(t.Context(), motor); !errors.Is(err, adscodec.CodeSymbolVersionInvalid) || !errors.Is(err, ErrStaleTypes) || errors.Is(err, ErrNotSent) {
+			t.Error(err)
+		}
+		if p.asked != at+1 {
+			t.Errorf("%d requests, want 9", p.asked-at+8)
+		}
+		want(t, h.Write(t.Context(), motor), ErrNotSent, ErrStaleTypes)
+	})
+}
+
+// When the revision is not known, nothing is written. The next write asks again:
+// nothing said that the program changed.
+func TestTypedHandleRevisionUnknown(t *testing.T) {
+	for name, c := range map[string]struct {
+		code adscodec.ReturnCode
+		err  error
+	}{"no access": {adscodec.CodeInvalidAccess, adscodec.CodeInvalidAccess}, "no answer": {0, ErrTimeout}} {
+		opened(t, nil, func(t *testing.T, p *program, cl *Client, h *TypedHandle) {
+			p.refused = map[string]adscodec.ReturnCode{onlineChanges: c.code}
+			err := h.Write(t.Context(), motor)
+			if want(t, err, ErrNotSent, c.err); errors.Is(err, ErrStaleTypes) || errors.Is(err, ErrOutcomeUnknown) || len(p.written) != 0 {
+				t.Errorf("%s: %v, wrote %x", name, err, p.written)
+			}
+			synctest.Wait() // for the device, after a timeout
+			p.refused = nil
+			if err := h.Write(t.Context(), motor); err != nil || len(p.written) != 1 {
+				t.Errorf("%s: %v, wrote %x", name, err, p.written)
+			}
+		})
+	}
+}
+
+// A device without the counter cannot tell, and Revision says so.
+func TestTypedHandleWithoutCounter(t *testing.T) {
+	opened(t, func(p *program) { delete(p.vars, onlineChanges) }, func(t *testing.T, p *program, cl *Client, h *TypedHandle) {
+		if h.Revision().HasOnlineChanges {
+			t.Errorf("%v", h.Revision())
+		}
+		if err := h.Write(t.Context(), motor); err != nil {
+			t.Error(err)
+		}
+		if i := slices.Index(p.reads, onlineChanges); i >= 0 {
+			t.Errorf("read %d is of the counter", i)
+		}
+	})
+}
+
+// The program changes before each request of a typed read. No value comes back
+// when the last look can tell.
+func TestOnlineChangeWhileReading(t *testing.T) {
+	for n := range 19 { // eight requests, the handle, the entry, the value, eight
+		run(t, nil, func(t *testing.T, cl *Client, d *device) {
+			p := newProgram(t)
+			start := 0
+			go p.run(t, d, func(int) {
+				if start > 0 && p.asked == start+n {
+					p.vars[onlineChanges] = number(4)
+				}
+			})
+			dev := cl.Device(plcAddr)
+			types, err := dev.Types(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			start = p.asked
+			v, err := dev.ReadTyped(t.Context(), types, "x")
+			if n <= 16 { // the counter is read with request 16
+				if want(t, err, ErrStaleTypes); v != nil {
+					t.Errorf("request %d: %v", n, v)
+				}
+			} else if err != nil {
+				t.Errorf("request %d: %v", n, err)
+			}
+			if p.open != 0 || cl.Stats().Handles != 0 {
+				t.Errorf("request %d: %d handles left", n, p.open)
+			}
+		})
+	}
+}

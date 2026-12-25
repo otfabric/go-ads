@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,15 +110,19 @@ func TestTyped(t *testing.T) {
 		run(t, nil, func(t *testing.T, cl *Client, d *device) {
 			entry, _ := adscodec.Symbol{Name: "x", Type: c.typ, Size: c.size}.Append(nil)
 			go func() {
-				answers := [][]byte{counted(1, 0, 0, 0), counted(entry...)}
+				// The check before opening comes first.
+				answers := [][]byte{counted(7), counted(7), counted(1, 0, 0, 0), counted(entry...)}
 				if c.sent && c.write == nil {
 					answers = append(answers, counted(append([]byte{1, 0, 0xFF, 0xFF}, make([]byte, c.size-4)...)...))
+					if c.err == nil {
+						answers = append(answers, counted(7), counted(7)) // the check after reading
+					}
 				} else if c.sent {
 					answers = append(answers, counted(7), counted(7), ok())
 				}
 				for i, a := range append(answers, ok()) {
 					h, b := d.next()
-					if i == 4 && c.sent && c.write != nil && !bytes.HasSuffix(b, []byte{4, 0, 0, 0, 1, 0, 0xFF, 0xFF}) {
+					if i == 6 && c.sent && c.write != nil && !bytes.HasSuffix(b, []byte{4, 0, 0, 0, 1, 0, 0xFF, 0xFF}) {
 						t.Errorf("%s: sent %x", name, b)
 					}
 					d.send(answerTo(h), a)
@@ -156,7 +161,7 @@ func TestTyped(t *testing.T) {
 	run(t, nil, func(t *testing.T, cl *Client, d *device) {
 		entry, _ := adscodec.Symbol{Name: "x", Type: "S", Size: 4}.Append(nil)
 		go func() {
-			for _, a := range [][]byte{counted(1, 0, 0, 0), counted(entry...), {8, 7, 0, 0}, ok()} {
+			for _, a := range [][]byte{counted(7), counted(7), counted(1, 0, 0, 0), counted(entry...), {8, 7, 0, 0}, ok()} {
 				h, _ := d.next()
 				d.send(answerTo(h), a)
 			}
@@ -194,17 +199,18 @@ func TestStaleTypes(t *testing.T) {
 		"the zero value": {func(*Device) *Types { return &Types{} }, nil, ErrStaleTypes, true},
 	} {
 		run(t, nil, func(t *testing.T, cl *Client, d *device) {
-			answers := [][]byte{counted(1, 0, 0, 0), counted(entry...)}
+			var answers [][]byte // nothing is sent when the table is from elsewhere
 			if c.version != nil {
-				answers = append(answers, c.version)
+				answers = [][]byte{counted(7), counted(7), counted(1, 0, 0, 0), counted(entry...), c.version}
 				if errors.Is(c.err, ErrStaleTypes) {
 					answers = append(answers, c.version)
 				}
+				answers = append(answers, ok())
 			}
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				for _, a := range append(answers, ok()) {
+				for _, a := range answers {
 					h, b := d.next()
 					if h.Command == adscodec.CmdWrite && !bytes.HasPrefix(b, []byte{6, 0xF0, 0, 0}) { // 0xF006 releases the handle
 						t.Errorf("%s: wrote %x", name, b)
@@ -221,12 +227,6 @@ func TestStaleTypes(t *testing.T) {
 		})
 	}
 	run(t, nil, func(t *testing.T, cl *Client, d *device) {
-		go func() {
-			for _, a := range [][]byte{counted(1, 0, 0, 0), counted(entry...), ok()} {
-				h, _ := d.next()
-				d.send(answerTo(h), a)
-			}
-		}()
 		_, err := cl.Device(plcAddr).ReadTyped(t.Context(), &Types{table, *cl.Device(other), Revision{SymbolVersion: 7}}, "x")
 		want(t, err, ErrStaleTypes, ErrNotSent)
 	})
@@ -254,6 +254,12 @@ func TestWriteFailsBeforeIt(t *testing.T) {
 					done := make(chan struct{})
 					go func() {
 						defer close(done)
+						for range 2 {
+							if typed { // the check before opening
+								h, _ := d.next()
+								d.send(answerTo(h), counted(7))
+							}
+						}
 						for i := 0; i <= stage; i++ {
 							h, _ := d.next()
 							if a := good[i]; i < stage {
@@ -293,7 +299,7 @@ func TestWriteFailsBeforeIt(t *testing.T) {
 	// A failure of the write itself keeps its outcome.
 	run(t, []Option{WithRequestTimeout(time.Second)}, func(t *testing.T, cl *Client, d *device) {
 		go func() {
-			for _, a := range append(good, counted(7), nil, ok()) {
+			for _, a := range slices.Concat([][]byte{counted(7), counted(7)}, good, [][]byte{counted(7), nil, ok()}) {
 				h, _ := d.next()
 				if a != nil {
 					d.send(answerTo(h), a)

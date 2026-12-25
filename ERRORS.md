@@ -26,7 +26,7 @@ The reason comes with the first two:
 | `client.ErrLimit` | A limit of the client was reached |
 | `client.ErrNoHandle` | `Open` or `SumOpen` failed when it asked for the handle: the device answered with the `adscodec.ReturnCode` that comes with it. This is no proof that the device has no handles: the symbol can be unknown, access can be refused, or the device has no sum commands, when `SumOpen` fails as a whole. A code without this error is about the entry of the symbol, for which the device gave a handle. After a timeout, the device may have given a handle |
 | `client.ErrHandleClosed` | The symbol handle was closed |
-| `client.ErrStaleTypes` | The type table is from another device or client, or the program of the device has changed (`client.Revision`): read it again. A device without a counter of online changes does not cause it after one: see `Revision.HasOnlineChanges`. `WriteTyped` returns it with `client.ErrNotSent`; `Types` and `Types.Check` return it alone, as they change nothing |
+| `client.ErrStaleTypes` | The type table is from another device or client, or the program of the device has changed (`client.Revision`): read it again. A device without a counter of online changes does not cause it after one: see `Revision.HasOnlineChanges`. A `TypedHandle` that returned it does so from then on: close it. A write returns it with `client.ErrNotSent`. The exception is a device that refused the write itself with `adscodec.CodeSymbolVersionInvalid`: then the write was sent, and the error has that code and not `client.ErrNotSent` |
 | `client.ErrProgramChanged` | The program of the device changed while `Device.Revision` read its revision: ask again. `Types` and `Types.Check` return it with `client.ErrStaleTypes` |
 
 `Subscription.Err` also gives:
@@ -36,7 +36,7 @@ The reason comes with the first two:
 | `client.ErrOverflow` | its queue was full, with `FailOnOverflow` |
 | `client.ErrHandler` | its handler panicked or called `runtime.Goexit` |
 
-`ReadTyped` and `WriteTyped` also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched. `WriteTyped` makes requests before the write, to open the symbol and to check the types. When one of those fails, nothing was written: the error matches `client.ErrNotSent` and the cause, such as `client.ErrTimeout` or an `adscodec.ReturnCode`, but never `client.ErrOutcomeUnknown`. Its text says which step failed. `Device.WriteValue` does the same when it cannot open the symbol. So for a write, look at `ErrNotSent` before the return code.
+`TypedHandle.Read`, `TypedHandle.Write`, `Device.ReadTyped` and `Device.WriteTyped` also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched. A write makes requests before it, to check the types and, for `Device.WriteTyped`, to open the symbol. When one of those fails, nothing was written: the error matches `client.ErrNotSent` and the cause, such as `client.ErrTimeout` or an `adscodec.ReturnCode`, but never `client.ErrOutcomeUnknown`. Its text says which step failed. `Device.WriteValue` does the same when it cannot open the symbol. So for a write, look at `ErrNotSent` before the return code.
 
 ## Discovery
 

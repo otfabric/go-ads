@@ -80,7 +80,8 @@ func nameData(name string) ([]byte, error) {
 	return b, nil
 }
 
-// Handle is a symbol opened for repeated access. The device keeps it until
+// Handle is a symbol opened for repeated access to its bytes, and to values of
+// elementary types. [TypedHandle] is the one for access with a type table. The device keeps it until
 // Close or, on most devices, the end of the connection. It belongs to the
 // connection of its client and cannot be used on another.
 //
@@ -200,7 +201,8 @@ func (h *Handle) Write(ctx context.Context, data []byte) error {
 }
 
 // ReadValue reads the symbol and converts it with [adscodec.DecodeValue]. It
-// takes elementary types and strings; [Handle.ReadTyped] takes the others.
+// takes elementary types and strings, and no type table; [TypedHandle.Read] takes
+// the others too.
 func (h *Handle) ReadValue(ctx context.Context) (any, error) {
 	if _, err := adscodec.SizeOf(h.symbol.Type); err != nil {
 		return nil, fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, err)
@@ -213,7 +215,8 @@ func (h *Handle) ReadValue(ctx context.Context) (any, error) {
 }
 
 // WriteValue converts v with [adscodec.EncodeValue] and writes it. It takes
-// elementary types and strings; [Handle.WriteTyped] takes the others.
+// elementary types and strings, and no type table; [TypedHandle.Write] takes the
+// others too. It does not check whether the program changed.
 func (h *Handle) WriteValue(ctx context.Context, v any) error {
 	b, err := adscodec.EncodeValue(h.symbol.Type, v)
 	if err != nil {

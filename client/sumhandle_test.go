@@ -335,6 +335,7 @@ func TestSumCloseWaits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			synctest.Wait() // a request is counted after it was sent
 			before := c.Stats().Requests
 			ctx, cancel := context.WithCancel(t.Context())
 			closed := make(chan error, 1)

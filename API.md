@@ -18,9 +18,10 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Device.Types`, `Types` | The type table of a device, tied to the device, the client and the revision of the program |
 | `Device.Revision`, `Types.Revision`, `Revision` | What tells one state of a PLC program from another: symbol version, count of online changes, compile time, and which of them the device has. A series of observations, not a snapshot |
 | `Types.List`, `Types.Lookup`, `Types.SizeOf`, `Types.EnumName`, `Types.Decode`, `Types.Encode` | Read it and convert with it, as with an `adscodec.Types` |
-| `Types.Check` | Whether the revision has changed since; `WriteTyped` asks before it writes |
-| `Device.ReadTyped`, `Device.WriteTyped`, `Handle.ReadTyped`, `Handle.WriteTyped` | Structures, arrays, enumerations and aliases too, with the type table |
-| `Device.Open`, `Handle` | Repeated access to a symbol |
+| `Types.Check` | Whether the revision has changed since |
+| `Device.OpenTyped`, `TypedHandle` | Repeated access to a symbol with the type table: structures, arrays, enumerations and aliases too. The symbol, the table and its revision belong together. `Read`, `Write`, `Check`, `Symbol`, `Types`, `Revision`, `Close`; `Raw` is the `Handle` below |
+| `Device.ReadTyped`, `Device.WriteTyped` | The same for one access |
+| `Device.Open`, `Handle` | Repeated access to the bytes of a symbol, or to a value of an elementary type. It uses no type table and does not check the revision |
 | `Device.SumOpen`, `OpenResult`, `Device.SumClose` | Open and close several symbols with sum commands |
 | `Device.SumReadHandles`, `Device.SumWriteHandles`, `HandleWrite` | Read or write several open symbols in one command, by handle |
 | `Device.Subscribe`, `Handle.Subscribe`, `SubscribeRequest`, `Subscription`, `Sample` | Notifications, with a queue and an `OverflowPolicy` (`DropOldest`, `FailOnOverflow`) for each subscription |

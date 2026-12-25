@@ -2,6 +2,55 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.7.0
+
+**Status:** draft
+**Date:** 2026-12-25
+**Previous release:** v0.6.0
+
+`Device.OpenTyped` opens a symbol together with the type table and its revision. A handle from an older PLC program can no longer be used with types read after the change. **There are breaking changes**, see below. This is still best effort: no transaction, and no protection against every online change.
+
+### Breaking
+
+- **`Handle.ReadTyped` and `Handle.WriteTyped` are removed.** They took any type table for a handle that was already open, and could not tell whether both were from the same program. Open the symbol with the table instead:
+
+  ```go
+  // before
+  h, err := plc.Open(ctx, "Main.motor")
+  v, err := h.ReadTyped(ctx, types)
+  err = h.WriteTyped(ctx, types, v)
+
+  // now
+  h, err := plc.OpenTyped(ctx, types, "Main.motor")
+  v, err := h.Read(ctx)
+  err = h.Write(ctx, v)
+  ```
+
+- **`Device.ReadTyped` checks the revision** before it opens the symbol and after it has read it. It returns `client.ErrStaleTypes` and no value when the program changed. Before, it returned a value that could be under the name of another member. It also refuses a type of another size before it reads.
+
+### Added
+
+- `client.TypedHandle`, with `Read`, `Write`, `Check`, `Symbol`, `Types`, `Revision` and `Close`. `Raw` gives the `Handle` below, for notifications and sum commands.
+- `Device.OpenTyped` compares the revision before it opens the symbol and after it has read its entry. When that fails, it has released the handle. `TypedHandle.Write` compares it right before each write.
+- After a `TypedHandle` found a change, `Read`, `Write` and `Check` fail with `client.ErrStaleTypes` and send nothing, also when the revision becomes the old one again. Nothing reads the types again, opens the symbol again or repeats a write.
+
+### Changed
+
+- `Device.WriteTyped` uses the same code. It now also compares the revision before it opens the symbol.
+- When the device refuses a typed access with 0x711, symbol version invalid, the error matches `client.ErrStaleTypes` too, besides the return code. For a write that was sent, it does not match `client.ErrNotSent`.
+- Each comparison takes up to eight requests. `OpenTyped` makes two, `Device.ReadTyped` and `Device.WriteTyped` two each, and `TypedHandle.Write` one for each write. `TypedHandle.Read` makes none.
+
+Access to bytes, with `Handle`, the sum commands and index groups, is unchanged, and so are `ReadValue` and `WriteValue`. The wire format is unchanged.
+
+### Limitations
+
+- **An online change between the last check and the write is not noticed.** Only the PLC program could make both one step.
+- A device without a counter of online changes, such as TwinCAT 2, does not tell about them, and `OpenTyped` does not fail for that: `TypedHandle.Revision().HasOnlineChanges` is false then.
+- `Handle` and its `ReadValue` and `WriteValue` do not check the revision.
+- This was tested with simulated devices, and not on a TwinCAT device.
+
+---
+
 ## v0.6.0
 
 **Date:** 2026-12-25
