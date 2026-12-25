@@ -1,0 +1,138 @@
+# ADR 0006: Remote method calls
+
+- Status: Proposed
+- Date: 2026-12-25
+
+## Context
+
+A method of a function block with the attribute [`TcRpcEnable`](https://infosys.beckhoff.com/content/1033/tc3_plc_intro/7145472907.html) can be called through ADS. A call runs code in the controller, so it is a change with effects that nobody outside the PLC program knows.
+
+What is known, and from where:
+
+| Subject | Known | Source |
+|---|---|---|
+| Address | A handle for `Path.instance#Method`, then ReadWrite to 0xF005 with the handle as index offset | [PLC method call](https://infosys.beckhoff.com/content/1033/tc3_adssamples_net/18014399555831179.html), Beckhoff's [PLC sample](https://github.com/Beckhoff-USA-Community/PLC-to-PLC-ADS-RPC) |
+| When it runs | After the PLC program, in the computing time left in the cycle. A method that takes longer can exceed the cycle time | The first page above |
+| Inputs | All in one block, in the order of the declaration, without padding | Observed with the server of Beckhoff.TwinCAT.Ads 8.0.123; the source of ads-client 2.2.0 does the same |
+| Result | The return value, then the outputs in the order of the declaration, without padding | The same. The example that ads-client documents, a BOOL followed by three REAL, fits |
+| Description | In the type table, behind the members: name, return type, flags, and name, type, size and direction of each parameter | ads-client and PLC4X; the table of the .NET server agrees |
+| `.tmc` files | `RpcEnable` on the name of a method, `RpcDirection` on the type of a parameter | A file of TwinCAT in `tmc/testdata` |
+
+Beckhoff publishes neither the layout of the data nor that of the description. **Nothing here was tried with a TwinCAT device.** The type table recorded from TwinCAT 3.1.4026 in `adscodec/testdata` has no callable method.
+
+Three observations with the .NET server shape the decision:
+
+- **It runs a method whose input has the wrong layout.** With padded input, 18 bytes for 11, the method ran with `LREAL` 0 for 1.5, and the answer was a success. So an outdated description does not fail: it runs code with wrong values.
+- **It runs the method before it looks at the length of the result.** With room for 2 bytes and a result of 11, it sent all 11. An answer that cannot be used does not mean that nothing happened.
+- `Path.instance#Method` has a handle and no entry in the symbol table: 0xF009 answers 0x710.
+
+## Decision
+
+### Client
+
+1. A method is opened with the types, as a symbol is with `OpenTyped`. There is no typed call without a table and no way to pass another table later.
+
+   ```go
+   m, err := device.OpenMethod(ctx, types, "Main.pump", "Start")
+   result, err := m.Call(ctx, map[string]any{"speed": 1200, "ramp": true})
+   // result.Return, result.Outputs["accepted"]
+   err = m.Close(ctx)
+   ```
+
+   | Name | Purpose |
+   |---|---|
+   | `Device.OpenMethod` | Reads the entry of the instance, finds the method in its type and gets the handle, with the revision compared before and after. Returns a `MethodHandle` |
+   | `MethodHandle.Call` | One call |
+   | `MethodHandle.Method`, `Types`, `Revision`, `Check`, `Close` | As for `TypedHandle` |
+   | `Device.CallMethod` | Opens, calls and closes, with the same code |
+
+   There is no separate API for bytes: `Device.ReadWrite` can already do that.
+
+2. Every input must be given, by its name. A missing one, an unknown one or a value that does not fit is an error with `ErrNotSent`. Nothing gets a default.
+
+3. The order of a call:
+
+   | Step | When it fails |
+   |---|---|
+   | Convert the inputs | `ErrNotSent` |
+   | Compare the revision | `ErrNotSent`, and `ErrStaleTypes` for a change |
+   | Send, once | See decision 4 |
+   | Compare the revision again, before the result is converted | `ErrMethodRan` |
+   | Convert the result | `ErrMethodRan` |
+
+   This is the same best effort as for a write. An online change between the check and the call stays possible, and here it can run a method with the wrong inputs.
+
+4. An error tells what is known about the method:
+
+   | Error | Meaning |
+   |---|---|
+   | `ErrNotSent` | It did not run |
+   | `ErrMethodRan`, new | The device answered with success, so the method ran. Its result is lost: the program changed, or the answer does not have the expected length or content |
+   | `ErrOutcomeUnknown` | No answer: a timeout, a cancelled context, or a lost connection |
+   | An `adscodec.ReturnCode` with `ErrOutcomeUnknown` | The device answered with an error, and no source says that the method did not run |
+   | An `adscodec.ReturnCode` alone | Only for 0x701, 0x702, 0x710 and 0x711: they say that the device does not know the service, the address, the symbol or the handle |
+
+   A return value of `FALSE` or an error number of the program is a result, not an error.
+
+5. **A call is never repeated**, whatever the error, and is not sent on another handle. The documentation says that a method that starts something should take an identifier from the caller, so that the program can recognise a repetition.
+
+6. The library refuses what it cannot send or read safely, when the method is opened:
+   - a method flagged as not callable
+   - pointers, references, interfaces and `VAR_IN_OUT`, and parameters whose length is in another one (`TcRpcLengthIs`)
+   - an array as a parameter or return value, not inside a structure. The author of ads-client advises against them, and no source shows their bytes
+   - a type that `Types.Encode` refuses for an input
+   - a parameter whose size differs from that of its type in the table
+
+7. A call is not an item of a sum command.
+
+### Codec
+
+8. `adscodec.DataType` gets `Methods`. A description of methods that is not as expected leaves the entry usable for values, and `OpenMethod` fails with `ErrMalformed`; it does not guess. The decoder checks each length before it allocates, and has a fuzz target.
+9. A type with methods is still refused by `Types.Encode`, as now.
+
+### Server
+
+10. The application registers a method with its handler. Without one, a method in the type table answers 0x701. This is the rule of ADR 0003 for anything that changes state.
+
+    ```go
+    err := s.HandleMethod("Main.pump", "Start", func(ctx context.Context, c server.Call) (server.Result, error) { … })
+    ```
+
+11. The server is stricter than the .NET one. The input must have exactly the length of the parameters, and the result must fit what the client asked for. Otherwise the answer is 0x705, and the handler does not run.
+12. A handler runs outside locks and counts against `Limits.Handlers` (ADR 0004). It changes symbols with the methods of `Server`, as the rest of the application does, so `table.write` stays the only way for a client to change one.
+
+### Evidence
+
+13. ads-interop gets a fixture with methods first, in a minor version of its contract. The cases: mixed sizes that would show padding, outputs between inputs, a structure, a string, a method without parameters or result, wrong lengths.
+
+    | Client | Server |
+    |---|---|
+    | go-ads | Beckhoff.TwinCAT.Ads |
+    | Beckhoff.TwinCAT.Ads, ads-client | go-ads |
+
+    ads-client cannot test against the .NET server: it asks for 0xFFFFFFFF bytes where that server wants the exact number, and gets 0x705.
+
+14. The documentation of v0.8.0 says that method calls were tested with these implementations and not with TwinCAT, and lists the layout as observed. A test with a device should come before v1.0.0.
+
+## Consequences
+
+- One call of an open method costs 17 requests with TwinCAT 3: a revision before, the call, and a revision after. An application that calls often keeps the `MethodHandle` open; the checks remain.
+- Some errors that mean "refused" in practice are reported as unknown. That is the safe side: the caller reads back before it calls again.
+- The program decides whether values that belong together are applied together. A method that takes them all in one structure runs between two cycles of the program, which a sum write cannot promise. This is the base for the transactions planned after v0.8.0. They need more: the program has to check that the caller knows its current layout, because the client cannot close the gap in decision 3. That gets a record of its own.
+- adsctl gets `methods` to list and `call` to run one with `--yes`, after this release.
+
+## Alternatives
+
+- **Inputs as a list by position.** Shorter, but two values of the same type can be swapped without an error.
+- **A method as a `TypedHandle`.** `Read` and `Write` have no meaning for a method.
+- **Any ADS error means that the method did not run.** Simple for callers, but no source says so. The caller would repeat a call that may have run.
+- **No check after the call.** Saves eight requests. A result could then be converted with the types of another program, which `TypedHandle.Read` does not allow either.
+- **Accept arrays because the bytes are probably the elements in order.** To be revisited with evidence from a device.
+- **Wait for a TwinCAT device before starting.** The layout is supported by two independent implementations, and the checks above limit what a mistake can do. The missing evidence is stated instead.
+
+## Open questions for a device
+
+1. Do the inputs and the result have no padding there too?
+2. Does the table list the methods that a function block inherits? If not, `OpenMethod` does not find them.
+3. What does the device answer for a wrong input length, and does the method run?
+4. What does a handle of a method answer after an online change?

@@ -11,7 +11,7 @@ Planned, not promised. The version numbers show the order.
 | v0.5.0 | Symbols opened with the handle first |
 | v0.6.0 | Online changes noticed through the counters of TwinCAT 3 |
 | v0.7.0 | A symbol and its types opened together, tied to one revision of the program; typed access only that way |
-| v0.8.0 | Remote method calls |
+| v0.8.0 | Remote method calls ([ADR 0006](adr/0006-remote-method-calls.md), proposed) |
 | v0.9.0 | AMS router, file access |
 | v0.10.0 | ADS over MQTT, in a module of its own |
 | v0.11.0 | Secure ADS, for the modes a real TwinCAT runtime confirms ([ADR 0005](adr/0005-secure-ads-tls.md)) |
