@@ -315,14 +315,24 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 				if got, err := h.Read(ctx); err != nil || !bytes.Equal(got, want) {
 					t.Errorf("by handle %x, %v; want %x", got, err, want)
 				}
-				if value, err := h.ReadTyped(ctx, types); err != nil || !reflect.DeepEqual(value, s.Value) {
+				typed, err := d.OpenTyped(ctx, types, s.Name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if value, err := typed.Read(ctx); err != nil || !reflect.DeepEqual(value, s.Value) {
 					t.Errorf("value %#v, %v; want %#v", value, err, s.Value)
 				}
+				if typed.Revision().HasOnlineChanges {
+					t.Error("the reference has a counter of online changes")
+				}
+				if err := typed.Close(ctx); err != nil {
+					t.Error(err)
+				}
 				if _, err := adscodec.SizeOf(s.Type); err == nil {
-					if value, err := h.ReadValue(ctx); err != nil || value != s.Value {
+					if value, err := d.ReadValue(ctx, s.Name); err != nil || value != s.Value {
 						t.Errorf("value %v, %v", value, err)
 					}
-				} else if _, err := h.ReadValue(ctx); !errors.Is(err, adscodec.ErrUnsupportedType) {
+				} else if _, err := d.ReadValue(ctx, s.Name); !errors.Is(err, adscodec.ErrUnsupportedType) {
 					t.Error(err)
 				}
 				if got, err := d.Read(ctx, entry.Group, entry.Offset, len(want)); err != nil || !bytes.Equal(got, want) {
@@ -360,6 +370,21 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 				if got, err := d.ReadTyped(ctx, types, name); err != nil || !reflect.DeepEqual(got, v) {
 					t.Errorf("%s: %v, %v; want %v", name, got, err, v)
 				}
+			}
+			h, err := d.OpenTyped(ctx, types, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range []any{v, before} {
+				if err := h.Write(ctx, v); err != nil {
+					t.Error(err)
+				}
+				if got, err := h.Read(ctx); err != nil || !reflect.DeepEqual(got, v) {
+					t.Errorf("%s with one handle: %v, %v; want %v", name, got, err, v)
+				}
+			}
+			if err := h.Close(ctx); err != nil {
+				t.Error(err)
 			}
 		}
 		if err := types.Check(ctx); err != nil {

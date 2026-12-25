@@ -118,7 +118,11 @@ func (d *Device) appInfo(ctx context.Context, name string) (v uint32, ok bool, e
 		err = d.invalid("read", fmt.Errorf("%w: %d bytes, want 4", adscodec.ErrMalformed, len(b)))
 	}
 	if err != nil {
-		h.release(ctx)
+		if released := h.Close(context.WithoutCancel(ctx)); errors.Is(released, adscodec.CodeSymbolVersionInvalid) {
+			err = fmt.Errorf("%w; release the handle: %w", err, released) // the program changed
+		} else if released != nil {
+			d.c.logRelease(released)
+		}
 		return 0, false, fmt.Errorf("symbol %q: %w", name, err)
 	}
 	// An error here counts: the device can refuse the handle because the program

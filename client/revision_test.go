@@ -23,10 +23,13 @@ type program struct {
 	types   []byte
 	version byte
 
-	names   []string // the name of each handle, from 1
-	open    int      // handles that were not released
-	written [][]byte // to x
-	reads   []string // the names that were read, or "version"
+	names   []string         // the name of each handle, from 1
+	open    int              // handles that were not released
+	written [][]byte         // to x
+	reads   []string         // the names that were read, or "version"
+	asked   int              // requests
+	invalid func(n int) bool // the device answers request n with 0x711; nil for never
+	fail    func(n int) bool // the device answers request n with an error; nil for never
 }
 
 // run serves the program until the connection ends. before is called for each
@@ -40,6 +43,15 @@ func (p *program) run(t *testing.T, d *device, before func(n int)) {
 		b, _ := d.Body()
 		if before != nil {
 			before(n)
+		}
+		p.asked++
+		if p.fail != nil && p.fail(n) {
+			d.send(answerTo(h), codeOnly(adscodec.CodeBusy))
+			continue
+		}
+		if p.invalid != nil && p.invalid(n) {
+			d.send(answerTo(h), codeOnly(adscodec.CodeSymbolVersionInvalid))
+			continue
 		}
 		answer := number(uint32(adscodec.CodeInvalidIndexGroup))
 		switch h.Command {
@@ -160,7 +172,8 @@ func TestRevision(t *testing.T) {
 
 // The program changes before request n of a typed write, for each n. The write
 // has to be refused, except when what changed was read for the last time already:
-// the check is a series of requests and not a snapshot.
+// the check is a series of requests and not a snapshot. It looks twice: before it
+// opens the symbol and before it writes.
 func TestOnlineChangeBeforeWrite(t *testing.T) {
 	value := map[string]any{"a": 5, "b": 6}
 	online := func(p *program) { p.vars[onlineChanges] = number(4) }
@@ -176,7 +189,7 @@ func TestOnlineChangeBeforeWrite(t *testing.T) {
 		"the counter is gone": {func(p *program) { delete(p.vars, onlineChanges) }, onlineChanges},
 	} {
 		refusals := 0
-		for n := range 13 {
+		for n := range 21 {
 			run(t, nil, func(t *testing.T, cl *Client, d *device) {
 				p := newProgram(t)
 				start, noticed := -1, false
@@ -185,8 +198,13 @@ func TestOnlineChangeBeforeWrite(t *testing.T) {
 					last = request
 					if start >= 0 && request == start+n {
 						c.change(p)
-						i := slices.Index(p.reads, c.reads)
-						noticed = i < 0 || c.reads == "version" && !slices.Contains(p.reads[i+1:], c.reads)
+						times := 0
+						for _, name := range p.reads {
+							if name == c.reads {
+								times++
+							}
+						}
+						noticed = times < 2 || c.reads == "version" && times < 4
 					}
 				})
 				dev := cl.Device(plcAddr)
@@ -238,10 +256,17 @@ func TestReleaseRefusedBeforeWrite(t *testing.T) {
 			if len(p.written) != 0 {
 				t.Errorf("%s: wrote %x", name, p.written)
 			}
-			// An error of the read before it is the one that is returned.
+			// An error of the read before it comes first, and that the program
+			// changed is not lost.
 			p.broken = map[string]adscodec.ReturnCode{name: adscodec.CodeBusy}
 			_, err = dev.Revision(t.Context())
-			if want(t, err, adscodec.CodeBusy); errors.Is(err, adscodec.CodeSymbolVersionInvalid) {
+			want(t, err, adscodec.CodeBusy, adscodec.CodeSymbolVersionInvalid)
+			if code, _ := errors.AsType[adscodec.ReturnCode](err); code != adscodec.CodeBusy {
+				t.Error(err)
+			}
+			p.stuck[name] = adscodec.CodeInvalidAccess
+			_, err = dev.Revision(t.Context())
+			if want(t, err, adscodec.CodeBusy); errors.Is(err, adscodec.CodeInvalidAccess) {
 				t.Error(err)
 			}
 			if n := cl.Stats().Handles; n != 0 {

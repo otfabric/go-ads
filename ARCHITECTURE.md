@@ -43,7 +43,16 @@ The type table is built and checked when `AddTypes` is called. A name that is no
 
 The server finds parts of a symbol with `Types.Composed`, so it follows aliases by the same rules as the codec.
 
-The application keeps the table and passes it to each call. A `client.Types` knows its device, its client and the `Revision` of the program that held before and after it was read. `WriteTyped` reads the revision again before it writes. That costs eight requests with TwinCAT 3, and four on a device without its counters: a handle, a read and a release for each of the two variables, between two reads of the symbol version. An error of any of them fails the check, also of a release: the device may refuse the handle because the program changed. The variables are read by handle and not by address, because an online change can move them too ([docs/STANDARDS.md](docs/STANDARDS.md#data-types)).
+The application keeps the table. `Device.OpenTyped` binds it to a symbol in a `TypedHandle`, and no method takes a table for a handle that is already open: the handle could be from an older program than the table. `Device.ReadTyped`, `WriteTyped`, `ReadValue` and `WriteValue` use the same code for one access.
+
+| Part | Responsibility |
+|---|---|
+| `Handle` | Bytes, notifications, sum commands. No conversion, no checks |
+| `Types` | Definitions of types, the revision they are from, and whether they are stale |
+| `TypedHandle` | Typed access with a check of the revision |
+| `Device` | One access at a time, with the same code |
+
+A `client.Types` knows its device, its client and the `Revision` of the program that held before and after it was read. `OpenTyped` reads the revision again before it opens the symbol and after it has its entry, `TypedHandle.Write` before each write, and `TypedHandle.Read` after each read and before it converts the bytes. Whatever finds a change marks the `Types` as stale, for all handles with them and for good: the revision can become the old one again while the layout does not. An answer with 0x711 counts as a change wherever it comes. `Device.ElementaryTypes` reads the revision and no table. Each check costs eight requests with TwinCAT 3, and four on a device without its counters: a handle, a read and a release for each of the two variables, between two reads of the symbol version. An error of any of them fails the check, also of a release: the device may refuse the handle because the program changed. The variables are read by handle and not by address, because an online change can move them too ([docs/STANDARDS.md](docs/STANDARDS.md#data-types)).
 
 ## Discovery
 

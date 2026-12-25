@@ -671,7 +671,7 @@ func TestLoggerRate(t *testing.T) {
 	}
 }
 
-// A symbol is opened in two requests and closed in a third. Whichever fails,
+// A symbol is opened in two requests and closed in another. Whichever fails,
 // no handle stays counted, and a failed release does not hide the result.
 func TestSymbolRequestsFail(t *testing.T) {
 	entry, _ := adscodec.Symbol{Name: "a", Type: "INT", Size: 2}.Append(nil)
@@ -685,12 +685,13 @@ func TestSymbolRequestsFail(t *testing.T) {
 		"entry":        {[][]byte{counted(1, 0, 0, 0), refused, ok()}, true},
 		"short entry":  {[][]byte{counted(1, 0, 0, 0), counted(1), ok()}, true},
 		"value":        {[][]byte{counted(1, 0, 0, 0), counted(entry...), refused, ok()}, true},
-		"short value":  {[][]byte{counted(1, 0, 0, 0), counted(entry...), counted(1), ok()}, true},
-		"release":      {[][]byte{counted(1, 0, 0, 0), counted(entry...), counted(5, 0), refused}, false},
+		"short value":  {[][]byte{counted(1, 0, 0, 0), counted(entry...), counted(1), counted(7), counted(7), ok()}, true},
+		"revision":     {[][]byte{counted(1, 0, 0, 0), counted(entry...), counted(5, 0), counted(8), counted(8), ok()}, true},
+		"release":      {[][]byte{counted(1, 0, 0, 0), counted(entry...), counted(5, 0), counted(7), counted(7), refused}, false},
 	} {
 		run(t, nil, func(t *testing.T, cl *Client, d *device) {
 			go func() {
-				for _, a := range c.answers {
+				for _, a := range append([][]byte{counted(7), counted(7)}, c.answers...) { // the revision comes first
 					h, _ := d.next()
 					d.send(answerTo(h), a)
 				}

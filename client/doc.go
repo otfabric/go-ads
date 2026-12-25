@@ -20,7 +20,19 @@
 //	if err != nil {
 //		return err
 //	}
-//	v, err := plc.ReadTyped(ctx, types, "Main.motor") // map[string]any
+//	motor, err := plc.OpenTyped(ctx, types, "Main.motor")
+//	if err != nil {
+//		return err
+//	}
+//	defer motor.Close(ctx)
+//	v, err := motor.Read(ctx) // map[string]any
+//
+// The [TypedHandle] checks for each read and before each write that the PLC
+// program is still the one the types are from. When it changed, the error matches [ErrStaleTypes]:
+// read the types and open the symbol again. That is best effort and no
+// transaction, see [TypedHandle.Write]. [Device.ReadValue] and
+// [Device.WriteValue] do the same for one access, and [Handle] gives the bytes
+// without any check.
 //
 // # One connection for each router
 //

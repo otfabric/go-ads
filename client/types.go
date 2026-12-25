@@ -7,16 +7,27 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 
 	"github.com/otfabric/go-ads/adscodec"
 )
 
-// Types is the type table of one device, read over one connection. It does not
-// change, and any number of goroutines may use it.
+// Types is the type table of one device, read over one connection, and the
+// [Revision] of the PLC program it is from. [Device.Types] reads the whole table,
+// and [Device.ElementaryTypes] does without it. Any number of goroutines may use
+// it.
+//
+// The entries never change. When something that uses the table finds that the
+// program changed, the table is stale for all that use it: see [Types.Check].
 type Types struct {
 	table    *adscodec.Types
 	d        Device
 	revision Revision
+	stale    *atomic.Bool // shared by copies
+}
+
+func newTypes(table *adscodec.Types, d *Device, r Revision) *Types {
+	return &Types{table, *d, r, new(atomic.Bool)}
 }
 
 // codec returns the table; a nil *Types has none.
@@ -44,7 +55,7 @@ func (t *Types) SizeOf(typ string) (int, error) { return t.codec().SizeOf(typ) }
 func (t *Types) EnumName(typ string, v any) (string, bool) { return t.codec().EnumName(typ, v) }
 
 // Decode converts bytes that were read, for example a [Sample]; see
-// [adscodec.Types.Decode].
+// [adscodec.Types.Decode]. It does not check whether the table is stale.
 func (t *Types) Decode(typ string, b []byte) (any, error) { return t.codec().Decode(typ, b) }
 
 // Encode converts a value to bytes, and sends nothing; see
@@ -62,9 +73,8 @@ func clone(list []adscodec.DataType) []adscodec.DataType {
 	return list
 }
 
-// Types reads the type table of the device, which [Handle.ReadTyped] and
-// [Handle.WriteTyped] need. It can be large: the answer has to fit one frame,
-// see [Limits].
+// Types reads the type table of the device, which [Device.OpenTyped] needs. It
+// can be large: the answer has to fit one frame, see [Limits].
 //
 // The table describes the PLC program that runs now. After an online change or
 // a download, read it again: a structure may have the same name and size and
@@ -78,13 +88,33 @@ func (d *Device) Types(ctx context.Context) (*Types, error) {
 	}
 	table, err := d.typeTable(ctx)
 	if err != nil {
-		return nil, err
+		return nil, stale(err)
 	}
-	t := &Types{table, *d, revision}
+	t := newTypes(table, d, revision)
 	if err := t.Check(ctx); err != nil {
 		return nil, err
 	}
 	return t, nil
+}
+
+// ElementaryTypes returns a table with the elementary types and strings only,
+// for [Device.OpenTyped]. It reads the revision of the program and no type table,
+// so it is fast. [Types.List] is empty then.
+func (d *Device) ElementaryTypes(ctx context.Context) (*Types, error) {
+	revision, err := d.Revision(ctx)
+	if err != nil {
+		return nil, stale(err)
+	}
+	table, err := adscodec.NewTypes(nil, d.typeLimits())
+	if err != nil {
+		return nil, err
+	}
+	return newTypes(table, d, revision), nil
+}
+
+func (d *Device) typeLimits() adscodec.TypeLimits {
+	l := d.c.cfg.limits
+	return adscodec.TypeLimits{Depth: l.TypeDepth, Values: l.TypeValues, Bytes: l.FrameData}
 }
 
 // Revision returns the state of the program that the table was read from.
@@ -100,27 +130,53 @@ func (t *Types) Revision() Revision {
 // Check asks the device for its [Revision], and returns [ErrStaleTypes] when it
 // is not the one the table was read with.
 //
-// An error means that the table is outdated, or that the revision is not known.
-// No error means that no change was seen: one during the check or after it can go
-// unnoticed, see [Device.Revision]. A device without
+// Once a Check or anything else that uses the table found that the program
+// changed, the table is stale for good: Check and every [TypedHandle] with it
+// fail with [ErrStaleTypes] and [ErrNotSent], and it opens no symbol, also when
+// the revision becomes the old one again. Read the types again. Another table
+// does not know what was found with this one.
+//
+// Any other error means that the revision is not known now, and leaves the table
+// as it is. No error means that no change was seen: one during the check or after
+// it can go unnoticed, see [Device.Revision]. A device without
 // [Revision.HasOnlineChanges] does not tell about online changes.
 func (t *Types) Check(ctx context.Context) error {
 	if t.codec() == nil {
 		return fmt.Errorf("%w: no table", ErrStaleTypes)
 	}
-	now, err := t.d.Revision(ctx)
-	if err != nil {
-		return stale(err)
+	if err := t.usable(); err != nil {
+		return err
 	}
-	if now != t.revision {
-		return fmt.Errorf("types of %s: %w: %v, now %v", t.d.addr, ErrStaleTypes, t.revision, now)
+	now, err := t.d.Revision(ctx)
+	if err == nil && now != t.revision {
+		err = fmt.Errorf("types of %s: %w: %v, now %v", t.d.addr, ErrStaleTypes, t.revision, now)
+	}
+	if err != nil {
+		return t.seen(err)
+	}
+	return t.usable() // another goroutine may have found a change meanwhile
+}
+
+func (t *Types) usable() error {
+	if t.stale.Load() {
+		return fmt.Errorf("types of %s: %w: %w: the program changed after they were read", t.d.addr, ErrNotSent, ErrStaleTypes)
 	}
 	return nil
 }
 
-// stale adds ErrStaleTypes to an error about a program that changed.
+// seen is called with every error of the device while the table is used. It
+// remembers when err says that the program changed.
+func (t *Types) seen(err error) error {
+	if err = stale(err); errors.Is(err, ErrStaleTypes) {
+		t.stale.Store(true)
+	}
+	return err
+}
+
+// stale adds ErrStaleTypes to an error that says that the program changed: the
+// symbol version did, or the device answered with CodeSymbolVersionInvalid.
 func stale(err error) error {
-	if errors.Is(err, ErrProgramChanged) {
+	if (errors.Is(err, adscodec.CodeSymbolVersionInvalid) || errors.Is(err, ErrProgramChanged)) && !errors.Is(err, ErrStaleTypes) {
 		return fmt.Errorf("%w: %w", ErrStaleTypes, err)
 	}
 	return err
@@ -145,7 +201,7 @@ func (d *Device) typeTable(ctx context.Context) (*adscodec.Types, error) {
 			return nil, d.invalid("read types", err)
 		}
 	}
-	types, err := adscodec.NewTypes(list, adscodec.TypeLimits{Depth: l.TypeDepth, Values: l.TypeValues, Bytes: l.FrameData})
+	types, err := adscodec.NewTypes(list, d.typeLimits())
 	if errors.Is(err, adscodec.ErrTypeLimit) {
 		return nil, fmt.Errorf("read types %s: %w", d.addr, limit(err))
 	}
@@ -153,58 +209,6 @@ func (d *Device) typeTable(ctx context.Context) (*adscodec.Types, error) {
 		return nil, d.invalid("read types", err)
 	}
 	return types, nil
-}
-
-// ReadTyped reads the symbol and converts it with [adscodec.Types.Decode]:
-// structures, arrays and enumerations too.
-//
-// types has to come from the same device and client, [ErrStaleTypes]
-// otherwise. ReadTyped does not run [Types.Check]. After a change of the
-// program, a value can end up under the name of another member.
-func (h *Handle) ReadTyped(ctx context.Context, types *Types) (any, error) {
-	if err := h.typed(types); err != nil {
-		return nil, err
-	}
-	b, err := h.Read(ctx)
-	if err != nil {
-		return nil, err
-	}
-	v, err := types.Decode(h.symbol.Type, b)
-	if err != nil {
-		return nil, fmt.Errorf("symbol %q: %w", h.symbol.Name, limit(err))
-	}
-	return v, nil
-}
-
-// WriteTyped converts v with [adscodec.Types.Encode] and writes the whole
-// symbol with one request. An error of the conversion comes with [ErrNotSent].
-//
-// Before it writes, it runs [Types.Check], and writes nothing when that fails:
-// the error matches [ErrNotSent] and the cause, such as [ErrStaleTypes].
-//
-// Three things that check cannot know. An online change after the check read the
-// counter, and before the write. Any online change of a device without [Revision.HasOnlineChanges].
-// And whether the program changed after Open and before the table was read: open
-// the symbol again after you read a new table, or use [Device.WriteTyped]. In
-// each case the device may refuse the handle with
-// [adscodec.CodeSymbolVersionInvalid], but a structure that kept its size can
-// also be written with its old layout.
-//
-// Reading a structure, changing a member and writing it back also writes the
-// other members, with values the PLC may have changed in between. To change
-// one member, open that: "Main.motor.speed".
-func (h *Handle) WriteTyped(ctx context.Context, types *Types, v any) error {
-	if err := h.typed(types); err != nil {
-		return err
-	}
-	b, err := types.Encode(h.symbol.Type, v)
-	if err != nil {
-		return fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, limit(err))
-	}
-	if err := types.Check(ctx); err != nil {
-		return &notWritten{h.symbol.Name, "check the types", err}
-	}
-	return h.Write(ctx, b)
 }
 
 // limit adds ErrLimit to an error about a limit of the codec.
@@ -215,38 +219,79 @@ func limit(err error) error {
 	return err
 }
 
-// typed checks that types describes the symbol.
-func (h *Handle) typed(types *Types) error {
-	if types.codec() == nil || types.d != *h.d {
-		return fmt.Errorf("symbol %q: %w: %w: the table is not from this connection to %s", h.symbol.Name, ErrNotSent, ErrStaleTypes, h.d.addr)
-	}
-	n, err := types.table.SizeOf(h.symbol.Type)
-	if err != nil {
-		return fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, err)
-	}
-	if uint64(n) != uint64(h.symbol.Size) {
-		return fmt.Errorf("symbol %q: %w: %w: it has %d bytes, its type %s has %d", h.symbol.Name, ErrNotSent, adscodec.ErrUnsupportedType, h.symbol.Size, h.symbol.Type, n)
+// from checks that the table was read over the connection to d.
+func (t *Types) from(d *Device, symbol string) error {
+	if t.codec() == nil || t.d != *d {
+		return fmt.Errorf("symbol %q: %w: %w: the table is not from this connection to %s", symbol, ErrNotSent, ErrStaleTypes, d.addr)
 	}
 	return nil
 }
 
-// ReadTyped reads a symbol once; see [Handle.ReadTyped].
+// describes checks that the table has the type of the symbol, with its size.
+func (t *Types) describes(s adscodec.Symbol) error {
+	n, err := t.table.SizeOf(s.Type)
+	if err != nil {
+		return fmt.Errorf("symbol %q: %w: %w", s.Name, ErrNotSent, err)
+	}
+	if uint64(n) != uint64(s.Size) {
+		return fmt.Errorf("symbol %q: %w: %w: it has %d bytes, its type %s has %d", s.Name, ErrNotSent, adscodec.ErrUnsupportedType, s.Size, s.Type, n)
+	}
+	return nil
+}
+
+// ReadTyped reads a symbol once and converts it. It opens it as
+// [Device.OpenTyped] does and reads it as [TypedHandle.Read] does: the check
+// after the read is also the one after opening.
 func (d *Device) ReadTyped(ctx context.Context, types *Types, name string) (any, error) {
-	h, err := d.Open(ctx, name)
+	t, err := d.openTyped(ctx, types, name)
 	if err != nil {
 		return nil, err
 	}
-	defer h.release(ctx)
-	return h.ReadTyped(ctx, types)
+	defer t.release(ctx)
+	return t.Read(ctx)
 }
 
-// WriteTyped writes a symbol once; see [Handle.WriteTyped]. When the symbol
-// cannot be opened, the error matches [ErrNotSent] and the cause.
+// WriteTyped writes a symbol once. It opens it as [Device.OpenTyped] does and
+// writes it as [TypedHandle.Write] does: the check before the write is also the
+// one after opening. When the symbol cannot be opened, the error matches
+// [ErrNotSent] and the cause.
 func (d *Device) WriteTyped(ctx context.Context, types *Types, name string, v any) error {
-	h, err := d.Open(ctx, name)
+	t, err := d.openTyped(ctx, types, name)
 	if err != nil {
 		return &notWritten{name, "open the symbol", err}
 	}
-	defer h.release(ctx)
-	return h.WriteTyped(ctx, types, v)
+	defer t.release(ctx)
+	return t.Write(ctx, v)
+}
+
+// ReadValue reads a symbol of an elementary type or a string once. It is
+// [Device.ReadTyped] with [Device.ElementaryTypes]. For repeated access
+// [Device.OpenTyped] is faster.
+func (d *Device) ReadValue(ctx context.Context, name string) (any, error) {
+	t, err := d.openElementary(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	defer t.release(ctx)
+	return t.Read(ctx)
+}
+
+// WriteValue writes a symbol of an elementary type or a string once. It is
+// [Device.WriteTyped] with [Device.ElementaryTypes].
+func (d *Device) WriteValue(ctx context.Context, name string, v any) error {
+	t, err := d.openElementary(ctx, name)
+	if err != nil {
+		return &notWritten{name, "open the symbol", err}
+	}
+	defer t.release(ctx)
+	return t.Write(ctx, v)
+}
+
+// openElementary is openTyped with a revision that was just read.
+func (d *Device) openElementary(ctx context.Context, name string) (*TypedHandle, error) {
+	types, err := d.ElementaryTypes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("symbol %q: before it is opened: %w", name, err)
+	}
+	return d.bind(ctx, types, name)
 }
