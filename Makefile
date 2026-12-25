@@ -3,7 +3,7 @@
 # A go build that writes a binary uses -o bin/<name>, also from a nested module (GO-013).
 
 .DEFAULT_GOAL := help
-.PHONY: help check fmt fmt-check vet lint lint-ci vuln test coverage coverage-check coverage-pkg-check coverpkg-check fuzz bench cross docs-check e2e interop
+.PHONY: help check fmt fmt-check vet lint lint-ci vuln test coverage coverage-check coverage-pkg-check coverpkg-check fuzz bench adsdef-upstream cross docs-check e2e interop
 
 help: ## This help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "\033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -86,6 +86,9 @@ fuzz: ## Run every Fuzz target for FUZZTIME (targets discovered, never listed)
 
 bench: ## Benchmarks
 	@go test -run '^$$' -bench . -benchmem $(TEST_PKGS)
+
+adsdef-upstream: ## Compare the constants of Beckhoff's current AdsDef.h with the copy (network)
+	@ADSDEF_URL=https://raw.githubusercontent.com/Beckhoff/ADS/master/AdsLib/standalone/AdsDef.h go test -count=1 -run '^TestAdsDefUpstream$$' ./adscodec
 
 cross: ## Cross-compile without cgo for supported platforms
 	@for p in linux/amd64 linux/arm64 linux/arm darwin/arm64 windows/amd64; do \
