@@ -255,11 +255,12 @@ func (d *Device) ReadValue(ctx context.Context, name string) (any, error) {
 	return h.ReadValue(ctx)
 }
 
-// WriteValue writes a symbol once; see [Handle.WriteValue].
+// WriteValue writes a symbol once; see [Handle.WriteValue]. When the symbol
+// cannot be opened, the error matches [ErrNotSent] and the cause.
 func (d *Device) WriteValue(ctx context.Context, name string, v any) error {
 	h, err := d.Open(ctx, name)
 	if err != nil {
-		return err
+		return &notWritten{name, "open the symbol", err}
 	}
 	defer h.release(ctx)
 	return h.WriteValue(ctx, v)

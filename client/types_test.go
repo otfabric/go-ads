@@ -4,9 +4,12 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/otfabric/go-ads/adscodec"
 )
@@ -179,7 +182,8 @@ func TestStaleTypes(t *testing.T) {
 		notSent bool
 	}{
 		"changed":        {func(d *Device) *Types { return &Types{table, *d, 7} }, counted(8), ErrStaleTypes, true},
-		"refused":        {func(d *Device) *Types { return &Types{table, *d, 7} }, []byte{8, 7, 0, 0}, adscodec.CodeBusy, false},
+		"refused":        {func(d *Device) *Types { return &Types{table, *d, 7} }, []byte{8, 7, 0, 0}, adscodec.CodeBusy, true},
+		"invalid":        {func(d *Device) *Types { return &Types{table, *d, 7} }, counted(1, 2), ErrInvalidAnswer, true},
 		"another device": {func(d *Device) *Types { return &Types{table, *d.c.Device(other), 7} }, nil, ErrStaleTypes, true},
 		"another client": {func(d *Device) *Types { return &Types{table, Device{&Client{}, d.addr}, 7} }, nil, ErrStaleTypes, true},
 		"no table":       {func(*Device) *Types { return nil }, nil, ErrStaleTypes, true},
@@ -203,7 +207,7 @@ func TestStaleTypes(t *testing.T) {
 			}()
 			dev := cl.Device(plcAddr)
 			err := dev.WriteTyped(t.Context(), c.types(dev), "x", value)
-			if !errors.Is(err, c.err) || errors.Is(err, ErrNotSent) != c.notSent {
+			if !errors.Is(err, c.err) || errors.Is(err, ErrNotSent) != c.notSent || errors.Is(err, ErrOutcomeUnknown) {
 				t.Errorf("%s: %v", name, err)
 			}
 			<-done
@@ -219,4 +223,134 @@ func TestStaleTypes(t *testing.T) {
 		_, err := cl.Device(plcAddr).ReadTyped(t.Context(), &Types{table, *cl.Device(other), 7}, "x")
 		want(t, err, ErrStaleTypes, ErrNotSent)
 	})
+}
+
+// Whatever fails before the write, the write was not sent. That and the cause
+// are all the error says: not that the outcome is unknown.
+func TestWriteFailsBeforeIt(t *testing.T) {
+	table, err := adscodec.NewTypes(nil, adscodec.TypeLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, _ := adscodec.Symbol{Name: "x", Type: "INT", Size: 2}.Append(nil)
+	good := [][]byte{counted(entry...), counted(1, 0, 0, 0), counted(7)}
+	for stage, text := range []string{"open the symbol", "open the symbol", "check the types"} {
+		for _, typed := range []bool{true, false} {
+			if stage == 2 && !typed {
+				continue // WriteValue has no such request
+			}
+			for name, answer := range map[string][]byte{"timeout": nil, "refused": {8, 7, 0, 0}, "invalid": counted(1, 2, 3, 4, 5)} {
+				if stage == 1 && name == "invalid" || stage == 2 && name == "invalid" {
+					answer = counted()
+				}
+				run(t, []Option{WithRequestTimeout(time.Second)}, func(t *testing.T, cl *Client, d *device) {
+					done := make(chan struct{})
+					go func() {
+						defer close(done)
+						for i := 0; i <= stage; i++ {
+							h, _ := d.next()
+							if a := good[i]; i < stage {
+								d.send(answerTo(h), a)
+							} else if answer != nil {
+								d.send(answerTo(h), answer)
+							}
+						}
+						if stage == 2 { // the handle is released
+							h, b := d.next()
+							if !bytes.HasPrefix(b, []byte{6, 0xF0, 0, 0}) {
+								t.Errorf("sent %x", b)
+							}
+							d.send(answerTo(h), ok())
+						}
+					}()
+					dev := cl.Device(plcAddr)
+					var err error
+					if typed {
+						err = dev.WriteTyped(t.Context(), &Types{table, *dev, 7}, "x", 1)
+					} else {
+						err = dev.WriteValue(t.Context(), "x", 1)
+					}
+					if !errors.Is(err, ErrNotSent) || errors.Is(err, ErrOutcomeUnknown) || !strings.Contains(err.Error(), text) {
+						t.Errorf("stage %d, %s: %v", stage, name, err)
+					}
+					code, refused := errors.AsType[adscodec.ReturnCode](err)
+					if refused != (name == "refused") || refused && code != adscodec.CodeBusy ||
+						errors.Is(err, ErrTimeout) != (name == "timeout") || errors.Is(err, context.DeadlineExceeded) != (name == "timeout") || errors.Is(err, ErrInvalidAnswer) != (name == "invalid") {
+						t.Errorf("stage %d, %s: the cause is not in %v", stage, name, err)
+					}
+					<-done
+				})
+			}
+		}
+	}
+	// A failure of the write itself keeps its outcome.
+	run(t, []Option{WithRequestTimeout(time.Second)}, func(t *testing.T, cl *Client, d *device) {
+		go func() {
+			for _, a := range append(good, nil, ok()) {
+				h, _ := d.next()
+				if a != nil {
+					d.send(answerTo(h), a)
+				}
+			}
+		}()
+		dev := cl.Device(plcAddr)
+		err := dev.WriteTyped(t.Context(), &Types{table, *dev, 7}, "x", 1)
+		if want(t, err, ErrOutcomeUnknown, ErrTimeout); errors.Is(err, ErrNotSent) {
+			t.Error(err)
+		}
+	})
+}
+
+// Nothing an application gets from the table can change it.
+func TestTypesCannotChange(t *testing.T) {
+	table, err := adscodec.NewTypes([]adscodec.DataType{
+		{Name: "S", DataType: 65, Size: 4, Members: []adscodec.DataType{{Name: "a", Type: "INT", DataType: 2, Offset: 2, Size: 2}}},
+		{Name: "L", Type: "INT", DataType: 2, Size: 4, Dimensions: []adscodec.Dimension{{Length: 2}}},
+		{Name: "E", Type: "INT", DataType: 2, Size: 2, Enum: []adscodec.EnumValue{{Name: "On", Value: int64(1)}}},
+	}, adscodec.TypeLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	types := &Types{table: table}
+	before := clone(types.List())
+	change := func(e adscodec.DataType) {
+		for i := range e.Members {
+			e.Members[i].Offset = 0
+		}
+		for i := range e.Dimensions {
+			e.Dimensions[i].Length = 1
+		}
+		for i := range e.Enum {
+			e.Enum[i].Name = "Off"
+		}
+	}
+	for _, e := range types.List() {
+		change(e)
+		if e, ok := types.Lookup(e.Name); ok {
+			change(e)
+		}
+	}
+	if !reflect.DeepEqual(types.List(), before) {
+		t.Errorf("%+v, want %+v", types.List(), before)
+	}
+	if name, ok := types.EnumName("E", 1); !ok || name != "On" {
+		t.Error(name)
+	}
+	if n, err := types.SizeOf("S"); err != nil || n != 4 {
+		t.Error(n, err)
+	}
+	if b, err := types.Encode("L", []int{1, 2}); err != nil || !bytes.Equal(b, []byte{1, 0, 2, 0}) {
+		t.Errorf("%x, %v", b, err)
+	}
+	if v, err := types.Decode("S", []byte{1, 0, 2, 0}); err != nil || !reflect.DeepEqual(v, map[string]any{"a": int64(2)}) {
+		t.Error(v, err)
+	}
+	for _, none := range []*Types{nil, {}} {
+		if v, err := none.Decode("INT", []byte{1, 0}); v != int64(1) || none.List() != nil {
+			t.Error(v, err)
+		}
+		if err := none.Check(t.Context()); !errors.Is(err, ErrStaleTypes) {
+			t.Error(err)
+		}
+	}
 }

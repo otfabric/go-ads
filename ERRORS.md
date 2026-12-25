@@ -34,7 +34,7 @@ The reason comes with the first two:
 | `client.ErrOverflow` | its queue was full, with `FailOnOverflow` |
 | `client.ErrHandler` | its handler panicked or called `runtime.Goexit` |
 
-`ReadTyped` and `WriteTyped` also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched. `WriteTyped` makes requests before the write, to open the symbol and to check the types. When one of those fails, its error is returned as it is, and nothing was written.
+`ReadTyped` and `WriteTyped` also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched. `WriteTyped` makes requests before the write, to open the symbol and to check the types. When one of those fails, nothing was written: the error matches `client.ErrNotSent` and the cause, such as `client.ErrTimeout` or an `adscodec.ReturnCode`, but never `client.ErrOutcomeUnknown`. Its text says which step failed. `Device.WriteValue` does the same when it cannot open the symbol. So for a write, look at `ErrNotSent` before the return code.
 
 ## Discovery
 

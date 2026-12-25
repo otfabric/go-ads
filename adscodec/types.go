@@ -163,10 +163,16 @@ func (w walk) entry(i, level int) (int, error) {
 			if len(m.Dimensions) > 0 {
 				size = 0
 			}
-			if err := add(m.Type, m.DataType, size); err != nil {
+			d, a, err := w.named(m.Type, m.DataType, size, level+1)
+			if err != nil {
 				return 0, err
 			}
-			deepest = max(deepest, len(m.Dimensions))
+			// The type is that of an element: its depth comes on top of the
+			// dimensions. Otherwise it describes the array, dimensions included.
+			if w.arrayMember(&m) {
+				d += len(m.Dimensions)
+			}
+			deepest, align = max(deepest, d), max(align, a)
 		}
 	case ok:
 		if err := add(under, e.DataType, e.Size); err != nil {

@@ -494,6 +494,36 @@ func TestComposed(t *testing.T) {
 	}
 }
 
+// The dimensions of a member and the type of its elements add up.
+func TestTypeDepthOfArrayMembers(t *testing.T) {
+	in := structure("in", 2, item("i", "INT", 2, 0, 2))                                                          // 1
+	whole := DataType{Name: "whole", Type: "in", DataType: 65, Size: 8, Dimensions: []Dimension{{0, 2}, {0, 2}}} // 1 + 1 + 2
+	of := func(typ string, dimensions ...Dimension) DataType {
+		return structure("out", 8, DataType{Name: "a", Type: typ, DataType: 65, Size: 8, Dimensions: dimensions})
+	}
+	two := []Dimension{{0, 2}, {0, 2}}
+	for name, c := range map[string]struct {
+		out   DataType
+		depth int
+	}{
+		"structures":           {of("in", two...), 4},           // out, 2 dimensions, in
+		"numbers":              {of("INT", Dimension{0, 4}), 2}, // out, 1 dimension
+		"a type for the array": {of("whole", two...), 5},        // out, whole with its dimensions, in
+		"no dimensions":        {of("whole"), 5},
+	} {
+		list := []DataType{c.out, in, whole}
+		if name == "structures" || name == "numbers" {
+			list = list[:2]
+		}
+		if _, err := NewTypes(list, TypeLimits{Depth: c.depth}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := NewTypes(list, TypeLimits{Depth: c.depth - 1}); !errors.Is(err, ErrTypeLimit) {
+			t.Errorf("%s with a level less: %v", name, err)
+		}
+	}
+}
+
 func TestTypesLookup(t *testing.T) {
 	var none *Types
 	if v, err := none.Decode("INT", []byte{1, 0}); err != nil || v != int64(1) {

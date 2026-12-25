@@ -9,7 +9,7 @@ Each release gets a section here before it is made. The Release workflow publish
 
 Structures, arrays and enumerations.
 
-**Migration from v0.2.0:** none, unless you use package `interop`. The other packages only grew.
+**Migration from v0.2.0:** code compiles as it is, unless you use package `interop`. If you test the errors of `Device.WriteValue`, read the first point under "Behaviour to know about".
 
 ### Breaking
 
@@ -24,6 +24,7 @@ Structures, arrays and enumerations.
 
 ### Behaviour to know about
 
+- When a write fails before it is sent, for example because the symbol cannot be opened, the error now matches `ErrNotSent` and the cause, and never `ErrOutcomeUnknown`. This also changes `Device.WriteValue`, which returned the error of the earlier request as it was. A return code can therefore come with `ErrNotSent`.
 - `WriteTyped` writes the whole symbol and needs every member. To change one member, write that by its name.
 - `WriteTyped` refuses what it could damage: pointers, `PVOID`, references, unions, function blocks, and structures with bytes that no member explains.
 - A type table belongs to one device, one client and one symbol version. `WriteTyped` checks that before it writes, with one more request, and returns `ErrStaleTypes` and `ErrNotSent` when the program has changed: read the table again. A change between the check and the write can still go unnoticed. `ReadTyped` does not check the version: [LIMITATIONS.md](https://github.com/otfabric/go-ads/blob/v0.3.0/LIMITATIONS.md#behaviour-to-know-about).
