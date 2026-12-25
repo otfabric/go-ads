@@ -14,9 +14,9 @@ import (
 // Types is the type table of one device, read over one connection. It does not
 // change, and any number of goroutines may use it.
 type Types struct {
-	table   *adscodec.Types
-	d       Device
-	version uint8 // of the symbol table
+	table    *adscodec.Types
+	d        Device
+	revision Revision
 }
 
 // codec returns the table; a nil *Types has none.
@@ -68,56 +68,62 @@ func clone(list []adscodec.DataType) []adscodec.DataType {
 //
 // The table describes the PLC program that runs now. After an online change or
 // a download, read it again: a structure may have the same name and size and
-// other members. The application has to know when that happens, because the
-// device may not tell: see [Types.Check]. Types runs that check on the table it
-// read, and fails with [ErrStaleTypes] when the symbol version changed
-// meanwhile.
+// other members. [Types.Check] tells whether that is needed. Types runs that
+// check on the table it read, and fails with [ErrStaleTypes] when the program
+// changed meanwhile.
 func (d *Device) Types(ctx context.Context) (*Types, error) {
-	version, err := d.symbolVersion(ctx)
+	revision, err := d.Revision(ctx)
 	if err != nil {
-		return nil, err
+		return nil, stale(err)
 	}
 	table, err := d.typeTable(ctx)
 	if err != nil {
 		return nil, err
 	}
-	t := &Types{table, *d, version}
+	t := &Types{table, *d, revision}
 	if err := t.Check(ctx); err != nil {
 		return nil, err
 	}
 	return t, nil
 }
 
-func (d *Device) symbolVersion(ctx context.Context) (uint8, error) {
-	b, err := d.Read(ctx, adscodec.GroupSymbolVersion, 0, 1)
-	if err != nil {
-		return 0, err
+// Revision returns the state of the program that the table was read from.
+// Without [Revision.HasOnlineChanges], [Types.Check] does not notice an online
+// change.
+func (t *Types) Revision() Revision {
+	if t == nil {
+		return Revision{}
 	}
-	if len(b) != 1 {
-		return 0, d.invalid("read symbol version", fmt.Errorf("%w: %d bytes, want 1", adscodec.ErrMalformed, len(b)))
-	}
-	return b[0], nil
+	return t.revision
 }
 
-// Check asks the device for its symbol version, and returns [ErrStaleTypes]
-// when it is not the one the table was read with. It sends one request.
+// Check asks the device for its [Revision], and returns [ErrStaleTypes] when it
+// is not the one the table was read with.
 //
-// An error means that the table is outdated. No error does not mean that it is
-// current: according to Beckhoff, an online change of a PLC program does not
-// change the symbol version. The version is also one byte, so 256 changes look
-// like none.
+// An error means that the table is outdated, or that the revision is not known.
+// No error means that no change was seen: one during the check or after it can go
+// unnoticed, see [Device.Revision]. A device without
+// [Revision.HasOnlineChanges] does not tell about online changes.
 func (t *Types) Check(ctx context.Context) error {
 	if t.codec() == nil {
 		return fmt.Errorf("%w: no table", ErrStaleTypes)
 	}
-	version, err := t.d.symbolVersion(ctx)
+	now, err := t.d.Revision(ctx)
 	if err != nil {
-		return err
+		return stale(err)
 	}
-	if version != t.version {
-		return fmt.Errorf("types of %s: %w: symbol version %d, now %d", t.d.addr, ErrStaleTypes, t.version, version)
+	if now != t.revision {
+		return fmt.Errorf("types of %s: %w: %v, now %v", t.d.addr, ErrStaleTypes, t.revision, now)
 	}
 	return nil
+}
+
+// stale adds ErrStaleTypes to an error about a program that changed.
+func stale(err error) error {
+	if errors.Is(err, ErrProgramChanged) {
+		return fmt.Errorf("%w: %w", ErrStaleTypes, err)
+	}
+	return err
 }
 
 func (d *Device) typeTable(ctx context.Context) (*adscodec.Types, error) {
@@ -174,11 +180,15 @@ func (h *Handle) ReadTyped(ctx context.Context, types *Types) (any, error) {
 // symbol with one request. An error of the conversion comes with [ErrNotSent].
 //
 // Before it writes, it runs [Types.Check], and writes nothing when that fails:
-// the error matches [ErrNotSent] and the cause, such as [ErrStaleTypes]. That
-// check does not notice an online change. The device may then refuse the handle
-// with [adscodec.CodeSymbolVersionInvalid], but a structure that kept its size
-// can also be written with its old layout. So read the table again after every
-// online change, before you write.
+// the error matches [ErrNotSent] and the cause, such as [ErrStaleTypes].
+//
+// Three things that check cannot know. An online change after the check read the
+// counter, and before the write. Any online change of a device without [Revision.HasOnlineChanges].
+// And whether the program changed after Open and before the table was read: open
+// the symbol again after you read a new table, or use [Device.WriteTyped]. In
+// each case the device may refuse the handle with
+// [adscodec.CodeSymbolVersionInvalid], but a structure that kept its size can
+// also be written with its old layout.
 //
 // Reading a structure, changing a member and writing it back also writes the
 // other members, with values the PLC may have changed in between. To change

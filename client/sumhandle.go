@@ -133,7 +133,7 @@ func (d *Device) SumReadHandles(ctx context.Context, handles []*Handle) ([]adsco
 //
 // The bytes come from [adscodec.EncodeValue] or [Types.Encode], for the type in
 // [Handle.Symbol]. An online change can change the layout of a structure too:
-// see [Types.Check].
+// run [Types.Check] before you write one.
 func (d *Device) SumWriteHandles(ctx context.Context, items []HandleWrite) ([]adscodec.SumResult, error) {
 	done, err := d.useAll("sum write", len(items), func(i int) *Handle { return items[i].Handle })
 	if err != nil {

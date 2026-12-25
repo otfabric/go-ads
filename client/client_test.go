@@ -58,8 +58,20 @@ func run(t *testing.T, opts []Option, test func(t *testing.T, c *Client, d *devi
 	})
 }
 
-// next returns the next request.
+// next returns the next request. It answers for the variables about the program
+// itself: this device has none, as one without TwinCAT 3.
 func (d *device) next() (ams.Header, []byte) {
+	for {
+		h, b := d.nextOfAll()
+		if !bytes.Contains(b, []byte("TwinCAT_SystemInfoVarList")) {
+			return h, b
+		}
+		d.send(answerTo(h), number(uint32(adscodec.CodeSymbolNotFound)))
+	}
+}
+
+// nextOfAll returns the next request, whatever it is.
+func (d *device) nextOfAll() (ams.Header, []byte) {
 	d.t.Helper()
 	h, err := d.Next()
 	if err != nil {

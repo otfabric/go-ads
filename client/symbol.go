@@ -101,6 +101,19 @@ type Handle struct {
 // is never older than the handle. When the entry cannot be read, it releases the
 // handle. An error with [ErrNoHandle] is from the request for the handle.
 func (d *Device) Open(ctx context.Context, name string) (*Handle, error) {
+	h, err := d.getHandle(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if h.symbol, err = d.Symbol(ctx, name); err != nil {
+		h.release(ctx)
+		return nil, err
+	}
+	return h, nil
+}
+
+// getHandle returns a handle without the entry of its symbol.
+func (d *Device) getHandle(ctx context.Context, name string) (*Handle, error) {
 	request, err := nameData(name)
 	if err != nil {
 		return nil, err
@@ -118,12 +131,7 @@ func (d *Device) Open(ctx context.Context, name string) (*Handle, error) {
 		d.c.releaseHandles(1)
 		return nil, d.invalid("open symbol", err)
 	}
-	h := &Handle{d: d, handle: number}
-	if h.symbol, err = d.Symbol(ctx, name); err != nil {
-		h.release(ctx)
-		return nil, err
-	}
-	return h, nil
+	return &Handle{d: d, handle: number, symbol: adscodec.Symbol{Name: name}}, nil
 }
 
 // noHandle adds ErrNoHandle to an error that the device answered with.
