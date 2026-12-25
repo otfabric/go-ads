@@ -1,7 +1,12 @@
 # go-ads
 
+[![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![Go Reference](https://pkg.go.dev/badge/github.com/otfabric/go-ads.svg)](https://pkg.go.dev/github.com/otfabric/go-ads)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI Status](https://github.com/otfabric/go-ads/actions/workflows/ci.yml/badge.svg)](https://github.com/otfabric/go-ads/actions/workflows/ci.yml)
+[![Interop](https://github.com/otfabric/go-ads/actions/workflows/interop.yml/badge.svg)](https://github.com/otfabric/go-ads/actions/workflows/interop.yml)
+[![Code Coverage](https://codecov.io/gh/otfabric/go-ads/graph/badge.svg)](https://codecov.io/gh/otfabric/go-ads)
+[![Latest Release](https://img.shields.io/github/v/release/otfabric/go-ads?label=release)](https://github.com/otfabric/go-ads/releases)
 
 A Go implementation of ADS (Automation Device Specification) and AMS, the protocol of Beckhoff TwinCAT devices. No cgo, no dependencies outside the standard library.
 
