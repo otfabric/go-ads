@@ -6,6 +6,7 @@ go-ads/
 ├── adscodec/             data of the ADS commands, symbols, notifications, values
 ├── client/               one connection to a router; devices, handles, subscriptions
 ├── server/               one device: symbols, handlers, notifications
+├── discovery/            UDP: finds devices, adds routes; the responder for both
 ├── internal/
 │   ├── transport/        frames on a connection: limits and time limits
 │   ├── events/           bounded queue to application code that observes; log rate limit
@@ -15,7 +16,7 @@ go-ads/
 └── interop/              against other implementations (build tag)
 ```
 
-`client` and `server` do not import each other. The decisions behind this are in [docs/adr/](docs/adr/README.md).
+`client`, `server` and `discovery` do not import each other. The decisions behind this are in [docs/adr/](docs/adr/README.md).
 
 ## Client
 
@@ -30,6 +31,10 @@ Every connection has a goroutine that reads requests, one that writes answers, a
 A sum command runs its items in order, each through the code of a single request. If one of them is for application code, the whole command takes one handler place and has one time limit; items that have not begun when it passes are left out. The answer is bounded by what the items ask for, and its memory is reserved before the first item runs.
 
 All writes of clients to symbols go through one function, which checks every symbol that the range touches before it changes a byte.
+
+## Discovery
+
+A call of `discovery` opens a socket, sends, reads until its time limit and closes the socket. It leaves no goroutine. `Responder.Serve` answers one datagram after the other on the goroutine of its caller, and runs the route handler there too. So a slow handler delays the next answer, and nothing queues up but the datagrams of the operating system.
 
 ## Memory
 

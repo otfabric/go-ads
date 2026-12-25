@@ -22,6 +22,7 @@ import (
 	"github.com/otfabric/go-ads/adscodec"
 	"github.com/otfabric/go-ads/ams"
 	"github.com/otfabric/go-ads/client"
+	"github.com/otfabric/go-ads/discovery"
 	"github.com/otfabric/go-ads/server"
 )
 
@@ -137,6 +138,109 @@ func TestInterop(t *testing.T) {
 	t.Run("client", func(t *testing.T) { t.Parallel(); testClient(t, net, f, target) })
 	t.Run("server", func(t *testing.T) { t.Parallel(); testServer(t, net, f, raw) })
 	t.Run("sum", func(t *testing.T) { t.Parallel(); testSum(t, net, f, target) })
+	t.Run("udp", func(t *testing.T) { t.Parallel(); testUDP(t, net, f, target, raw) })
+}
+
+type capabilities struct {
+	Client []string `json:"clientOperations"`
+	Server []string `json:"serverOperations"`
+}
+
+func capabilitiesOf(t *testing.T, adapter string) (c capabilities) {
+	t.Helper()
+	doc := docker(t, "run", "--rm", image(adapter), "print-capabilities")
+	if err := json.Unmarshal([]byte(doc), &c); err != nil {
+		t.Fatalf("capabilities %s, %v", doc, err)
+	}
+	return c
+}
+
+// testUDP runs package discovery in both directions: its functions against the
+// server of ads-rs, and three reference clients against its Responder. The
+// servers have the user Administrator with the password 1.
+func testUDP(t *testing.T, net string, f Fixture, target ams.Addr, raw []byte) {
+	v := f.DeviceVersion
+	t.Run("client", func(t *testing.T) {
+		t.Parallel()
+		if !slices.Contains(capabilitiesOf(t, "ads-rs").Server, "add-route") {
+			t.Skip("the server of ads-rs does not offer it")
+		}
+		id := container(t, "--network", net, "--ip", subnet+"13", "-p", "127.0.0.1::48899/udp", image("ads-rs"), "server")
+		eventually(t, "the server is healthy", func() bool { return docker(t, "inspect", "-f", "{{.State.Health.Status}}", id) == "healthy" })
+		address := docker(t, "port", id, "48899/udp")
+		ctx := t.Context()
+		d, err := discovery.Identify(ctx, address)
+		if err != nil || d.Addr.NetID != target.NetID || d.Name != f.DeviceName || d.Version != (discovery.Version{Major: v.Major, Minor: v.Minor, Build: v.Build}) {
+			t.Errorf("%+v, %v", d, err)
+		}
+		route := discovery.Route{Name: "me", NetID: ams.NetID{192, 0, 2, 32, 1, 1}, Address: "192.0.2.32", UserName: "Administrator", Password: "1"}
+		if err := discovery.AddRoute(ctx, address, route, discovery.InsecureSendPasswordInClear()); err != nil {
+			t.Error(err)
+		}
+		route.Password = "wrong"
+		if err := discovery.AddRoute(ctx, address, route, discovery.InsecureSendPasswordInClear()); !errors.Is(err, adscodec.CodeInvalidAccess) {
+			t.Error(err)
+		}
+	})
+	t.Run("server", func(t *testing.T) {
+		t.Parallel()
+		args := serverArgs(t, net, raw)
+		for i, adapter := range []string{"adslib", "ads-rs", "ads-async"} {
+			t.Run(adapter, func(t *testing.T) {
+				t.Parallel()
+				if !slices.Contains(capabilitiesOf(t, adapter).Client, "add-route") {
+					t.Skip("the client does not offer it")
+				}
+				host, local := fmt.Sprintf("%s%d", subnet, 50+i), fmt.Sprintf("192.0.2.%d.1.1", 60+i)
+				id := container(t, append(append([]string{"--ip", host}, args...), "-udp", ":48899")...)
+				eventually(t, "the server runs", func() bool { return docker(t, "inspect", "-f", "{{.State.Running}}", id) == "true" })
+				run := func(op string, flags ...string) string {
+					cmd := exec.Command("docker", append([]string{"run", "--rm", "--network", net, "--ip", fmt.Sprintf("%s%d", subnet, 60+i), image(adapter), "client", op,
+						"--host", host, "--target-netid", f.NetID, "--target-port", fmt.Sprint(f.Port), "--local-netid", local}, flags...)...)
+					out, _ := cmd.Output()
+					var a answer
+					if err := json.Unmarshal(out, &a); err != nil {
+						t.Fatalf("%s: %q, %v", op, out, err)
+					}
+					if a.OK {
+						return string(a.Result)
+					}
+					if a.Error.ADSError != nil {
+						return fmt.Sprint(a.Error.Code, " ", *a.Error.ADSError)
+					}
+					return a.Error.Code
+				}
+				// What the library does not tell is null.
+				name, version := fmt.Sprintf("%q", f.DeviceName), "null"
+				switch adapter {
+				case "adslib":
+					name = "null"
+				case "ads-rs":
+					version = fmt.Sprintf(`{"build":%d,"major":%d,"minor":%d}`, v.Build, v.Major, v.Minor)
+				}
+				var got, want map[string]any
+				identity := run("identify")
+				if err := errors.Join(json.Unmarshal([]byte(identity), &got), json.Unmarshal(fmt.Appendf(nil, `{"netId":%q,"name":%s,"version":%s}`, f.NetID, name, version), &want)); err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Errorf("identify: %s, want %v (%v)", identity, want, err)
+				}
+				add := []string{"--route-name", "me", "--route-address", fmt.Sprintf("%s%d", subnet, 60+i), "--username", "Administrator", "--password"}
+				if got := run("add-route", append(add, "1")...); got != "{}" {
+					t.Errorf("add-route: %s", got)
+				}
+				refusal := fmt.Sprint("ads-error ", int(adscodec.CodeInvalidAccess))
+				if adapter == "ads-async" { // it knows only the malformed answer of devices, see LIMITATIONS.md
+					refusal = "timeout"
+				}
+				if got := run("add-route", append(add, "wrong")...); got != refusal {
+					t.Errorf("add-route with a wrong password: %s, want %s", got, refusal)
+				}
+				// The server got the route as the client was told to send it.
+				if want := fmt.Sprintf(`route "me" to %s at "%s%d", user "Administrator", temporary false`, local, subnet, 60+i); !strings.Contains(docker(t, "logs", id), want) {
+					t.Errorf("the server did not log %s", want)
+				}
+			})
+		}
+	})
 }
 
 // testClient runs package client against the ADS server of Beckhoff's .NET
@@ -410,8 +514,10 @@ type answer struct {
 	} `json:"error"`
 }
 
-// testServer runs every reference client against package server.
-func testServer(t *testing.T, net string, f Fixture, raw []byte) {
+// serverArgs builds the test server and returns the arguments of docker run
+// that start it in a container.
+func serverArgs(t *testing.T, net string, raw []byte) []string {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "fixture.json"), raw, 0o644); err != nil {
 		t.Fatal(err)
@@ -424,8 +530,13 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--network", net, "-v", dir + ":/srv:ro", "--entrypoint", "/srv/testserver", "--no-healthcheck", image("adslib"),
+	return []string{"--network", net, "-v", dir + ":/srv:ro", "--entrypoint", "/srv/testserver", "--no-healthcheck", image("adslib"),
 		"-fixture", "/srv/fixture.json", "-listen", ":48898"}
+}
+
+// testServer runs every reference client against package server.
+func testServer(t *testing.T, net string, f Fixture, raw []byte) {
+	args := serverArgs(t, net, raw)
 	netID := func(i int) string { return fmt.Sprintf("192.0.2.%d.1.1", 40+i) }
 	for i := range clients {
 		args = append(args, "-route", fmt.Sprintf("%s=%s%d", netID(i), subnet, 40+i))
@@ -439,15 +550,8 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 				args = append(args, "-dotnet")
 			}
 			id := container(t, args...)
-			var caps struct {
-				Operations []string `json:"clientOperations"`
-			}
-			doc := docker(t, "run", "--rm", image(adapter), "print-capabilities")
-			if err := json.Unmarshal([]byte(doc), &caps); err != nil || len(caps.Operations) == 0 {
-				t.Fatalf("capabilities %s, %v", doc, err)
-			}
 			can := map[string]bool{}
-			for _, o := range caps.Operations {
+			for _, o := range capabilitiesOf(t, adapter).Client {
 				can[o] = true
 			}
 			run := func(op string, flags ...string) answer {

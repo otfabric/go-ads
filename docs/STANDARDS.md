@@ -9,7 +9,8 @@ Every wire field is taken from a published Beckhoff page, or marked here as obse
 | Return codes | [ADS return codes](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html) | Implemented in `adscodec`, those the module uses or a device commonly returns |
 | Index groups 0xF003 to 0xF00F, symbol entries | `AdsDef.h` of [Beckhoff/ADS](https://github.com/Beckhoff/ADS) | Implemented in `adscodec` |
 | Sum commands 0xF080, 0xF081, 0xF082; at most 500 items | [Specification of the ADS system services](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/117463563.html), `AdsDef.h` | Implemented in `adscodec`; see [Sum commands](#sum-commands) |
-| Discovery and routes (UDP 48899) | No published layout found. To be derived from open-source implementations and marked observed | Planned |
+| Discovery, and a route with a password (UDP 48899) | The code of Beckhoff's [AdsLib v113.0.33](https://github.com/Beckhoff/ADS/blob/77953d58f2690436e82db9954e2e55878c5edaa4/AdsLib/AdsLib.cpp); no page describes the layout. The port and the broadcast search are in [Secure ADS](https://infosys.beckhoff.com/content/1033/secure_ads/6917981195.html) | Implemented in `adscodec` and `discovery`; see [Discovery and routes](#discovery-and-routes) |
+| Route table over ADS (AMS port 10000, index groups 801 to 803) | Observed in open-source implementations. Beckhoff documents function blocks for it ([FB_EnumRouteEntry](https://infosys.beckhoff.com/content/1033/tcplclib_tc2_utilities/34984075.html), [FB_AddRouteEntry](https://infosys.beckhoff.com/content/1033/tcplclib_tc2_utilities/34973323.html), [FB_RemoveRouteEntry](https://infosys.beckhoff.com/content/1033/tcplclib_tc2_utilities/35020939.html)), not the layout | Implemented in `adscodec` and `client`; see [Discovery and routes](#discovery-and-routes) |
 | ADS over MQTT | [ADS-over-MQTT manual](https://download.beckhoff.com/download/document/automation/twincat3/ADS-over-MQTT_en.pdf) | Planned |
 | Secure ADS | [Secure ADS manual](https://download.beckhoff.com/download/document/automation/twincat3/Secure_ADS_EN.pdf) | Planned |
 
@@ -26,6 +27,23 @@ What the published pages leave open, and what this module does:
 | 0xF084, 0xF085, 0xF086 | The page and `AdsDef.h` differ | Not implemented; refused with 0x701 |
 | A sum command as an item of another | Not published | Refused with 0x701, for that item |
 
+## Discovery and routes
+
+A datagram has the magic number 0x71146603, an invoke ID, a service, an AMS address, and a number of tags with an ID, a length and data.
+
+| Element | Source | Here |
+|---|---|---|
+| Magic number; services 1 (identify) and 6 (add route); 0x80000000 set in an answer; tags 1 (status), 2 (password), 5 (host), 7 (NetID), 12 (route name), 13 (user name) | AdsLib v113.0.33 | Implemented |
+| Tags 3 (TwinCAT version), 4 (OS version), 18 (fingerprint) | Observed: [ads-rs](https://github.com/birkenfeld/ads-rs/blob/98cfd02fd935b51778fbc4b576d7e4aeca885297/src/udp.rs), and datagrams that [PLC4X](https://github.com/apache/plc4x/blob/bc5a0093a9a1b38bb4a3bdda570899aa814c66b8/protocols/ads/src/test/resources/protocols/ads/AdsDiscoverySerializerTest.xml) recorded | Implemented |
+| Tag 9 (options), where 1 asks for a temporary route | Observed: ads-rs only | Sent only for `Route.Temporary` |
+| Encoding of texts | Not published | ASCII is sent, anything else refused |
+| Invoke ID | AdsLib and ads-rs send 0 and want 0 back | Random, and an answer has to repeat it. [go-ads of RuneRoven](https://github.com/RuneRoven/go-ads/blob/ee6f3a5741a1d0be88e6045dc3a90f2f2612356d/docs/PROTOCOL.md) reports devices that do not repeat it: their answers are ignored |
+| Answer to a wrong password | AdsLib and ads-rs read a status of 4 bytes. [pyads](https://github.com/stlehmann/pyads/blob/e5041894cfc96f9ccbc324698819d75235b5872d/src/pyads/pyads_ex.py) and a recording of PLC4X have `0100 0004 07000000` instead: a status tag that claims 1024 bytes | The first gives the return code, 0x704. The second is an invalid answer, and the error text says what it probably means. The responder sends the first |
+| Service 7 (delete route) | PLC4X only | Not implemented |
+| A route request with an encrypted password | [Advisory 2017-002](https://download.beckhoff.com/download/document/product-security/Advisories/advisory-2017-002.pdf): the key is fixed | Not implemented: it protects nothing |
+| Index groups 801 (add), 802 (remove by name) and 803 (list, the index offset is the position); the route entry | Observed: ads-rs, and [TwincatMCP](https://github.com/janwillner/TwincatMCP/tree/a7208894930fd6af91f7358ff3b004ff78fb28f0), which names a Beckhoff SDK header as its source | Implemented |
+| The end of the list | Observed: 0x716 (ads-rs), 0x70C (TwincatMCP) | Both end it |
+
 ## Observed
 
 Behaviour that differs from the published pages or is not in them, seen in runs of [ads-interop](https://github.com/otfabric/ads-interop) or of this module's interoperability tests. "Here" says what this module does about it.
@@ -33,6 +51,7 @@ Behaviour that differs from the published pages or is not in them, seen in runs 
 | Behaviour | Seen with | Here |
 |---|---|---|
 | The stream length of a notification leaves out the 4 bytes of the stamp count | Beckhoff.TwinCAT.Ads.SymbolicServer 8.0.123 | Refused, unless `client.WithCompatibility(client.DotNetNotificationLength)` |
+| TwinCAT 3.1.4026 stores the address a route request came from, not the one in it; some firmware reports success for 802 and keeps the route | Reported by [go-ads of RuneRoven](https://github.com/RuneRoven/go-ads/blob/ee6f3a5741a1d0be88e6045dc3a90f2f2612356d/docs/PROTOCOL.md), not seen here | Nothing. List the routes to be sure |
 | Subscriptions outlive their connection, and their samples go to the next connection from the same AMS address | the same | Such samples are dropped and counted as unmatched |
 | A read of 0xFFFFFFFF bytes is refused with 0x705 | the same | The client asks for the length it needs |
 | Index group 0xF00C and the sum commands are refused with 0x701; 0xF00F works | the same | The client uses 0xF00F |

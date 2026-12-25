@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Check fails t when goroutines that package client or server started still
+// Check fails t when goroutines that package client, discovery or server started still
 // run at its end. Call it first, so that it runs after every other cleanup.
 func Check(t *testing.T) {
 	t.Helper()
@@ -32,8 +32,10 @@ func running() (left []string) {
 	b = b[:runtime.Stack(b, true)]
 	for g := range strings.SplitSeq(string(b), "\n\n") {
 		_, by, _ := strings.Cut(g, "created by ")
-		if strings.HasPrefix(by, "github.com/otfabric/go-ads/client.") || strings.HasPrefix(by, "github.com/otfabric/go-ads/server.") {
-			left = append(left, g)
+		for _, p := range []string{"client", "discovery", "server"} {
+			if strings.HasPrefix(by, "github.com/otfabric/go-ads/"+p+".") {
+				left = append(left, g)
+			}
 		}
 	}
 	return left

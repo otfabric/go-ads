@@ -5,6 +5,7 @@
 //
 //   - package client talks to devices
 //   - package server is a device
+//   - package discovery finds devices and adds routes to them, over UDP
 //   - package adscodec has the data of the ADS commands
 //   - package ams has the addresses and the header of an AMS frame
 package ads

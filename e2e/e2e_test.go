@@ -6,6 +6,7 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net"
 	"net/netip"
@@ -13,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otfabric/go-ads/adscodec"
 	"github.com/otfabric/go-ads/ams"
 	"github.com/otfabric/go-ads/client"
+	"github.com/otfabric/go-ads/discovery"
 	"github.com/otfabric/go-ads/internal/leakcheck"
 	"github.com/otfabric/go-ads/server"
 )
@@ -135,5 +138,119 @@ func TestNotifications(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Errorf("client %d did not see the last value", i)
 		}
+	}
+}
+
+// A client without a route finds the device, adds its route with a password,
+// lists the route table over ADS and removes the route again. The application
+// connects the pieces: here it has a table of its own.
+func TestRouteTable(t *testing.T) {
+	leakcheck.Check(t)
+	device := ams.Addr{NetID: ams.NetID{192, 0, 2, 10, 1, 1}, Port: adscodec.PortSystemService}
+	me := ams.Addr{NetID: ams.NetID{192, 0, 2, 20, 1, 1}, Port: 33000}
+	var mu sync.Mutex
+	var table []adscodec.RouteEntry
+
+	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := discovery.NewResponder(discovery.Info{NetID: device.NetID, Name: "BOX", Version: discovery.Version{Major: 3, Minor: 1, Build: 4026}},
+		func(_ context.Context, r discovery.RouteRequest) error {
+			if r.UserName != "user" || r.Password != "secret" {
+				return adscodec.CodeInvalidAccess
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			table = append(table, adscodec.RouteEntry{Name: r.Name, NetID: r.NetID, Address: r.Address, Transport: adscodec.RouteTransportTCP})
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	go func() { _ = r.Serve(udp) }()
+
+	s, err := server.New(device, server.WithRoute(me.NetID, netip.MustParseAddr("127.0.0.1")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, err := range []error{
+		s.HandleRead(adscodec.GroupListRoutes, func(_ context.Context, r server.Request) ([]byte, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if int(r.Offset) >= len(table) {
+				return nil, adscodec.CodeNoMoreHandles
+			}
+			return table[r.Offset].Append(nil)
+		}),
+		s.HandleChange(adscodec.GroupAddRoute, func(_ context.Context, r server.Request) ([]byte, error) {
+			e, err := adscodec.ParseRouteEntry(r.Data)
+			if err != nil {
+				return nil, adscodec.CodeInvalidData
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			table = append(table, e)
+			return nil, nil
+		}),
+		s.HandleChange(adscodec.GroupRemoveRoute, func(_ context.Context, r server.Request) ([]byte, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			for i, e := range table {
+				if e.Name+"\x00" == string(r.Data) {
+					table = append(table[:i], table[i+1:]...)
+					return nil, nil
+				}
+			}
+			return nil, adscodec.CodeNotFound
+		}),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = s.Serve(ln) }()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	address := udp.LocalAddr().String()
+	found, err := discovery.Identify(ctx, address)
+	if err != nil || found.Addr != device {
+		t.Fatalf("%+v, %v", found, err)
+	}
+	route := discovery.Route{Name: "me", NetID: me.NetID, Address: "127.0.0.1", UserName: "user", Password: "wrong"}
+	if err := discovery.AddRoute(ctx, address, route, discovery.InsecureSendPasswordInClear()); !errors.Is(err, adscodec.CodeInvalidAccess) {
+		t.Error(err)
+	}
+	route.Password = "secret"
+	if err := discovery.AddRoute(ctx, address, route, discovery.InsecureSendPasswordInClear()); err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.Dial(ctx, ln.Addr().String(), client.WithLocalAddr(me))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	system := c.Device(found.Addr)
+	if err := system.AddRoute(ctx, adscodec.RouteEntry{Name: "other", NetID: ams.NetID{192, 0, 2, 30, 1, 1}, Address: "192.0.2.30"}); err != nil {
+		t.Error(err)
+	}
+	if routes, err := system.Routes(ctx); err != nil || len(routes) != 2 || routes[0].NetID != me.NetID || routes[1].Name != "other" {
+		t.Errorf("%+v, %v", routes, err)
+	}
+	if err := system.RemoveRoute(ctx, "other"); err != nil {
+		t.Error(err)
+	}
+	if err := system.RemoveRoute(ctx, "other"); !errors.Is(err, adscodec.CodeNotFound) {
+		t.Error(err)
+	}
+	if routes, err := system.Routes(ctx); err != nil || len(routes) != 1 {
+		t.Errorf("%+v, %v", routes, err)
 	}
 }

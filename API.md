@@ -12,6 +12,7 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Device.Info`, `Device.State`, `Device.WriteControl` | Name and version, ADS state, a request to change the state |
 | `Device.Read`, `Device.Write`, `Device.ReadWrite` | Access by index group and offset |
 | `Device.SumRead`, `Device.SumWrite`, `Device.SumReadWrite` | Several of them in one command, with a result for each item |
+| `Device.Routes`, `Device.AddRoute`, `Device.RemoveRoute` | The route table of a TwinCAT device, through its system service (`adscodec.PortSystemService`) |
 | `Device.Symbols`, `Device.Symbol` | The symbol table, or one entry |
 | `Device.ReadValue`, `Device.WriteValue` | One access to a symbol by name, with conversion |
 | `Device.Open`, `Handle` | Repeated access to a symbol |
@@ -40,6 +41,22 @@ A client does not reconnect and never repeats a request. `Close` and `Unsubscrib
 | `WithCompatibility`, `Compatibility`, `DotNetAddNotification` | Accept a known deviation |
 | `ErrClosed`, `ErrSymbol` | See [ERRORS.md](ERRORS.md) |
 
+## Package `discovery`
+
+The system service of a device on UDP port 48899.
+
+| Identifier | Purpose |
+|---|---|
+| `Identify`, `Device`, `Version` | Who a device says it is |
+| `Search`, `Broadcasts` | Every device that answers; the broadcast addresses of this machine's networks |
+| `AddRoute`, `Route`, `InsecureSendPasswordInClear` | Ask a device to add a route, with a user name and password in clear |
+| `WithTimeout`, `WithLocalAddress`, `WithMaxDevices` | Options (`Option`) |
+| `NewResponder`, `Responder`, `Info`, `RouteHandler`, `RouteRequest` | The other side: answers for one device |
+| `Responder.ListenAndServe`, `Serve`, `Close`, `DefaultAddress`, `DefaultPort` | Its lifecycle; `DefaultAddress` is on loopback |
+| `ErrPasswordInClear`, `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrInvalidAnswer`, `ErrLimit`, `ErrClosed` | See [ERRORS.md](ERRORS.md) |
+
+Every call sends each datagram once and repeats nothing. `Close` does not wait for a route handler.
+
 ## Package `adscodec`
 
 The data of the ADS commands. It does no I/O.
@@ -63,6 +80,10 @@ The data of the ADS commands. It does no I/O.
 | `Symbol`, `ParseSymbol`, `ParseSymbols` | Symbol tables |
 | `SymbolFlagPersistent`, `SymbolFlagBitValue`, `SymbolFlagReference`, `SymbolFlagTypeGUID`, `SymbolFlagReadOnly` | Flags of a symbol |
 | `UploadInfo`, `ParseUploadInfo`, `UploadInfoLen` | The size of a symbol table |
+| `ServiceMessage`, `ServiceMessage.Append`, `ServiceMessage.Tag`, `ParseServiceMessage`, `ServiceMessageLen`, `ServiceIdentify`, `ServiceAddRoute`, `ServiceAnswer` | The datagrams of the system service |
+| `ServiceTag`, `ServiceTag.Text`, `TextTag`, `TagID`, `OSVersion`, `ParseOSVersion` | Their tags; the IDs are the `Tag` constants |
+| `RouteEntry`, `RouteEntry.Append`, `ParseRouteEntry`, `AppendRouteName`, `RouteTransportTCP`, `RouteFlagTemporary` | An entry of the route table |
+| `GroupAddRoute`, `GroupRemoveRoute`, `GroupListRoutes`, `PortSystemService` | Where the route table is |
 | `EncodeValue`, `DecodeValue`, `SizeOf`, `DataTypeID` | IEC 61131-3 elementary types and strings |
 | `ErrMalformed`, `ErrUnsupportedType`, `ErrValue` | See [ERRORS.md](ERRORS.md) |
 

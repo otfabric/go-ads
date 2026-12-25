@@ -7,7 +7,8 @@
 - The sum commands 0xF083 to 0xF086: reads with the length of each item, and notifications. The server refuses them with 0x701, which stops the sum read of the ads crate (0xF083). The published sources contradict each other or the devices about them, see [docs/STANDARDS.md](docs/STANDARDS.md#sum-commands).
 - Paths into structures and arrays, such as `Main.st.x`, in the server. The client sends a name as it is, so a device may accept them.
 - Reconnection. A client ends with its connection.
-- Discovery, adding routes, an AMS router, remote method calls, file access, ADS over MQTT and Secure ADS. See [docs/ROADMAP.md](docs/ROADMAP.md).
+- Removing a route over UDP, and route requests with an encrypted password ([docs/STANDARDS.md](docs/STANDARDS.md#discovery-and-routes)). Over ADS, `client.Device.RemoveRoute` removes a route.
+- An AMS router, remote method calls, file access, ADS over MQTT and Secure ADS. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Behaviour to know about
 
@@ -22,11 +23,18 @@
 - `Handle.Close` waits for the operations that use the handle.
 - The server looks at values once in each cycle, so a value that changes twice within a cycle gives one sample.
 - The server ignores the maximum delay a client asks for: it sends each sample at once.
+- Devices were seen to answer a wrong password over UDP with a message that is not valid. `discovery.AddRoute` then returns `ErrOutcomeUnknown` with `ErrInvalidAnswer`, and only the text of the error speaks of the password. ads-async understands only that form, so it reports a timeout when `discovery.Responder` refuses it.
+- `discovery` ignores an answer that does not repeat the invoke ID of the request. Some devices are reported to send another one.
+- `discovery` uses IPv4 only, and texts in ASCII only.
+- `discovery.Responder` does not add routes to a `server.Server`, whose routes are fixed when it is made.
+- A device may confirm that it removed a route and keep it: list the routes to be sure.
 - `ams.ParseHeader` does not check the data length against the input or a limit; the caller must.
 
 ## Verification
 
 - No test ran against a TwinCAT runtime or a Beckhoff device.
+- The route table over ADS (`Routes`, `AddRoute`, `RemoveRoute` of `client.Device`) was tested only against handlers written here. Its layout comes from two open-source implementations.
+- Search was tested on loopback, not with a broadcast on a network.
 - WriteControl was tested only between the client and the server of this module.
 - No independent server gives an error for a single item of a sum read. The client is tested with answers of TwinCAT 2.11 and 3.1.4026 that another project recorded.
 - Certification: none.

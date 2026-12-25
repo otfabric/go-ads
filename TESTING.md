@@ -18,7 +18,7 @@ No test needs hardware.
 
 ## Time and goroutines
 
-Tests of `client`, `server` and `internal/transport` run in a `testing/synctest` bubble on `internal/pipe`, a network in memory. Time limits are exact and take no real time, and a goroutine left at the end fails the test. `e2e` runs on real TCP and uses `internal/leakcheck`.
+Tests of `client`, `server` and `internal/transport` run in a `testing/synctest` bubble on `internal/pipe`, a network in memory. Time limits are exact and take no real time, and a goroutine left at the end fails the test. `e2e` runs on real TCP and `discovery` on real UDP, both on loopback; they use `internal/leakcheck`.
 
 ## Coverage policy
 
@@ -57,3 +57,12 @@ Rows of the lifecycle and concurrency standards of otfabric/engineering. Long-li
 | C10 Panic, `runtime.Goexit` | `TestHandlers` | `TestHandlers` |
 | C11 Close with an abandoned callback | `TestCloseWithBlockedHandler` | `TestCloseWithHandlers` |
 | C12 Cost without a callback | n/a: there is no earlier version to compare with | n/a |
+
+`discovery.Responder` has no connections, sessions, queues or time limits, so only these rows apply:
+
+| Row | Test |
+|---|---|
+| L1 Close twice, L3 Close during a blocked read | `TestResponderLifecycle`, `TestResponderListen` |
+| L15 Shutdown, C1 Callback blocks, C11 Close with an abandoned callback | `TestResponderLifecycle` |
+| L14 Failure during start | `TestResponderListen`, `TestResponderIgnoresAndRefuses` |
+| C10 Panic | `TestAddRoute` |

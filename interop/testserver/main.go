@@ -2,10 +2,12 @@
 
 // Command testserver serves a fixture with package server, for the
 // interoperability tests: every symbol whose name has "scratch" or "watched"
-// in it is writable.
+// in it is writable. With -udp it also identifies itself and answers route
+// requests: it accepts the user Administrator with the password 1.
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"net/netip"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/otfabric/go-ads/adscodec"
 	"github.com/otfabric/go-ads/ams"
+	"github.com/otfabric/go-ads/discovery"
 	"github.com/otfabric/go-ads/interop"
 	"github.com/otfabric/go-ads/server"
 )
@@ -43,6 +46,7 @@ func run() error {
 		opts = append(opts, server.WithCompatibility(server.DotNetAddNotification))
 		return nil
 	})
+	udp := flag.String("udp", "", "UDP address")
 	flag.Parse()
 	b, err := os.ReadFile(*fixture)
 	if err != nil {
@@ -74,5 +78,20 @@ func run() error {
 			return err
 		}
 	}
+	if *udp != "" {
+		r, err := discovery.NewResponder(discovery.Info{NetID: addr.NetID, Name: f.DeviceName, Version: discovery.Version{Major: v.Major, Minor: v.Minor, Build: v.Build}}, addRoute)
+		if err != nil {
+			return err
+		}
+		go func() { fmt.Fprintln(os.Stderr, "testserver:", r.ListenAndServe(*udp)) }()
+	}
 	return s.ListenAndServe(*listen)
+}
+
+func addRoute(_ context.Context, r discovery.RouteRequest) error {
+	fmt.Println(r)
+	if r.UserName != "Administrator" || r.Password != "1" {
+		return adscodec.CodeInvalidAccess
+	}
+	return nil
 }

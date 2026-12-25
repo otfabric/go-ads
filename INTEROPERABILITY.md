@@ -35,6 +35,19 @@ No TwinCAT runtime and no Beckhoff device was tested.
 
 The server of ads-rs is the device that the tests of that crate run against.
 
+## Discovery and routes over UDP
+
+These ran against images built from the unreleased v0.3.0 of ads-interop. The pinned images do not have the operations yet, so the workflow skips these tests until they are pinned.
+
+| Our side | Other side | Identify | Add a route | Wrong password |
+|---|---|---|---|---|
+| `discovery.Identify`, `AddRoute` | server of ads-rs | Works | Works | `CodeInvalidAccess` |
+| `discovery.Responder` | AdsLib | Works: the NetID, which is all it reads | Works | Refused with 0x704 |
+| | ads (Rust) | Works | Works | Refused with 0x704 |
+| | ads-async | Works | Works | It does not understand the answer and reports a timeout, see [LIMITATIONS.md](LIMITATIONS.md) |
+
+The route table over ADS was not tested against another implementation.
+
 ## Other clients against our server
 
 | Client | Works | Does not work |
