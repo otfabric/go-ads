@@ -75,36 +75,40 @@ func appendTexts(b []byte, texts ...string) (lengths, out []byte, err error) {
 // attributes.
 func appendMethods(b []byte, methods []Method) ([]byte, error) {
 	b = le.AppendUint16(b, uint16(len(methods)))
+	var err error
 	for _, m := range methods {
-		if len(m.Parameters) > math.MaxUint16 {
-			return nil, malformed("method %q has more than 65535 parameters", m.Name)
+		if b, err = m.append(b); err != nil {
+			return nil, err
 		}
-		lengths, texts, err := appendTexts(nil, m.Name, m.ReturnType, m.Comment)
+	}
+	return b, nil
+}
+
+func (m Method) append(b []byte) ([]byte, error) {
+	if len(m.Parameters) > math.MaxUint16 {
+		return nil, malformed("method %q has more than 65535 parameters", m.Name)
+	}
+	lengths, texts, err := appendTexts(nil, m.Name, m.ReturnType, m.Comment)
+	if err != nil {
+		return nil, err
+	}
+	start := len(b)
+	for _, v := range []uint32{0, 1, m.VTableIndex, m.ReturnSize, m.ReturnAlign, 0, 0, 0, 0, 0, m.ReturnDataType, m.Flags &^ MethodFlagAttributes} {
+		b = le.AppendUint32(b, v)
+	}
+	b = le.AppendUint16(append(b, lengths...), uint16(len(m.Parameters)))
+	b = append(b, texts...)
+	for _, p := range m.Parameters {
+		lengths, texts, err := appendTexts(nil, p.Name, p.Type, p.Comment)
 		if err != nil {
 			return nil, err
 		}
-		start := len(b)
-		for _, v := range []uint32{0, 1, m.VTableIndex, m.ReturnSize, m.ReturnAlign, 0, 0, 0, 0, 0, m.ReturnDataType, m.Flags &^ MethodFlagAttributes} {
+		for _, v := range []uint32{uint32(parameterFixed + len(texts)), p.Size, p.Align, p.DataType, p.Flags &^ ParameterFlagAttributes, 0, 0, 0, 0, 0} {
 			b = le.AppendUint32(b, v)
 		}
-		b = le.AppendUint16(append(b, lengths...), uint16(len(m.Parameters)))
-		b = append(b, texts...)
-		for _, p := range m.Parameters {
-			lengths, texts, err := appendTexts(nil, p.Name, p.Type, p.Comment)
-			if err != nil {
-				return nil, err
-			}
-			for _, v := range []uint32{uint32(parameterFixed + len(texts)), p.Size, p.Align, p.DataType, p.Flags &^ ParameterFlagAttributes, 0, 0, 0, 0, 0} {
-				b = le.AppendUint32(b, v)
-			}
-			b = append(append(le.AppendUint16(b, p.LengthIs), lengths...), texts...)
-		}
-		if uint64(len(b)-start) > math.MaxUint32 {
-			return nil, malformed("method %q of %d bytes", m.Name, len(b)-start)
-		}
-		le.PutUint32(b[start:], uint32(len(b)-start))
+		b = append(append(le.AppendUint16(b, p.LengthIs), lengths...), texts...)
 	}
-	return b, nil
+	return withSize(b, start, uint64(len(b)-start))
 }
 
 // uint32 reads all 32 bits, which uint does not.

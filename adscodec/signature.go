@@ -44,7 +44,8 @@ const symbolFlagsAddress = SymbolFlagReference | SymbolFlagInterfacePointer | sy
 // value of it is made or written. That a value of zeros can be converted does
 // not show that it is safe. All paths use it:
 //
-//   - [Types.Encode] refuses what is an address, by its name or by a flag
+//   - [Types.Encode] refuses what is an address, by its name or by a flag, and an
+//     elementary type that the table describes as something else
 //   - [Types.MethodCodec] is strict. It also refuses what is not described down
 //     to its elementary types, what contradicts itself, and every flag that is
 //     not known to be harmless
@@ -127,8 +128,8 @@ func (s *signature) named(typ string, size uint64, level int) (described, error)
 		if s.strict && uint64(r.value.size) != size {
 			return described{}, unsupported("%s with %d bytes", typ, size)
 		}
-		if s.strict && r.entry >= 0 {
-			if err := plain(&s.list[r.entry], r.value); err != nil {
+		if r.entry >= 0 {
+			if err := s.elementary(r.entry, r.value, level); err != nil {
 				return described{}, err
 			}
 		}
@@ -149,9 +150,47 @@ func (s *signature) named(typ string, size uint64, level int) (described, error)
 	return d, nil
 }
 
+// elementary checks the entry of an elementary type, and what is under it.
+func (s *signature) elementary(i int, v valueType, level int) error {
+	if _, ok := s.seen[i]; ok {
+		return nil
+	}
+	e := &s.list[i]
+	if err := plain(e, v); err != nil {
+		return err
+	}
+	if under, ok := s.under(i); ok {
+		if _, err := s.named(under, uint64(e.Size), level+1); err != nil {
+			return fmt.Errorf("%s: %w", e.Name, err)
+		}
+	}
+	s.seen[i] = elementaryValue(v)
+	return nil
+}
+
+// CheckElementary reports an entry of an elementary type, such as DINT, that
+// says that the type is something else: another type, or one of another size.
+// [Types.Encode] refuses such a type. BOOL as a BYTE is right: TwinCAT has it so.
+func (t *Types) CheckElementary() error {
+	if t == nil {
+		return nil
+	}
+	for i := range t.list {
+		if r := t.resolve(t.list[i].Name); r.elementary {
+			if err := plain(&t.list[i], r.value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // plain checks the entry of an elementary type. The name says what the type is,
 // and the entry must not say something else.
 func plain(e *DataType, v valueType) error {
+	if uint64(e.Size) != uint64(v.size) {
+		return unsupported("the table describes %s with %d bytes", e.Name, e.Size)
+	}
 	if len(e.Dimensions)+len(e.Members)+len(e.Enum) > 0 {
 		return unsupported("the table describes %s as another type", e.Name)
 	}

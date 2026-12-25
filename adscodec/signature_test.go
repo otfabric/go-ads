@@ -254,3 +254,71 @@ func TestAppendKeepsWhatMatters(t *testing.T) {
 		t.Errorf("%+v, %v", got, err)
 	}
 }
+
+// The entry of an elementary type can say that it is something else. That counts
+// for every write, on every level.
+func TestEncodeChecksElementaryTypes(t *testing.T) {
+	const flag = 1 << 10
+	for name, list := range map[string][]DataType{
+		"pointer":          {{Name: "ULINT", Type: "POINTER TO INT", DataType: 21, Size: 8}},
+		"PVOID":            {{Name: "ULINT", Type: "PVOID", DataType: 21, Size: 8}},
+		"alias of pointer": {{Name: "ULINT", Type: "P", DataType: 21, Size: 8}, {Name: "P", Type: "PVOID", DataType: 21, Size: 8}},
+		"flagged alias":    {{Name: "ULINT", Type: "P", DataType: 21, Size: 8}, {Name: "P", Type: "ULINT", DataType: 21, Size: 8, Flags: flag}},
+		"flagged below":    {{Name: "ULINT", Type: "LWORD", DataType: 21, Size: 8}, {Name: "LWORD", DataType: 21, Size: 8, Flags: flag}},
+		"as wide":          {{Name: "ULINT", Type: "LREAL", DataType: 21, Size: 8}},
+		"data type":        {{Name: "ULINT", DataType: 5, Size: 8}},
+		"other bytes":      {{Name: "ULINT", DataType: 21, Size: 4}},
+		"structure":        {{Name: "ULINT", DataType: 21, Size: 8, Members: []DataType{item("a", "PVOID", 21, 0, 8)}}},
+	} {
+		types := table(t, append(list, structure("S", 8, item("a", "ULINT", 21, 0, 8)), DataType{Name: "A", Type: "ULINT", DataType: 21, Size: 16, Dimensions: []Dimension{{0, 2}}}, DataType{Name: "Alias", Type: "ULINT", DataType: 21, Size: 8})...)
+		for typ, v := range map[string]any{"ULINT": 1, "Alias": 1, "S": map[string]any{"a": 1}, "A": []any{1, 1}} {
+			if b, err := types.Encode(typ, v); !errors.Is(err, ErrUnsupportedType) {
+				t.Errorf("%s, %s: %x, %v", name, typ, b, err)
+			}
+		}
+		if _, err := types.signature(true).value("ULINT", 21, 8, 0); !errors.Is(err, ErrUnsupportedType) {
+			t.Errorf("%s, for a method: %v", name, err)
+		}
+	}
+	// TwinCAT has BOOL as a BYTE.
+	types := table(t, DataType{Name: "BOOL", Type: "BYTE", DataType: 33, Size: 1}, DataType{Name: "BYTE", DataType: 17, Size: 1}, DataType{Name: "WORD", Type: "UINT", DataType: 18, Size: 2})
+	for typ, v := range map[string]any{"BOOL": true, "BYTE": 1, "WORD": 1} {
+		if _, err := types.Encode(typ, v); err != nil {
+			t.Error(err)
+		}
+	}
+	types = table(t, DataType{Name: "BOOL", Type: "BYTE", DataType: 33, Size: 1}, DataType{Name: "BYTE", DataType: 17, Size: 1, Flags: flag})
+	if _, err := types.Encode("BOOL", true); !errors.Is(err, ErrUnsupportedType) {
+		t.Error(err)
+	}
+}
+
+// Every elementary type of a real table can be written.
+func TestEncodeElementaryTypesOfTwinCAT(t *testing.T) {
+	types := recorded(t, twincat, 33)
+	if err := types.CheckElementary(); err != nil {
+		t.Error(err)
+	}
+	if err := (*Types)(nil).CheckElementary(); err != nil {
+		t.Error(err)
+	}
+}
+
+// What the walk over the types refuses by itself, before a value is made.
+func TestSignatureLimits(t *testing.T) {
+	two := []Dimension{{0, 2}}
+	// Two elementary types that name each other: nothing else follows them.
+	circle := table(t, DataType{Name: "WORD", Type: "UINT", DataType: 18, Size: 2}, DataType{Name: "UINT", Type: "WORD", DataType: 18, Size: 2})
+	if b, err := circle.Encode("UINT", 1); !errors.Is(err, ErrTypeLimit) {
+		t.Errorf("circle: %x, %v", b, err)
+	}
+	both := table(t, DataType{Name: "T", Type: "INT", DataType: 2, Size: 4, Dimensions: two, Members: []DataType{item("a", "DINT", 3, 0, 4)}})
+	if _, err := both.signature(true).value("T", 2, 4, 0); !errors.Is(err, ErrUnsupportedType) {
+		t.Errorf("array and structure: %v", err)
+	}
+	for size, want := range map[uint64]error{maxSize + 2: ErrTypeLimit, 5: ErrMalformed} {
+		if _, err := (*Types)(nil).signature(true).array(&DataType{Name: "a", Type: "INT", DataType: 2, Dimensions: two}, size, 0); !errors.Is(err, want) {
+			t.Errorf("%d bytes: %v", size, err)
+		}
+	}
+}

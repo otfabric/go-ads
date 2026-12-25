@@ -150,6 +150,27 @@ func (t *table) methodsHoldLocked() error {
 	return nil
 }
 
+// call converts the inputs, runs the handler, and converts its result. why is for
+// the event, when the code does not tell it.
+func (m method) call(ctx context.Context, call Call) (code adscodec.ReturnCode, data []byte, why string) {
+	var err error
+	if call.Inputs, err = m.codec.DecodeInputs(call.Request.Data); err != nil {
+		return adscodec.CodeInvalidData, nil, ""
+	}
+	if ctx.Err() != nil { // the client has its answer already, or is gone
+		return adscodec.CodeDeviceTimeout, nil, ""
+	}
+	out, err := m.fn(ctx, call)
+	if err != nil {
+		code, data = result(nil, err, 0)
+		return code, data, ""
+	}
+	if data, err = m.codec.EncodeResult(out.Return, out.Outputs); err != nil {
+		return adscodec.CodeDeviceError, nil, "the handler returned a result that does not fit: " + err.Error()
+	}
+	return adscodec.CodeOK, data, ""
+}
+
 // call carries out a call of the method of a handle. It returns true when a
 // handler took over the body.
 func (c *conn) call(h ams.Header, r adscodec.ReadWriteRequest, to *callee) bool {
@@ -181,23 +202,11 @@ func (c *conn) call(h ams.Header, r adscodec.ReadWriteRequest, to *callee) bool 
 	}
 	call := Call{Symbol: to.instance.Name, Method: to.method, Request: Request{ConnID: c.id, Remote: c.remote, Source: h.Source, Command: h.Command, Group: r.Group, Offset: r.Offset, ReadLength: c.readLength(r.ReadLength), Data: r.Data}}
 	taken := c.run(h, call.Request.ReadLength, int64(h.Length)+memory, event, func(ctx context.Context) (adscodec.ReturnCode, []byte) {
-		var err error
-		if call.Inputs, err = m.codec.DecodeInputs(r.Data); err != nil {
-			return adscodec.CodeInvalidData, nil
+		code, data, why := m.call(ctx, call)
+		if why != "" {
+			reason.Store(why)
 		}
-		if ctx.Err() != nil { // the client has its answer already, or is gone
-			return adscodec.CodeDeviceTimeout, nil
-		}
-		out, err := m.fn(ctx, call)
-		if err != nil {
-			return result(nil, err, 0)
-		}
-		b, err := m.codec.EncodeResult(out.Return, out.Outputs)
-		if err != nil {
-			reason.Store("the handler returned a result that does not fit: " + err.Error())
-			return adscodec.CodeDeviceError, nil
-		}
-		return adscodec.CodeOK, b
+		return code, data
 	})
 	if !taken {
 		c.s.memory.Add(-memory)

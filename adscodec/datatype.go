@@ -160,12 +160,7 @@ func (t DataType) append(b []byte, index, nesting int) ([]byte, error) {
 			return nil, err
 		}
 	}
-	n := uint64(len(b) - start)
-	if n > math.MaxUint32 {
-		return nil, malformed("type entry of %d bytes", n)
-	}
-	le.PutUint32(b[start:], uint32(n))
-	return b, nil
+	return withSize(b, start, uint64(len(b)-start))
 }
 
 func (t DataType) appendEnum(b []byte) ([]byte, error) {
@@ -351,4 +346,13 @@ func isPointer(name string) bool {
 	name = strings.ToUpper(strings.TrimSpace(name)) // as lookup does
 	return strings.HasPrefix(name, "POINTER TO ") || strings.HasPrefix(name, "REFERENCE TO ") ||
 		name[strings.LastIndexByte(name, '.')+1:] == "PVOID"
+}
+
+// withSize sets the length of an entry of n bytes, which is in front of it.
+func withSize(b []byte, start int, n uint64) ([]byte, error) {
+	if n > math.MaxUint32 {
+		return nil, malformed("an entry of %d bytes", n)
+	}
+	le.PutUint32(b[start:], uint32(n))
+	return b, nil
 }

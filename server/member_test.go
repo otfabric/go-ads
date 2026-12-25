@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -44,11 +45,20 @@ func TestMemberBounds(t *testing.T) {
 }
 
 // An elementary type is what its name says. A table that says otherwise can make
-// a circle that the codec never follows, and the server must not either.
+// a circle that the codec never follows: the server refuses it. Nothing is found
+// inside of an elementary type, or of an alias of one.
 func TestMemberOfElementaryType(t *testing.T) {
 	s := membersServer(t)
-	if err := s.AddTypes(adscodec.DataType{Name: "INT", Type: "FOO", DataType: 2, Size: 2}, adscodec.DataType{Name: "FOO", Type: "INT", DataType: 2, Size: 2},
-		adscodec.DataType{Name: "DINT", DataType: 3, Size: 4, Members: []adscodec.DataType{{Name: "low", Type: "UINT", DataType: 18, Size: 2}}},
+	foo := adscodec.DataType{Name: "FOO", Type: "INT", DataType: 2, Size: 2}
+	for _, types := range [][]adscodec.DataType{
+		{{Name: "INT", Type: "FOO", DataType: 2, Size: 2}, foo},
+		{{Name: "DINT", DataType: 3, Size: 4, Members: []adscodec.DataType{{Name: "low", Type: "UINT", DataType: 18, Size: 2}}}},
+	} {
+		if err := s.AddTypes(types...); !errors.Is(err, ErrType) {
+			t.Errorf("%s: %v", types[0].Name, err)
+		}
+	}
+	if err := s.AddTypes(foo,
 		adscodec.DataType{Name: "list", DataType: 65, Size: 8, Members: []adscodec.DataType{{Name: "l", Type: "in", DataType: 65, Size: 8, Dimensions: []adscodec.Dimension{{Length: 2}}}}}); err != nil {
 		t.Fatal(err)
 	}

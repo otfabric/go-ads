@@ -450,3 +450,86 @@ func TestMethodMemory(t *testing.T) {
 		}
 	})
 }
+
+// A client that does not read the type table goes by what the symbol says. So a
+// type that is added later must not say something else than its symbols do.
+func TestLaterTypesKeepSymbols(t *testing.T) {
+	const flag = 1 << 10
+	later := map[string]struct {
+		symbol server.Symbol
+		types  []adscodec.DataType
+	}{
+		"flag":             {server.Symbol{Type: "ULINT"}, []adscodec.DataType{{Name: "ULINT", DataType: 21, Size: 8, Flags: flag}}},
+		"flag of an alias": {server.Symbol{Type: "T", Size: 8}, []adscodec.DataType{{Name: "T", Type: "P", DataType: 65, Size: 8}, {Name: "P", Type: "ULINT", DataType: 21, Size: 8, Flags: flag}}},
+		"flag below BOOL":  {server.Symbol{Type: "BOOL"}, []adscodec.DataType{{Name: "BOOL", Type: "BYTE", DataType: 33, Size: 1}, {Name: "BYTE", DataType: 17, Size: 1, Flags: flag}}},
+		"size":             {server.Symbol{Type: "T", Size: 4}, []adscodec.DataType{{Name: "T", Type: "INT", DataType: 2, Size: 2}}},
+		"data type":        {server.Symbol{Type: "T", Size: 2}, []adscodec.DataType{{Name: "T", Type: "INT", DataType: 2, Size: 2}}},
+	}
+	for name, c := range later {
+		t.Run(name, func(t *testing.T) {
+			run(t, nil, func(t *testing.T, b *bench) {
+				c.symbol.Name, c.symbol.Writable = "Main.n", true
+				if err := b.AddSymbol(c.symbol); err != nil {
+					t.Fatal(err)
+				}
+				d := dial(t, b)
+				before, err := d.Symbol(t.Context(), "Main.n")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := b.AddTypes(c.types...); !errors.Is(err, server.ErrType) {
+					t.Errorf("%s: %v", name, err)
+				}
+				after, err := d.Symbol(t.Context(), "Main.n")
+				if err != nil || after != before {
+					t.Errorf("%s: %+v, was %+v, %v", name, after, before, err)
+				}
+				if all, err := d.Types(t.Context()); err != nil || len(all.List()) != 0 {
+					t.Errorf("%s: a refused type was added: %v", name, err)
+				}
+			})
+		})
+	}
+	// What agrees with the symbols can be added at any time.
+	run(t, nil, func(t *testing.T, b *bench) {
+		for _, s := range []server.Symbol{{Name: "Main.s", Type: "S", Size: 8, Writable: true}, {Name: "Main.n", Type: "ULINT", Writable: true}} {
+			if err := b.AddSymbol(s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := b.AddTypes(adscodec.DataType{Name: "ULINT", DataType: 21, Size: 8},
+			adscodec.DataType{Name: "S", DataType: 65, Size: 8, Members: []adscodec.DataType{{Name: "p", Type: "ULINT", DataType: 21, Size: 8, Flags: flag}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := dial(t, b)
+		if err := d.WriteValue(t.Context(), "Main.n", 1); err != nil {
+			t.Error(err)
+		}
+		if err := d.WriteValue(t.Context(), "Main.s.p", 1); !errors.Is(err, client.ErrNotSent) || !errors.Is(err, adscodec.ErrUnsupportedType) {
+			t.Error(err)
+		}
+	})
+}
+
+// An entry for an elementary type must not say that it is something else.
+func TestElementaryTypesHold(t *testing.T) {
+	two := []adscodec.Dimension{{Length: 2}}
+	for name, types := range map[string][]adscodec.DataType{
+		"pointer":     {{Name: "ULINT", Type: "POINTER TO INT", DataType: 21, Size: 8}},
+		"alias":       {{Name: "ULINT", Type: "P", DataType: 21, Size: 8}, {Name: "P", Type: "PVOID", DataType: 21, Size: 8}},
+		"as wide":     {{Name: "ULINT", Type: "LREAL", DataType: 21, Size: 8}},
+		"data type":   {{Name: "ULINT", DataType: 5, Size: 8}},
+		"array":       {{Name: "ULINT", Type: "UDINT", DataType: 21, Size: 8, Dimensions: two}},
+		"structure":   {{Name: "ULINT", DataType: 21, Size: 8, Members: []adscodec.DataType{{Name: "a", Type: "PVOID", DataType: 21, Size: 8}}}},
+		"other bytes": {{Name: "ULINT", DataType: 21, Size: 4}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run(t, nil, func(t *testing.T, b *bench) {
+				if err := b.AddTypes(types...); !errors.Is(err, server.ErrType) || !errors.Is(err, adscodec.ErrUnsupportedType) {
+					t.Error(err)
+				}
+			})
+		})
+	}
+}

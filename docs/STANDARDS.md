@@ -66,7 +66,7 @@ A method with the attribute [`TcRpcEnable`](https://infosys.beckhoff.com/content
 | `#` in the name of an instance or a method | Observed nowhere; the address would be ambiguous | Refused |
 | Flags that say that a value is an address: 0x4, 0x8, 0x400, 0x800000, 0x8000000 | Names in the documentation of [Beckhoff.TwinCAT.Ads](https://www.nuget.org/packages/Beckhoff.TwinCAT.Ads) (`AdsDataTypeFlags`), numbers in ads-client. 0x800000 is in the table recorded from TwinCAT, on pointers | Not written as a value. For a method, every flag that is not known to be harmless is refused |
 | The same for a symbol: 0x4, 0x10, 0x80 | `ADSSYMBOLFLAG_REFERENCETO` and `ADSSYMBOLFLAG_TCCOMIFACEPTR` in [AdsDef.h](https://github.com/Beckhoff/ADS/blob/master/AdsLib/standalone/AdsDef.h); 0x80 (`MethodDeref`) in ads-client | Not written as a value. The server sets them for a member too. For an address without a flag for symbols, such as a PLC pointer, it sets 0x4: a choice of this server |
-| A BOOL with the underlying type BYTE | The table recorded from TwinCAT | Accepted. Any other elementary type described as another one is refused for a method |
+| A BOOL with the underlying type BYTE | The table recorded from TwinCAT | Accepted. Any other elementary type described as another one, or with another size, is not written as a value, and the server refuses to add it |
 
 What was seen with the .NET server, and what the server here does instead:
 

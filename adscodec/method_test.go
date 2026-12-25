@@ -314,3 +314,39 @@ func fuzzMethod(t *testing.T, types *Types, m Method, data []byte) {
 		}
 	}
 }
+
+// A conversion that fails gives no value, only an error. The codec has converted
+// zeros with the same limits, so here they shrink after that.
+func TestMethodCodecDecodeFails(t *testing.T) {
+	types := table(t, structure("S", 2, item("a", "INT", 2, 0, 2)))
+	for name, m := range map[string]Method{
+		"return value": {Name: "M", ReturnType: "S", ReturnDataType: 65, ReturnSize: 2},
+		"o":            {Name: "M", Parameters: []Parameter{param("o", "S", 65, 2, ParameterFlagOut)}},
+	} {
+		types.limits.Values = 100
+		c, err := types.MethodCodec(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		types.limits.Values = 1
+		if v, out, err := c.DecodeResult(make([]byte, 2)); !errors.Is(err, ErrTypeLimit) || !strings.Contains(err.Error(), name) || v != nil || out != nil {
+			t.Errorf("%s: %v, %v, %v", name, v, out, err)
+		}
+	}
+}
+
+func TestEntrySize(t *testing.T) {
+	if b, err := withSize(make([]byte, 5), 1, math.MaxUint32); err != nil || !bytes.Equal(b, []byte{0, 255, 255, 255, 255}) {
+		t.Errorf("%x, %v", b, err)
+	}
+	if b, err := withSize(make([]byte, 5), 1, math.MaxUint32+1); b != nil || !errors.Is(err, ErrMalformed) {
+		t.Errorf("%x, %v", b, err)
+	}
+}
+
+// An entry that describes nothing has no methods.
+func TestNoMethodOfUnknownType(t *testing.T) {
+	if _, err := table(t, DataType{Name: "T", DataType: 65, Size: 8}).Method("T", "Start"); !errors.Is(err, ErrNoMethod) {
+		t.Error(err)
+	}
+}

@@ -5,7 +5,7 @@ Each release gets a section here before it is made. The Release workflow publish
 ## v0.8.0
 
 **Status:** draft
-**Date:** 2026-12-25
+**Date:** 2026-12-26
 **Previous release:** v0.7.0
 
 Methods of PLC function blocks can be called: `Device.OpenMethod` and `Device.CallMethod`. **This is experimental.** Beckhoff does not publish the layout of a call. It was tested with Beckhoff's .NET packages and with ads-client, and not with a TwinCAT device.
@@ -32,6 +32,8 @@ A call runs code in the PLC, so read this first:
 - `adscodec.Types.Encode` refuses a type or a member that the device flags as an address, such as an interface pointer with the type `ULINT`. `TypedHandle.Write` also refuses a symbol with such a flag. Before, only the name of a pointer was looked at.
 - `server.Server` gives a symbol, and a member such as `Main.s.p`, the flags of an address when its type or anything on its path has one.
 - `adscodec.DataType.Append`, and with it `server.Server.AddTypes`, fails for a type with a copy mask, extended flags or methods that could not be read. The flags were cleared before, which made such a type look like any other.
+- `server.Server.AddTypes` refuses a type that would change the size, data type or flags of a symbol that was added before it, and an entry that describes an elementary type as something else. Add types before their symbols.
+- `adscodec.Types.Encode` refuses an elementary type that the table describes as something else, such as a `ULINT` that is a pointer. `BOOL` as a `BYTE` is accepted: TwinCAT has it so. `Types.CheckElementary` reports such an entry.
 - `server.Server.AddSymbol` refuses a name with `#`, and `AddTypes` a member with one.
 
 ### Fixed

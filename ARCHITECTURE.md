@@ -35,7 +35,7 @@ A slot for a handler has two holders: the handler, until it returns, and the ans
 
 All writes of clients to symbols go through one function, which checks every symbol that the range touches before it changes a byte.
 
-The type table is built and checked when `AddTypes` is called. A name that is no symbol is looked up as a part of one, so `Main.motor.speed` gets a handle to its bytes inside `Main.motor`, with the access rights of that symbol.
+The type table is built and checked when `AddTypes` is called. It refuses a type that would change the size, the data type or the flags of a symbol that exists: a client may have read that symbol, and one that does not read the table goes by it alone. A name that is no symbol is looked up as a part of one, so `Main.motor.speed` gets a handle to its bytes inside `Main.motor`, with the access rights of that symbol.
 
 ## Types
 
