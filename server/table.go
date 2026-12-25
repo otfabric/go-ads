@@ -96,6 +96,7 @@ func (s *Server) AddSymbol(sym Symbol) error {
 		return fail("the symbols are too large")
 	}
 	e := entry{adscodec.Symbol{Name: sym.Name, Type: sym.Type, Comment: sym.Comment, Group: SymbolGroup, Offset: uint32(len(t.mem)), Size: uint32(size), DataType: id}, sym.Writable}
+	e.Flags = t.types.AddressFlags(adscodec.DataType{Type: sym.Type})
 	if !sym.Writable {
 		e.Flags |= adscodec.SymbolFlagReadOnly
 	}
@@ -169,7 +170,7 @@ func (s *Server) AddTypes(types ...adscodec.DataType) error {
 		}
 		var err error
 		if upload, err = e.Append(upload); err != nil {
-			return fail("%v", err)
+			return fmt.Errorf("%w %q: %w", ErrType, e.Name, err)
 		}
 	}
 	if len(upload) > s.cfg.limits.FrameData/2 {

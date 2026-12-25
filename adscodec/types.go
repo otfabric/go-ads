@@ -549,6 +549,9 @@ func (t *Types) Encode(typ string, v any) ([]byte, error) {
 	if size > c.bytes {
 		return nil, fmt.Errorf("%w: %s has %d bytes, the limit is %d", ErrTypeLimit, typ, size, c.bytes)
 	}
+	if _, err := t.signature(false).value(typ, 0, uint64(size), 0); err != nil {
+		return nil, err
+	}
 	out := make([]byte, size)
 	if err := c.encode(typ, 0, v, out); err != nil {
 		return nil, err
@@ -575,9 +578,6 @@ func (c *conversion) encode(typ string, id uint32, v any, out []byte) error {
 	}
 	if e.Flags&TypeFlagMethods != 0 {
 		return unsupported("%s is a function block: it has methods", e.Name)
-	}
-	if e.Flags&typeFlagsAddress != 0 {
-		return unsupported("%s is flagged as an address", e.Name)
 	}
 	if name, ok := v.(string); ok && len(e.Enum) > 0 {
 		if v, ok = c.enumValue(i, name); !ok {
@@ -741,9 +741,6 @@ func (c *conversion) covered(index, size int) error {
 			return malformed("%s has two members %q", e.Name, m.Name)
 		}
 		names[m.Name] = true
-		if m.Flags&typeFlagsAddress != 0 {
-			return unsupported("%s.%s is flagged as an address", e.Name, m.Name)
-		}
 		from, bits, align := 8*uint64(m.Offset), 8*uint64(m.Size), 0
 		if m.Flags&TypeFlagBitValues != 0 {
 			if m.Size != 1 {

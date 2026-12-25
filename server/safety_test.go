@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -92,34 +93,152 @@ func TestInterfacePointerIsNoArgument(t *testing.T) {
 	}
 }
 
-// A type that is added later never changes what a handler gets.
+// A type that is added later never changes what a handler gets, and one that
+// contradicts what refers to it is no type for a method.
 func TestTypesKeepMethods(t *testing.T) {
+	for name, c := range map[string]struct {
+		id uint32 // of the member, whose type is a REAL in the end
+		ok bool
+	}{"contradiction": {3, false}, "consistent": {4, true}} {
+		t.Run(name, func(t *testing.T) {
+			run(t, nil, func(t *testing.T, b *bench) {
+				s := adscodec.DataType{Name: "S", DataType: 65, Size: 4, Members: []adscodec.DataType{{Name: "x", Type: "Later", DataType: c.id, Size: 4}}}
+				add(t, b, "Main.fb", "FB", s, block("FB", takes("Start", "S", 65, 4)))
+				if err := b.HandleMethod("Main.fb", "Start", ran(t, "a type that nothing describes")); !errors.Is(err, adscodec.ErrUnsupportedType) {
+					t.Errorf("registered: %v", err)
+				}
+				if err := b.AddTypes(adscodec.DataType{Name: "Later", Type: "REAL", DataType: 4, Size: 4}); err != nil {
+					t.Fatal(err)
+				}
+				value := map[string]any{"x": 1.0}
+				if !c.ok {
+					if err := b.HandleMethod("Main.fb", "Start", ran(t, name)); !errors.Is(err, adscodec.ErrUnsupportedType) {
+						t.Errorf("registered: %v", err)
+					}
+					try(t, b, "Main.fb", "Start", value, []byte{0, 0, 0x80, 0x3f})
+					return
+				}
+				var got any
+				if err := b.HandleMethod("Main.fb", "Start", func(_ context.Context, c server.Call) (server.Result, error) {
+					got = c.Inputs["v"]
+					return server.Result{}, nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				d := dial(t, b)
+				types, err := d.Types(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = d.CallMethod(t.Context(), types, "Main.fb", "Start", map[string]any{"v": value}, undetected); err != nil || !reflect.DeepEqual(got, value) {
+					t.Errorf("%v, %v", got, err)
+				}
+			})
+		})
+	}
+}
+
+// What the server cannot pass on to its clients, and what makes a description
+// unfit for a value, does not disappear on the way.
+func TestTypesKeepTheirFlags(t *testing.T) {
+	for name, c := range map[string]struct {
+		flags, member uint32
+	}{"copy mask": {flags: adscodec.TypeFlagCopyMask}, "member with a copy mask": {member: adscodec.TypeFlagCopyMask}, "dereferenced type": {flags: 1 << 28},
+		"extended flags": {flags: 1 << 31}, "extended flags of a member": {member: 1 << 31}, "methods that cannot be read": {flags: adscodec.TypeFlagMethods}} {
+		t.Run(name, func(t *testing.T) {
+			run(t, nil, func(t *testing.T, b *bench) {
+				s := adscodec.DataType{Name: "S", DataType: 65, Size: 4, Flags: c.flags, Members: []adscodec.DataType{{Name: "x", Type: "DINT", DataType: 3, Size: 4, Flags: c.member}}}
+				if err := b.AddTypes(s, block("FB", takes("Start", "S", 65, 4))); !errors.Is(err, server.ErrType) || !errors.Is(err, adscodec.ErrUnsupportedType) {
+					t.Errorf("added: %v", err)
+				}
+				if b.AddSymbol(server.Symbol{Name: "Main.fb", Type: "FB"}) != nil {
+					return // there is no such type
+				}
+				_ = b.HandleMethod("Main.fb", "Start", ran(t, name))
+				try(t, b, "Main.fb", "Start", map[string]any{"x": 1}, []byte{1, 0, 0, 0})
+			})
+		})
+	}
+}
+
+// A typed write of an address is refused by whatever name, and before a write
+// request is sent: the server would report one as an event.
+func TestAddressIsNotWritten(t *testing.T) {
+	const flag = 1 << 10
+	ulint := func(name string, offset, flags uint32) adscodec.DataType {
+		return adscodec.DataType{Name: name, Type: "ULINT", DataType: 21, Offset: offset, Size: 8, Flags: flags}
+	}
+	two := []adscodec.Dimension{{Length: 2}}
+	array := adscodec.DataType{Name: "list", Type: "ULINT", DataType: 21, Offset: 16, Size: 16, Flags: flag, Dimensions: two}
+	types := []adscodec.DataType{
+		{Name: "IFace", Type: "ULINT", DataType: 21, Size: 8, Flags: flag},
+		{Name: "Alias", Type: "IFace", DataType: 21, Size: 8},
+		{Name: "List", Type: "ULINT", DataType: 21, Size: 16, Flags: flag, Dimensions: two},
+		{Name: "Inner", DataType: 65, Size: 8, Members: []adscodec.DataType{ulint("n", 0, 0)}},
+		{Name: "S", DataType: 65, Size: 64, Members: []adscodec.DataType{
+			ulint("pointer", 0, flag), ulint("number", 8, 0), array,
+			{Name: "types", Type: "List", DataType: 21, Offset: 32, Size: 16},
+			{Name: "inner", Type: "Inner", DataType: 65, Offset: 48, Size: 8, Flags: flag},
+			{Name: "alias", Type: "Alias", DataType: 21, Offset: 56, Size: 8},
+		}},
+		{Name: "Rows", Type: "S", DataType: 65, Size: 128, Dimensions: two},
+	}
 	run(t, nil, func(t *testing.T, b *bench) {
-		s := adscodec.DataType{Name: "S", DataType: 65, Size: 4, Members: []adscodec.DataType{{Name: "x", Type: "Later", DataType: 3, Size: 4}}}
-		add(t, b, "Main.fb", "FB", s, block("FB", takes("Start", "S", 65, 4)))
-		if err := b.HandleMethod("Main.fb", "Start", ran(t, "a type that nothing describes")); !errors.Is(err, adscodec.ErrUnsupportedType) {
-			t.Errorf("registered: %v", err)
-		}
-		if err := b.AddTypes(adscodec.DataType{Name: "Later", Type: "REAL", DataType: 4, Size: 4}); err != nil {
+		if err := b.AddTypes(types...); err != nil {
 			t.Fatal(err)
 		}
+		for name, typ := range map[string]string{"Main.s": "S", "Main.rows": "Rows", "Main.face": "IFace"} {
+			if err := b.AddSymbol(server.Symbol{Name: name, Type: typ, Writable: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		d := dial(t, b)
-		types, err := d.Types(t.Context())
+		all, err := d.Types(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = d.CallMethod(t.Context(), types, "Main.fb", "Start", map[string]any{"v": map[string]any{"x": 1.0}}, undetected)
-		code(t, "before it is registered", err, adscodec.CodeServiceNotSupported)
-		// Registered now, the handler gets what the client sent.
-		var got any
-		if err := b.HandleMethod("Main.fb", "Start", func(_ context.Context, c server.Call) (server.Result, error) {
-			got = c.Inputs["v"].(map[string]any)["x"]
-			return server.Result{}, nil
-		}); err != nil {
+		for _, name := range []string{"Main.face", "Main.s.pointer", "Main.s.list[1]", "Main.s.types[0]", "Main.s.inner.n", "Main.s.alias", "Main.rows[1].pointer", "Main.rows[0].list[0]", "Main.rows[1].inner.n"} {
+			if err := d.WriteTyped(t.Context(), all, name, 123); !errors.Is(err, client.ErrNotSent) || !errors.Is(err, adscodec.ErrUnsupportedType) {
+				t.Errorf("%s: %v", name, err)
+			}
+			if err := d.WriteValue(t.Context(), name, 123); !errors.Is(err, client.ErrNotSent) || !errors.Is(err, adscodec.ErrUnsupportedType) {
+				t.Errorf("%s, elementary: %v", name, err)
+			}
+			if v, err := d.ReadTyped(t.Context(), all, name); err != nil || v != uint64(0) {
+				t.Errorf("%s: %v, %v", name, v, err)
+			}
+		}
+		synctest.Wait()
+		if got := b.kinds()[1:]; len(got) != 0 {
+			t.Errorf("events %v", got)
+		}
+		for _, name := range []string{"Main.s.number", "Main.rows[1].number"} {
+			if err := d.WriteTyped(t.Context(), all, name, 123); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	})
+	// The entry of the elementary type itself can have the flag.
+	run(t, nil, func(t *testing.T, b *bench) {
+		if err := b.AddTypes(adscodec.DataType{Name: "ULINT", DataType: 21, Size: 8, Flags: flag}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = d.CallMethod(t.Context(), types, "Main.fb", "Start", map[string]any{"v": map[string]any{"x": 1.0}}, undetected); err != nil || got != 1.0 {
-			t.Errorf("%v, %v", got, err)
+		if err := b.AddSymbol(server.Symbol{Name: "Main.n", Type: "ULINT", Writable: true}); err != nil {
+			t.Fatal(err)
+		}
+		d := dial(t, b)
+		all, err := d.Types(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, err := range []error{d.WriteTyped(t.Context(), all, "Main.n", 123), d.WriteValue(t.Context(), "Main.n", 123)} {
+			if !errors.Is(err, client.ErrNotSent) || !errors.Is(err, adscodec.ErrUnsupportedType) {
+				t.Error(err)
+			}
+		}
+		synctest.Wait()
+		if got := b.kinds()[1:]; len(got) != 0 {
+			t.Errorf("events %v", got)
 		}
 	})
 }

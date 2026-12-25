@@ -36,6 +36,7 @@ func (t *table) member(name string) (entry, bool) {
 
 func (t *table) walk(e entry, path string) (entry, bool) {
 	item := adscodec.DataType{Type: e.Type}
+	e.Flags |= t.types.AddressFlags(item)
 	for path != "" {
 		typ, ok := t.types.Composed(item)
 		if !ok {
@@ -65,6 +66,7 @@ func (t *table) walk(e entry, path string) (entry, bool) {
 			return entry{}, false
 		}
 		item = part
+		e.Flags |= t.types.AddressFlags(item) // also for what is inside
 		e.Name += name
 		e.Type, e.Comment, e.DataType = part.Type, part.Comment, part.DataType
 		e.Offset, e.Size = e.Offset+part.Offset, part.Size

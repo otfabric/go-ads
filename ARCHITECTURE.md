@@ -60,7 +60,7 @@ A `MethodHandle` is a `TypedHandle` on `instance#method` with an `adscodec.Metho
 
 In the server a handle stands for the bytes of a symbol or for a method. A call goes to the handler of the application, in a handler slot and outside the locks, as a change does. The inputs are converted in that slot too, after the memory for them was counted against `Limits.Memory`.
 
-`adscodec/signature.go` checks the descriptions of all values of a method, on every level: each type is in the table, nothing contradicts itself, and there is no flag that is not known to be harmless. So types that are added later cannot change what a registered method takes. `AddTypes` and `AddSymbol` check every method with a handler again before they change anything.
+`adscodec/signature.go` is the one place that decides from the descriptions whether a value may be made, on every level. `Types.Encode` and `EncodeSymbol` use it to refuse addresses. `Types.MethodCodec` uses its strict form: each type is in the table, nothing contradicts itself, and there is no flag that is not known to be harmless. `DataType.Append` fails for what it cannot pass on, so an entry does not look safer after it than before. The server gives a member the address flags of everything on its path. So types that are added later cannot change what a registered method takes. `AddTypes` and `AddSymbol` check every method with a handler again before they change anything.
 
 ## Discovery
 

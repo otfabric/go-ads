@@ -254,7 +254,7 @@ func (t *Types) MethodCodec(m Method) (*MethodCodec, error) {
 		return nil, unsupported("method %s is flagged as not callable", m.Name)
 	}
 	c := &MethodCodec{types: t, method: m, memory: 2 * structureMemory(len(m.Parameters))}
-	described := &signature{t, map[int]int64{}}
+	signature := t.signature(true)
 	// One budget for all parameters: a table can name the same large type in
 	// each of them.
 	decode, encode := t.conversion(), t.conversion()
@@ -274,11 +274,11 @@ func (t *Types) MethodCodec(m Method) (*MethodCodec, error) {
 			return fmt.Errorf("%s: %w: the values have more than %d bytes", what, ErrTypeLimit, limit)
 		}
 		*total += n
-		memory, err := described.value(typ, id, uint64(n), 0)
+		d, err := signature.value(typ, id, uint64(n), 0)
 		if err != nil {
 			return fmt.Errorf("%s: %w", what, err)
 		}
-		c.memory = atMost(c.memory + memory)
+		c.memory = atMost(c.memory + d.memory)
 		// The bytes between members, and the limits, show with a value of zeros.
 		v, err := decode.decode(typ, id, make([]byte, n))
 		if err == nil {

@@ -92,7 +92,7 @@ The data of the ADS commands. It does no I/O.
 | `ParseNotification`, `Notification`, `Notification.Samples`, `AppendNotification`, `NotificationOverhead`, `Sample` | Notification streams, decoded one sample at a time |
 | `NotificationLength`, `NotificationLengthError`, `NotificationLengthError.Short` | A stream length that does not fit |
 | `Symbol`, `ParseSymbol`, `ParseSymbols` | Symbol tables |
-| `SymbolFlagPersistent`, `SymbolFlagBitValue`, `SymbolFlagReference`, `SymbolFlagTypeGUID`, `SymbolFlagReadOnly` | Flags of a symbol |
+| `SymbolFlagPersistent`, `SymbolFlagBitValue`, `SymbolFlagReference`, `SymbolFlagTypeGUID`, `SymbolFlagInterfacePointer`, `SymbolFlagReadOnly` | Flags of a symbol |
 | `UploadInfo`, `ParseUploadInfo`, `UploadInfoLen` | The size of a symbol table |
 | `ServiceMessage`, `ServiceMessage.Append`, `ServiceMessage.Tag`, `ParseServiceMessage`, `ServiceMessageLen`, `ServiceIdentify`, `ServiceAddRoute`, `ServiceAnswer` | The datagrams of the system service |
 | `ServiceTag`, `ServiceTag.Text`, `TextTag`, `TagID`, `OSVersion`, `ParseOSVersion` | Their tags; the IDs are the `Tag` constants |
@@ -101,7 +101,7 @@ The data of the ADS commands. It does no I/O.
 | `DataType`, `DataType.Append`, `Dimension`, `EnumValue`, `OffsetNone`, `ParseDataType`, `ParseDataTypes` | Type tables |
 | `TypeFlagDataType`, `TypeFlagDataItem`, `TypeFlagBitValues`, `TypeFlagProperty`, `TypeFlagGUID`, `TypeFlagCopyMask`, `TypeFlagMethods`, `TypeFlagAttributes`, `TypeFlagEnum`, `TypeFlagStatic` | Flags of a type or a member |
 | `NewTypes`, `Types`, `TypeLimits` | A table that converts values |
-| `Types.Decode`, `Types.Encode`, `Types.EnumName`, `Types.SizeOf`, `Types.Lookup`, `Types.Composed`, `Types.List` | Its methods |
+| `Types.Decode`, `Types.Encode`, `Types.EncodeSymbol`, `Types.EnumName`, `Types.SizeOf`, `Types.Lookup`, `Types.Composed`, `Types.AddressFlags`, `Types.List` | Its methods. Use `EncodeSymbol` for a value that is written to a symbol: the type alone does not tell that a member is an address |
 | `Method`, `Parameter`, `DataType.Methods` | The methods that a type lists |
 | `MethodFlagPLCCall`, `MethodFlagCallUnlocked`, `MethodFlagNotCallable`, `MethodFlagAttributes` | `Method.Flags` |
 | `ParameterFlagIn`, `ParameterFlagOut`, `ParameterFlagReference`, `ParameterFlagAttributes` | `Parameter.Flags` |

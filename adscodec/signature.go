@@ -29,158 +29,285 @@ const typeFlagsValue = TypeFlagDataType | TypeFlagDataItem | TypeFlagGUID | Type
 	1<<24 | // RefactorInfo
 	1<<29 // ExtendedEnumInfos
 
-// signature checks the types of the values of a method: everything about them is
-// in the table, nothing contradicts itself, and nothing is an address. It looks
-// at the descriptions. That a value of zeros can be converted does not show it.
+// typeFlagsLost announce data that [DataType] does not keep, and that can change
+// what the bytes of a value mean or whether they may be written: a copy mask, the
+// type behind an address, and more flags.
+const typeFlagsLost = TypeFlagCopyMask | 1<<28 | 1<<31
+
+// symbolFlagMethodDeref is ADS_SYMBOL_FLAGS.MethodDeref of ads-client. AdsDef.h
+// does not have it.
+const symbolFlagMethodDeref uint32 = 1 << 7
+
+const symbolFlagsAddress = SymbolFlagReference | SymbolFlagInterfacePointer | symbolFlagMethodDeref
+
+// signature checks the descriptions behind a type, on every level, before a
+// value of it is made or written. That a value of zeros can be converted does
+// not show that it is safe. All paths use it:
+//
+//   - [Types.Encode] refuses what is an address, by its name or by a flag
+//   - [Types.MethodCodec] is strict. It also refuses what is not described down
+//     to its elementary types, what contradicts itself, and every flag that is
+//     not known to be harmless
 type signature struct {
 	*Types
-	memory map[int]int64 // of each entry that was checked
+	strict bool
+	seen   map[int]described // the entries that were checked
 }
+
+func (t *Types) signature(strict bool) *signature {
+	return &signature{t, strict, map[int]described{}}
+}
+
+// described is what a type turned out to be.
+type described struct {
+	id     uint32 // ADS data type ID of what it is made of; idOther for a structure
+	memory int64  // of a value when it is decoded, at most
+}
+
+// idOther is the data type ID of everything without one of its own. TwinCAT also
+// has it for aliases of elementary types.
+const idOther = 65
 
 // maxMemory is where the estimates stop: more than any limit.
 const maxMemory = 1 << 40
 
 func atMost(n int64) int64 { return min(n, maxMemory) }
 
-func fitsID(id uint32, v valueType) bool {
-	// 65 is "a type without an ID of its own". TwinCAT has it for aliases too.
-	return id == 0 || id == 65 || id == v.id
+// refers checks the data type ID of something that refers to a type.
+func (d described) refers(id uint32, typ string) error {
+	if id != 0 && id != idOther && id != d.id {
+		return unsupported("the data type %d for %s, which has %d", id, typ, d.id)
+	}
+	return nil
 }
 
-// value checks one value, and returns how much memory it takes when it is
-// decoded, at most.
-func (s *signature) value(typ string, id uint32, size uint64, level int) (int64, error) {
+func (s *signature) flags(flags uint32) error {
+	bad := flags & typeFlagsAddress
+	if s.strict {
+		bad = flags &^ typeFlagsValue
+	}
+	if bad != 0 {
+		return unsupported("flagged as an address, or with a flag of unknown effect: %#x", bad)
+	}
+	return nil
+}
+
+// value checks what refers to a type: a parameter, a member, an element, an
+// alias. id and size are what that says about it.
+func (s *signature) value(typ string, id uint32, size uint64, level int) (described, error) {
+	d, err := s.named(typ, size, level)
+	if err == nil && s.strict {
+		err = d.refers(id, typ)
+	}
+	return d, err
+}
+
+func (s *signature) named(typ string, size uint64, level int) (described, error) {
 	r := s.resolve(typ)
 	if r.pointer {
-		return 0, unsupported("%s is an address", typ)
+		return described{}, unsupported("%s is an address", typ)
 	}
 	if level > s.depthLimit() {
-		return 0, fmt.Errorf("%w: %q nests too deeply", ErrTypeLimit, typ)
-	}
-	if r.entry < 0 && !r.elementary {
-		return 0, unsupported("the table does not describe %q", typ)
+		return described{}, fmt.Errorf("%w: %q nests too deeply", ErrTypeLimit, typ)
 	}
 	if r.entry >= 0 {
 		e := &s.list[r.entry]
 		if e.Flags&TypeFlagMethods != 0 {
-			return 0, unsupported("%s is a function block: it has methods", e.Name)
+			return described{}, unsupported("%s is a function block: it has methods", e.Name)
 		}
-		if bad := e.Flags &^ typeFlagsValue; bad != 0 {
-			return 0, unsupported("%s has the flags %#x", e.Name, bad)
+		if err := s.flags(e.Flags); err != nil {
+			return described{}, fmt.Errorf("%s: %w", e.Name, err)
 		}
-		if uint64(e.Size) != size {
-			return 0, unsupported("%d bytes, but %s has %d", size, e.Name, e.Size)
+		if s.strict && uint64(e.Size) != size {
+			return described{}, unsupported("%d bytes, but %s has %d", size, e.Name, e.Size)
 		}
 	}
-	if r.elementary {
-		if uint64(r.value.size) != size || !fitsID(id, r.value) {
-			return 0, unsupported("%s with %d bytes and the data type %d", typ, size, id)
+	switch {
+	case r.elementary:
+		if s.strict && uint64(r.value.size) != size {
+			return described{}, unsupported("%s with %d bytes", typ, size)
 		}
-		if r.entry >= 0 {
+		if s.strict && r.entry >= 0 {
 			if err := plain(&s.list[r.entry], r.value); err != nil {
-				return 0, err
+				return described{}, err
 			}
 		}
-		return elementaryMemory(r.value), nil
+		return elementaryValue(r.value), nil
+	case r.entry < 0 && s.strict:
+		return described{}, unsupported("the table does not describe %q", typ)
+	case r.entry < 0:
+		return described{}, nil // its data type ID has to do
 	}
-	if n, ok := s.memory[r.entry]; ok {
-		return n, nil
+	if d, ok := s.seen[r.entry]; ok {
+		return d, nil
 	}
-	n, err := s.entry(r.entry, level)
+	d, err := s.entry(r.entry, level)
 	if err != nil {
-		return 0, fmt.Errorf("%s: %w", typ, err)
+		return described{}, fmt.Errorf("%s: %w", typ, err)
 	}
-	s.memory[r.entry] = n
-	return n, nil
+	s.seen[r.entry] = d
+	return d, nil
 }
 
 // plain checks the entry of an elementary type. The name says what the type is,
 // and the entry must not say something else.
 func plain(e *DataType, v valueType) error {
-	if len(e.Dimensions)+len(e.Members)+len(e.Enum) > 0 || !fitsID(e.DataType, v) {
+	if len(e.Dimensions)+len(e.Members)+len(e.Enum) > 0 {
 		return unsupported("the table describes %s as another type", e.Name)
 	}
-	if e.Type != "" {
-		if under, err := lookup(e.Type); err != nil || under.size != v.size {
-			return unsupported("the table describes %s as %s", e.Name, e.Type)
-		}
+	if err := (described{id: v.id}).refers(e.DataType, e.Name); err != nil {
+		return err
+	}
+	if e.Type == "" {
+		return nil
+	}
+	under, err := lookup(e.Type)
+	// TwinCAT has BOOL as a BYTE: see the recorded table.
+	if err != nil || under != v && (v.id != elementary["BOOL"].id || under != elementary["BYTE"]) {
+		return unsupported("the table describes %s as %s", e.Name, e.Type)
 	}
 	return nil
 }
 
-func (s *signature) entry(i, level int) (int64, error) {
+func (s *signature) entry(i, level int) (described, error) {
 	e := &s.list[i]
 	under, alias := s.under(i)
+	var d described
+	var err error
 	switch {
-	case len(e.Dimensions) > 0 && len(e.Members) > 0:
-		return 0, unsupported("it is an array and a structure")
+	case s.strict && len(e.Dimensions) > 0 && len(e.Members) > 0:
+		return d, unsupported("it is an array and a structure")
 	case len(e.Dimensions) > 0:
 		return s.array(e, uint64(e.Size), level)
 	case len(e.Members) > 0:
-		return s.members(e, level)
+		d, err = s.members(e, level)
 	case alias:
-		return s.value(under, e.DataType, uint64(e.Size), level+1)
-	}
-	name, ok := native(s.resolve(e.Name).platform, e.DataType, int(min(e.Size, maxSize)))
-	switch {
+		d, err = s.value(under, e.DataType, uint64(e.Size), level+1)
 	case e.Size == 0:
-		return structureMemory(0), nil
-	case !ok:
-		return 0, unsupported("nothing describes its %d bytes", e.Size)
+		d = described{idOther, structureMemory(0)}
+	default:
+		name, ok := native(s.resolve(e.Name).platform, e.DataType, int(min(e.Size, maxSize)))
+		if !ok {
+			return d, unsupported("nothing describes its %d bytes", e.Size)
+		}
+		var v valueType
+		v, err = lookup(name)
+		d = elementaryValue(v)
 	}
-	v, err := lookup(name)
-	return elementaryMemory(v), err
+	if err != nil || !s.strict {
+		return d, err
+	}
+	if len(e.Enum) > 0 {
+		if _, ok := e.enumType(); !ok {
+			return d, unsupported("an enumeration with the data type %d", e.DataType)
+		}
+	}
+	return d, d.refers(e.DataType, e.Name)
 }
 
-// array checks an entry or a member that has dimensions.
-func (s *signature) array(a *DataType, size uint64, level int) (int64, error) {
+// array checks an entry or a member that has dimensions. The data type ID is
+// that of an element.
+func (s *signature) array(a *DataType, size uint64, level int) (described, error) {
+	if !s.strict {
+		return s.value(a.Type, a.DataType, 0, level+1)
+	}
 	if size > maxSize {
-		return 0, fmt.Errorf("%w: %d bytes", ErrTypeLimit, size)
+		return described{}, fmt.Errorf("%w: %d bytes", ErrTypeLimit, size)
 	}
 	n, each, err := elements(a.Dimensions, int(size))
 	if err != nil {
-		return 0, err
+		return described{}, err
 	}
 	if n == 0 {
-		return 0, unsupported("an array without elements")
+		return described{}, unsupported("an array without elements")
 	}
 	one, err := s.value(a.Type, a.DataType, uint64(each), level+1)
 	if err != nil {
-		return 0, err
+		return described{}, err
 	}
 	total, slices := int64(0), int64(1) // slices has at most n
 	for _, d := range a.Dimensions {
 		total += slices * (24 + 16*int64(d.Length))
 		slices *= int64(d.Length)
 	}
-	return atMost(total + int64(n)*one), nil
+	return described{one.id, atMost(total + int64(n)*one.memory)}, nil
 }
 
-func (s *signature) members(e *DataType, level int) (int64, error) {
+func (s *signature) members(e *DataType, level int) (described, error) {
 	total := structureMemory(len(e.Members))
 	for i := range e.Members {
 		m := &e.Members[i]
-		var n int64
-		var err error
-		switch bit := m.Flags&TypeFlagBitValues != 0; {
-		case !m.inline():
-			err = unsupported("it is not in the bytes of %s", e.Name)
-		case m.Flags&^(typeFlagsValue|TypeFlagBitValues) != 0:
-			err = unsupported("it has the flags %#x", m.Flags&^typeFlagsValue)
-		case len(m.Members)+len(m.Methods)+len(m.Enum) > 0:
-			err = unsupported("the member describes its type itself")
-		case bit: // whatever its type is: a bit is a bit
-		case s.arrayMember(m):
-			n, err = s.array(m, uint64(m.Size), level)
-		default:
-			n, err = s.value(m.Type, m.DataType, uint64(m.Size), level+1)
-		}
+		d, err := s.member(e, m, level)
 		if err != nil {
-			return 0, fmt.Errorf("%s: %w", m.Name, err)
+			return described{}, fmt.Errorf("%s: %w", m.Name, err)
 		}
-		total = atMost(total + n)
+		total = atMost(total + d.memory)
 	}
-	return total, nil
+	return described{idOther, total}, nil
+}
+
+func (s *signature) member(e, m *DataType, level int) (described, error) {
+	if !m.inline() {
+		return described{}, unsupported("it is not in the bytes of %s", e.Name)
+	}
+	if err := s.flags(m.Flags &^ TypeFlagBitValues); err != nil {
+		return described{}, err
+	}
+	switch {
+	case s.strict && len(m.Members)+len(m.Methods)+len(m.Enum) > 0:
+		return described{}, unsupported("the member describes its type itself")
+	case m.Flags&TypeFlagBitValues != 0: // whatever its type is: a bit is a bit
+		return described{}, nil
+	case s.arrayMember(m):
+		return s.array(m, uint64(m.Size), level)
+	}
+	return s.value(m.Type, m.DataType, uint64(m.Size), level+1)
+}
+
+// AddressFlags returns the flags of a symbol that is item, when the table says
+// with a flag that item is an address: SymbolFlagReference,
+// SymbolFlagInterfacePointer, or a bit that Beckhoff's header does not name. item
+// is a member, or DataType{Type: name} for a type by its name. The flags are
+// those of item and of every type that it stands for. An address without a flag
+// of its own for symbols, such as a pointer, gives SymbolFlagReference. The name of a
+// type, such as "POINTER TO INT", gives no flag.
+func (t *Types) AddressFlags(item DataType) uint32 {
+	flags, name := item.Flags, item.Type
+	for range t.depthLimit() {
+		i, ok := t.find(name)
+		if !ok {
+			break
+		}
+		e := &t.list[i]
+		flags |= e.Flags
+		if len(e.Dimensions)+len(e.Members) > 0 {
+			break
+		}
+		if name, ok = t.under(i); !ok {
+			break
+		}
+	}
+	out := uint32(0)
+	for _, f := range [][2]uint32{{1 << 2, SymbolFlagReference}, {1 << 3, symbolFlagMethodDeref}, {1 << 10, SymbolFlagInterfacePointer}, {1 << 23, SymbolFlagReference}, {1 << 27, SymbolFlagReference}} {
+		if flags&f[0] != 0 {
+			out |= f[1]
+		}
+	}
+	return out
+}
+
+// EncodeSymbol converts a value for a symbol, as [Types.Encode] does for its
+// type. It also refuses a symbol whose own flags say that it is an address: its
+// type does not show that, when it is a member of a structure.
+func (t *Types) EncodeSymbol(s Symbol, v any) ([]byte, error) {
+	if s.Flags&symbolFlagsAddress != 0 {
+		return nil, unsupported("%s is flagged as an address: %#x", s.Name, s.Flags&symbolFlagsAddress)
+	}
+	b, err := t.Encode(s.Type, v)
+	if err == nil && uint64(len(b)) != uint64(s.Size) {
+		return nil, unsupported("%s has %d bytes, its type %s has %d", s.Name, s.Size, s.Type, len(b))
+	}
+	return b, err
 }
 
 // structureMemory is that of a map with n members, without their values.
@@ -191,15 +318,15 @@ func structureMemory(n int) int64 {
 	return 800 + 100*int64(n)
 }
 
-// elementaryMemory is that of an elementary value in an interface.
-func elementaryMemory(v valueType) int64 {
+// elementaryValue is an elementary value in an interface.
+func elementaryValue(v valueType) described {
 	switch v.kind {
 	case kindString: // up to two bytes of UTF-8 for one of Latin-1
-		return 32 + 2*int64(v.size)
+		return described{v.id, 32 + 2*int64(v.size)}
 	case kindWString: // UTF-16, the runes and the string
-		return 64 + 5*int64(v.size)
+		return described{v.id, 64 + 5*int64(v.size)}
 	}
-	return 16 // 8, rounded up
+	return described{v.id, 16} // 8, rounded up
 }
 
 // MethodAddress returns the name that a device knows a method by: that of the

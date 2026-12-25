@@ -32,6 +32,17 @@ func TestSignatures(t *testing.T) {
 		"elementary with another ID":    {{Name: "ULINT", DataType: 5, Size: 8}, {Name: "T", Type: "ULINT", DataType: 21, Size: 8}},
 		"elementary with another type":  {{Name: "ULINT", Type: "Other", DataType: 21, Size: 8}, {Name: "T", Type: "ULINT", DataType: 21, Size: 8}},
 		"elementary with members":       {{Name: "ULINT", DataType: 21, Size: 8, Members: entries{member}}, {Name: "T", Type: "ULINT", DataType: 21, Size: 8}},
+		"alias of a REAL as a DINT":     {{Name: "R", Type: "LREAL", DataType: 5, Size: 8}, {Name: "T", Type: "R", DataType: 21, Size: 8}},
+		"member of a REAL as a DINT":    {{Name: "R", Type: "LREAL", DataType: 5, Size: 8}, structure("T", 8, item("m", "R", 21, 0, 8))},
+		"second reference":              {{Name: "R", Type: "LREAL", DataType: 5, Size: 8}, structure("T", 16, item("m", "R", 5, 0, 8), item("n", "R", 21, 8, 8))},
+		"elements with another ID":      {{Name: "R", Type: "LREAL", DataType: 5, Size: 8}, structure("T", 16, DataType{Name: "m", Type: "R", DataType: 21, Size: 16, Dimensions: two})},
+		"array with another ID":         {{Name: "A", Type: "LREAL", DataType: 5, Size: 16, Dimensions: two}, structure("T", 16, item("m", "A", 21, 0, 16))},
+		"structure with a number's ID":  {structure("S", 8, member), structure("T", 8, item("m", "S", 21, 0, 8))},
+		"structure that has one":        {{Name: "T", DataType: 21, Size: 8, Members: entries{member}}},
+		"elementary as wide":            {{Name: "ULINT", Type: "LREAL", DataType: 21, Size: 8}, {Name: "T", Type: "ULINT", DataType: 21, Size: 8}},
+		"DINT as a REAL":                {{Name: "DINT", Type: "REAL", DataType: 3, Size: 4}, structure("T", 4, item("m", "DINT", 3, 0, 4))},
+		"BYTE as a BOOL":                {{Name: "BYTE", Type: "BOOL", DataType: 17, Size: 1}, structure("T", 1, item("m", "BYTE", 17, 0, 1))},
+		"enumeration of a REAL":         {{Name: "T", Type: "LREAL", DataType: 5, Size: 8, Enum: []EnumValue{{"a", int64(1)}}}},
 		"alias with another ID":         {{Name: "T", Type: "ULINT", DataType: 5, Size: 8}},
 		"alias with another size":       {{Name: "D", Type: "INT", DataType: 2, Size: 8}, {Name: "T", Type: "D", DataType: 21, Size: 8}},
 		"member unknown":                {structure("T", 8, item("m", "Other", 21, 0, 8))},
@@ -62,12 +73,14 @@ func TestSignatures(t *testing.T) {
 		}
 	}
 	good := map[string]entries{
-		"alias":     {{Name: "T", Type: "ULINT", DataType: 21, Size: 8, Flags: typeFlagsValue &^ TypeFlagEnum}},
-		"ID only":   {{Name: "T", DataType: 21, Size: 8}},
-		"as wide":   {{Name: "UXINT", DataType: 65, Size: 8}, {Name: "T", Type: "UXINT", DataType: 65, Size: 8}},
-		"structure": {structure("T", 8, flagged(member, typeFlagsValue))},
-		"arrays":    {number, {Name: "A", Type: "L", DataType: 21, Size: 16, Dimensions: two}, structure("T", 32, array, item("n", "A", 21, 16, 16))},
-		"text":      {structure("T", 8, item("s", "STRING(7)", 30, 0, 8))},
+		"alias":          {{Name: "T", Type: "ULINT", DataType: 21, Size: 8, Flags: typeFlagsValue &^ TypeFlagEnum}},
+		"ID only":        {{Name: "T", DataType: 21, Size: 8}},
+		"as wide":        {{Name: "UXINT", DataType: 65, Size: 8}, {Name: "T", Type: "UXINT", DataType: 65, Size: 8}},
+		"structure":      {structure("T", 8, flagged(member, typeFlagsValue))},
+		"arrays":         {number, {Name: "A", Type: "L", DataType: 21, Size: 16, Dimensions: two}, structure("T", 32, array, item("n", "A", 21, 16, 16))},
+		"BOOL as a BYTE": {{Name: "BOOL", Type: "BYTE", DataType: 33, Size: 1}, structure("T", 1, item("m", "BOOL", 33, 0, 1))},
+		"without an ID":  {{Name: "R", Type: "LREAL", DataType: 65, Size: 8}, structure("T", 16, item("m", "R", 5, 0, 8), item("n", "R", 0, 8, 8))},
+		"text":           {structure("T", 8, item("s", "STRING(7)", 30, 0, 8))},
 	}
 	for name, list := range bad {
 		signatures(t, name, list, false)
@@ -168,5 +181,76 @@ func TestMethodCodecMemory(t *testing.T) {
 		if used > most || most > 4*used {
 			t.Errorf("%s: %d bytes used, %d counted", name, used, most)
 		}
+	}
+}
+
+// What the strict check makes of a table of TwinCAT, so that a change of it
+// shows. Nothing in it is refused that could be passed as a value, except bits
+// and what has no description.
+func TestSignaturesOfTwinCAT(t *testing.T) {
+	types := recorded(t, twincat, 33)
+	refused := map[string]bool{"BIT": true, "PVOID": true, "POINTER TO ST_StandardTypes": true, "REFERENCE TO ST_StandardTypes": true,
+		"FB_EmptyBlock": true, "I_Interface": true}
+	for _, e := range types.List() {
+		_, err := types.signature(true).value(e.Name, e.DataType, uint64(e.Size), 0)
+		if (err != nil) != refused[e.Name] {
+			t.Errorf("%s: %v", e.Name, err)
+		}
+	}
+}
+
+func TestEncodeSymbol(t *testing.T) {
+	flagged := DataType{Name: "ULINT", DataType: 21, Size: 8, Flags: 1 << 10}
+	types := table(t, flagged, DataType{Name: "Row", Type: "ULINT", DataType: 21, Size: 16, Dimensions: []Dimension{{0, 2}}})
+	for typ, v := range map[string]any{"ULINT": uint64(123), "Row": []any{1, 2}} {
+		if b, err := types.Encode(typ, v); !errors.Is(err, ErrUnsupportedType) {
+			t.Errorf("%s: %x, %v", typ, b, err)
+		}
+	}
+	for _, flag := range []uint32{SymbolFlagReference, SymbolFlagInterfacePointer, 1 << 7} {
+		if b, err := (*Types)(nil).EncodeSymbol(Symbol{Name: "a", Type: "ULINT", Size: 8, Flags: flag}, 1); !errors.Is(err, ErrUnsupportedType) {
+			t.Errorf("%#x: %x, %v", flag, b, err)
+		}
+	}
+	if b, err := (*Types)(nil).EncodeSymbol(Symbol{Name: "a", Type: "INT", Size: 2, Flags: SymbolFlagPersistent | SymbolFlagReadOnly}, 1); err != nil || len(b) != 2 {
+		t.Errorf("%x, %v", b, err)
+	}
+	if b, err := (*Types)(nil).EncodeSymbol(Symbol{Name: "a", Type: "INT", Size: 4}, 1); !errors.Is(err, ErrUnsupportedType) {
+		t.Errorf("%x, %v", b, err)
+	}
+	if b, err := (*Types)(nil).EncodeSymbol(Symbol{Name: "a", Type: "INT", Size: 2}, "x"); !errors.Is(err, ErrValue) {
+		t.Errorf("%x, %v", b, err)
+	}
+	for flag, want := range map[uint32]uint32{1 << 2: SymbolFlagReference, 1 << 3: 1 << 7, 1 << 10: SymbolFlagInterfacePointer, 1 << 23: SymbolFlagReference, 1 << 27: SymbolFlagReference, TypeFlagAttributes: 0} {
+		if got := (*Types)(nil).AddressFlags(DataType{Type: "ULINT", Flags: flag}); got != want {
+			t.Errorf("%#x: %#x, want %#x", flag, got, want)
+		}
+	}
+	if got := table(t, flagged, DataType{Name: "A", Type: "ULINT", DataType: 21, Size: 8}).AddressFlags(DataType{Type: "A"}); got != SymbolFlagInterfacePointer {
+		t.Errorf("%#x", got)
+	}
+}
+
+// An entry is written as it is, or not at all.
+func TestAppendKeepsWhatMatters(t *testing.T) {
+	for _, flag := range []uint32{TypeFlagCopyMask, 1 << 28, 1 << 31, TypeFlagMethods} {
+		e := structure("S", 2, item("a", "INT", 2, 0, 2))
+		e.Flags = flag
+		inside := structure("S", 2, item("a", "INT", 2, 0, 2))
+		inside.Members[0].Flags |= flag
+		for _, e := range []DataType{e, inside} {
+			if _, err := e.Append(nil); !errors.Is(err, ErrUnsupportedType) {
+				t.Errorf("%#x: %v", flag, err)
+			}
+		}
+	}
+	empty := structure("FB", 2, item("a", "INT", 2, 0, 2))
+	empty.Flags, empty.Methods = TypeFlagMethods|TypeFlagGUID|TypeFlagAttributes, []Method{}
+	b, err := empty.Append(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := ParseDataType(b); err != nil || got.Flags != TypeFlagMethods|TypeFlagDataType || got.Methods == nil {
+		t.Errorf("%+v, %v", got, err)
 	}
 }

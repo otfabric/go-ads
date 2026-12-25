@@ -91,7 +91,7 @@ Three observations with the .NET server shape the decision:
    - a type that `Types.Encode` refuses, for an output too
    - a type that the table does not describe down to its elementary types. An ADS data type ID alone is not enough: an interface can have that of an integer
    - a flag of a type or of a member that says that there is an address, such as 0x400 for an interface pointer, and every flag that is not known to be harmless
-   - a description that contradicts itself, such as a data type ID of `LREAL` for a `ULINT`
+   - a description that contradicts itself, such as a data type ID of `LREAL` for a `ULINT`. That holds for every reference to a type, through aliases too. TwinCAT describes a `BOOL` as a `BYTE`, and that is accepted
    - a parameter whose size differs from that of its type in the table
 
    The descriptions are checked themselves, on every level. That a value of zeros can be converted there and back does not show that it is safe. More types follow when there is enough evidence for them.

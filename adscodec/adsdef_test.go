@@ -107,11 +107,12 @@ var headerNames = map[string]struct {
 	"CodeClientTimeoutElapsed":   {adscodec.CodeClientTimeoutElapsed, "ADSERR_CLIENT_SYNCTIMEOUT"},
 	"CodeInvalidResponseContent": {adscodec.CodeInvalidResponseContent, "ADSERR_CLIENT_SYNCRESINVALID"},
 
-	"SymbolFlagPersistent": {adscodec.SymbolFlagPersistent, "ADSSYMBOLFLAG_PERSISTENT"},
-	"SymbolFlagBitValue":   {adscodec.SymbolFlagBitValue, "ADSSYMBOLFLAG_BITVALUE"},
-	"SymbolFlagReference":  {adscodec.SymbolFlagReference, "ADSSYMBOLFLAG_REFERENCETO"},
-	"SymbolFlagTypeGUID":   {adscodec.SymbolFlagTypeGUID, "ADSSYMBOLFLAG_TYPEGUID"},
-	"SymbolFlagReadOnly":   {adscodec.SymbolFlagReadOnly, "ADSSYMBOLFLAG_READONLY"},
+	"SymbolFlagPersistent":       {adscodec.SymbolFlagPersistent, "ADSSYMBOLFLAG_PERSISTENT"},
+	"SymbolFlagBitValue":         {adscodec.SymbolFlagBitValue, "ADSSYMBOLFLAG_BITVALUE"},
+	"SymbolFlagReference":        {adscodec.SymbolFlagReference, "ADSSYMBOLFLAG_REFERENCETO"},
+	"SymbolFlagTypeGUID":         {adscodec.SymbolFlagTypeGUID, "ADSSYMBOLFLAG_TYPEGUID"},
+	"SymbolFlagInterfacePointer": {adscodec.SymbolFlagInterfacePointer, "ADSSYMBOLFLAG_TCCOMIFACEPTR"},
+	"SymbolFlagReadOnly":         {adscodec.SymbolFlagReadOnly, "ADSSYMBOLFLAG_READONLY"},
 }
 
 // notInHeader matches the constants of the wire format that AdsDef.h does not

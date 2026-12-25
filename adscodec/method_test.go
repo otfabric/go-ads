@@ -240,6 +240,7 @@ func TestMethodEntries(t *testing.T) {
 	}
 	plain := fb
 	plain.Methods = nil
+	plain.Flags &^= TypeFlagMethods
 	head, err := plain.Append(nil)
 	if err != nil {
 		t.Fatal(err)

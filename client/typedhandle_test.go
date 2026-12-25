@@ -565,3 +565,19 @@ func TestReleaseFindsChange(t *testing.T) {
 		})
 	}
 }
+
+// The device flags the symbol as an address, and its type does not show it.
+func TestFlaggedSymbolIsNotWritten(t *testing.T) {
+	for _, flag := range []uint32{adscodec.SymbolFlagReference, adscodec.SymbolFlagInterfacePointer, 1 << 7} {
+		opened(t, func(p *program) { p.entry.Flags = flag }, func(t *testing.T, p *program, _ *Client, h *TypedHandle) {
+			asked := p.asked
+			want(t, h.Write(t.Context(), motor), ErrNotSent, adscodec.ErrUnsupportedType)
+			if p.asked != asked || len(p.written) != 0 {
+				t.Errorf("%#x: %d requests, wrote %x", flag, p.asked-asked, p.written)
+			}
+			if _, err := h.Read(t.Context()); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}

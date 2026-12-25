@@ -3,6 +3,7 @@
 package adscodec
 
 import (
+	"fmt"
 	"math"
 	"strings"
 )
@@ -88,7 +89,11 @@ func (t DataType) enumType() (string, bool) {
 
 // Append appends the encoded entry to b. Of the data that flags can announce
 // behind the members, it writes only the methods and the enumeration, and clears
-// the flags of the rest. It sets TypeFlagDataType, and TypeFlagDataItem in the members.
+// the flags of the rest: a GUID, attributes and the like, which do not matter for
+// a value. It fails with [ErrUnsupportedType] for data that does matter and that
+// a DataType does not keep, such as a copy mask, and for methods that could not
+// be read: without the flag, the entry would look safe. It sets TypeFlagDataType,
+// and TypeFlagDataItem in the members.
 func (t DataType) Append(b []byte) ([]byte, error) { return t.append(b, 0, 0) }
 
 func (t DataType) append(b []byte, index, nesting int) ([]byte, error) {
@@ -98,8 +103,15 @@ func (t DataType) append(b []byte, index, nesting int) ([]byte, error) {
 	if len(t.Dimensions) > math.MaxUint16 || len(t.Members) > math.MaxUint16 || len(t.Methods) > math.MaxUint16 || len(t.Enum) > math.MaxUint16 {
 		return nil, malformed("type %q has more than 65535 dimensions, members, methods or names", t.Name)
 	}
+	if lost := t.Flags & typeFlagsLost; lost != 0 {
+		return nil, fmt.Errorf("%s: %w", t.Name, unsupported("the data of the flags %#x is not known", lost))
+	}
+	if t.Flags&TypeFlagMethods != 0 && t.Methods == nil {
+		return nil, fmt.Errorf("%s: %w", t.Name, unsupported("its methods could not be read"))
+	}
+	methods := t.Flags&TypeFlagMethods != 0 || len(t.Methods) > 0
 	flags := t.Flags &^ typeFlagsData
-	if len(t.Methods) > 0 {
+	if methods {
 		flags |= TypeFlagMethods
 	}
 	if len(t.Enum) > 0 {
@@ -138,7 +150,7 @@ func (t DataType) append(b []byte, index, nesting int) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if len(t.Methods) > 0 {
+	if methods {
 		if b, err = appendMethods(b, t.Methods); err != nil {
 			return nil, err
 		}
