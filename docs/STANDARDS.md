@@ -56,7 +56,7 @@ No published schema of `.tmc` files was found; the files name one, `TcModuleClas
 |---|---|---|
 | Sizes and offsets | In bits. Attribute `X64` has a second value | `X64` counts for a 64-bit platform |
 | `TargetPlatform` of a module | `TwinCAT RT (x64)`, `TwinCAT OS (x64)` and others; missing in old files and for C++ | Decides about `X64`, unless `Options.PointerSize` does |
-| `GUID` of a type | A use of a type often has no namespace, but the GUID of the type | The GUID counts before the name. When types with different names share it, or the file has the name with another GUID only, the value stays bytes. No file seen has either case |
+| `GUID` of a type | A use of a type often has no namespace, but the GUID of the type | The GUID counts before the name. When types with different names share it, or the file has the name with another GUID only, the value stays bytes, and the type is called `<unclear: name GUID>`. No file seen has either case |
 | `Namespace` | `Tc2_Standard`, in old files `tc2_standard, 3.3.0.0 (beckhoff automation gmbh)` | In front of the name up to the comma, as in the recorded type table (`Tc2_System.T_MaxString`) |
 | `ExtendsType` | The type has its own members only, with offsets that count from the start of the whole | The members of both are put together |
 | `ArrayInfo` | One for each dimension. `Level` numbers arrays of arrays; `PointerTo` makes it a pointer to the array | Level 0 is the outer array, as its size and the bounds in the sources suggest |

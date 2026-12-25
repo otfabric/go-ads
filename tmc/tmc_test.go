@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/otfabric/go-ads/adscodec"
 )
@@ -360,13 +361,77 @@ func TestLimits(t *testing.T) {
 	}
 	for name, b := range map[string][]byte{
 		"bytes":   make([]byte, maxBytes+1),
-		"parts":   []byte(strings.Repeat("<SubItem/>", 2*maxParts+1)),
+		"parts":   []byte(strings.Repeat("<SubItem/>", maxParts+1)),
 		"levels":  doc("<DataType><Name>T</Name><BitSize>32</BitSize><SubItem><Name>m</Name><Type>INT</Type>"+levels.String()+"</SubItem></DataType>", ""),
 		"members": doc(chain.String(), ""),
 	} {
 		if _, err := Parse(b, Options{}); !errors.Is(err, adscodec.ErrTypeLimit) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// allocated returns the bytes that Parse allocates, freed ones included.
+func allocated(b []byte) (uint64, error) {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := Parse(b, Options{})
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc, err
+}
+
+// Many short aliases of the first of a chain of long ones: each must not walk
+// the chain again.
+func TestAliasChain(t *testing.T) {
+	const links = 60
+	file := func(size, aliases int) []byte {
+		var b strings.Builder
+		pad := strings.Repeat("x", size)
+		for i := range links {
+			base := "UDINT"
+			if i < links-1 {
+				base = fmt.Sprintf("L%d%s", i+1, pad)
+			}
+			fmt.Fprintf(&b, "<DataType><Name>L%d%s</Name><BitSize>32</BitSize><BaseType GUID=\"{%d}\">%s</BaseType></DataType>", i, pad, i, base)
+		}
+		for i := range aliases {
+			fmt.Fprintf(&b, "<DataType><Name>A%d</Name><BitSize>32</BitSize><BaseType GUID=\"{F}\">x</BaseType></DataType>", i)
+		}
+		return []byte(strings.Replace(string(doc(b.String(), "")), "<Name>L0", `<Name GUID="{F}">L0`, 1))
+	}
+	base, err := allocated(file(1, 4000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each alias counts with the name it stands for, a few times.
+	const size, aliases = 2000, 4000
+	b := file(size, aliases)
+	n, err := allocated(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if most := base + 8*size*(aliases+links); n > most {
+		t.Errorf("%d KiB of XML: %d MiB allocated, want %d or less", len(b)>>10, n>>20, most>>20)
+	}
+	f, _ := parse(t, b, Options{})
+	for _, e := range f.Types {
+		if e.DataType != 19 {
+			t.Fatalf("%.10s has the data type ID %d", e.Name, e.DataType)
+		}
+	}
+	// A circle has no type under it, wherever one starts.
+	f, err = Parse(doc(`<DataType><Name>P</Name><BitSize>32</BitSize><BaseType>Q</BaseType></DataType>
+<DataType><Name>Q</Name><BitSize>32</BitSize><BaseType>R</BaseType></DataType><DataType><Name>R</Name><BitSize>32</BitSize><BaseType>Q</BaseType></DataType>`, ""), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range f.Types {
+		if e.DataType != idOther {
+			t.Errorf("%s: %d", e.Name, e.DataType)
+		}
+	}
+	if _, err := adscodec.NewTypes(f.Types, adscodec.TypeLimits{}); !errors.Is(err, adscodec.ErrMalformed) {
+		t.Error(err)
 	}
 }
 
@@ -382,13 +447,6 @@ func TestExpansion(t *testing.T) {
 		}
 		b.WriteString("</DataType>")
 		return doc(b.String(), "")
-	}
-	allocated := func(b []byte) (uint64, error) {
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		_, err := Parse(b, Options{})
-		runtime.ReadMemStats(&after)
-		return after.TotalAlloc - before.TotalAlloc, err
 	}
 	if n, err := allocated(file(1<<20, 1000)); !errors.Is(err, adscodec.ErrTypeLimit) || n > 64<<20 {
 		t.Errorf("one long name: %d MiB, %v", n>>20, err)
@@ -447,8 +505,8 @@ func TestAmbiguousGUID(t *testing.T) {
 		incomplete []string
 	}{
 		"clear":            {"B", "A", map[string]any{"rpm": int64(1)}, nil},
-		"two names":        {"a", "A", raw, []string{"L.Speed", "Level", "Speed {A}"}},
-		"unknown GUID":     {"B", "D", raw, []string{"Speed {D}"}},
+		"two names":        {"a", "A", raw, []string{"L.Speed", "Level", "<unclear: Speed {A}>"}},
+		"unknown GUID":     {"B", "D", raw, []string{"<unclear: Speed {D}>"}},
 		"both definitions": {"A", "C", uint64(1), []string{"L.Speed", "Level"}},
 	} {
 		f, table := parse(t, doc(fmt.Sprintf(types, tc.level, tc.use), ""), Options{})
@@ -470,6 +528,146 @@ func TestAmbiguousGUID(t *testing.T) {
 	}
 }
 
+// The names that Parse makes must not be those of types in the file.
+func TestForgedNames(t *testing.T) {
+	const unclear = `<DataType><Name GUID="{A}">One</Name><BitSize>32</BitSize><BaseType>DINT</BaseType></DataType>
+<DataType><Name GUID="{A}">Two</Name><BitSize>32</BitSize><BaseType>UDINT</BaseType></DataType>
+<DataType><Name>T</Name><BitSize>32</BitSize><SubItem><Name>m</Name><Type GUID="{A}">One</Type><BitSize>32</BitSize><BitOffs>0</BitOffs></SubItem></DataType>`
+	declare := func(name, base string) string {
+		return "<DataType><Name>" + name + "</Name><BitSize>32</BitSize><BaseType>" + base + "</BaseType></DataType>"
+	}
+	f, types := parse(t, doc(unclear+declare("One {A}", "REAL"), ""), Options{})
+	if v, err := types.Decode("T", []byte{1, 2, 3, 4}); err != nil || !reflect.DeepEqual(v, map[string]any{"m": []byte{1, 2, 3, 4}}) {
+		t.Errorf("%v, %v; incomplete %q", v, err, f.Incomplete)
+	}
+	name := f.Incomplete[len(f.Incomplete)-1] // of the unclear use
+	for _, forged := range []string{name, strings.ToLower(name), "array [0..1] of INT", "ARRAY[0..1] OF INT", "POINTER TO INT", "Reference  to INT"} {
+		text := strings.NewReplacer("<", "&lt;", ">", "&gt;").Replace(forged)
+		if _, err := Parse(doc(unclear+declare(text, "REAL"), ""), Options{}); !errors.Is(err, adscodec.ErrMalformed) {
+			t.Errorf("%q is declared: %v", forged, err)
+		}
+	}
+	// What a GUID says cannot make the name one that means something else.
+	for _, id := range []string{")", "PVOID", ".PVOID", "a.PVOID", "TO INT"} {
+		for _, use := range []string{"One", "STRING(3", "POINTER", "x"} {
+			b := strings.ReplaceAll(unclear, "{A}", id)
+			b = strings.Replace(b, `">One</Type>`, `">`+use+"</Type>", 1)
+			_, types := parse(t, doc(b, ""), Options{})
+			if v, err := types.Decode("T", []byte{1, 2, 3, 4}); err != nil || !reflect.DeepEqual(v, map[string]any{"m": []byte{1, 2, 3, 4}}) {
+				t.Errorf("GUID %q, name %q: %v, %v", id, use, v, err)
+			}
+		}
+	}
+}
+
+// kept returns the memory of what a file holds. Texts and lists that several
+// entries share count once.
+func kept(f *File) int {
+	n, seen := 0, map[any]bool{}
+	text := func(s string) {
+		if p := unsafe.StringData(s); s != "" && !seen[p] {
+			seen[p] = true
+			n += len(s)
+		}
+	}
+	var entry func(e adscodec.DataType)
+	entry = func(e adscodec.DataType) {
+		n += int(unsafe.Sizeof(e))
+		text(e.Name)
+		text(e.Type)
+		text(e.Comment)
+		if p := unsafe.SliceData(e.Dimensions); p != nil && !seen[p] {
+			seen[p] = true
+			n += len(e.Dimensions) * int(unsafe.Sizeof(e.Dimensions[0]))
+		}
+		for _, v := range e.Enum {
+			n += int(unsafe.Sizeof(v)) + 8
+			text(v.Name)
+		}
+		for _, m := range e.Members {
+			entry(m)
+		}
+	}
+	for _, e := range f.Types {
+		entry(e)
+	}
+	for _, m := range f.Modules {
+		n += int(unsafe.Sizeof(m))
+		text(m.Name)
+		for _, s := range m.Symbols {
+			n += int(unsafe.Sizeof(s))
+			text(s.Name)
+			text(s.Type)
+			text(s.Comment)
+		}
+	}
+	return n
+}
+
+// Everything that a file holds counts for the limit.
+func TestBudget(t *testing.T) {
+	many := func(s string) string { return strings.Repeat(s, 1000) }
+	files := map[string][]byte{
+		"layouts":     doc(layouts, ""),
+		"members":     doc("<DataType><Name>T</Name><BitSize>32</BitSize>"+many("<SubItem><Name>m</Name><Type>INT</Type><Comment>text</Comment><BitSize>16</BitSize><BitOffs>0</BitOffs></SubItem>")+"</DataType>", ""),
+		"enumeration": doc("<DataType><Name>T</Name><BitSize>16</BitSize><BaseType>INT</BaseType>"+many("<EnumInfo><Text>A</Text><Enum>1</Enum></EnumInfo>")+"</DataType>", ""),
+		"dimensions":  doc("<DataType><Name>T</Name><BitSize>16</BitSize><BaseType>INT</BaseType>"+strings.Repeat("<ArrayInfo><LBound>0</LBound><Elements>1</Elements></ArrayInfo>", 100)+"</DataType>", ""),
+		"symbols":     doc("", `<Module><DataAreas><DataArea><AreaNo CreateSymbols="1"/>`+many("<Symbol><Name>s</Name><BaseType>INT</BaseType><BitSize>16</BitSize></Symbol>")+"</DataArea></DataAreas></Module>"),
+		"modules":     doc("", many("<Module/>")),
+	}
+	names, _ := filepath.Glob("testdata/*.tmc")
+	for _, name := range names {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = b
+	}
+	for name, b := range files {
+		f, made, err := read(b, Options{})
+		if n := kept(f); err != nil || made < n || n == 0 {
+			t.Errorf("%s: %d bytes counted, %d kept, %v", name, made, n, err)
+		}
+	}
+	// Few enough elements, and still too much.
+	for name, b := range map[string][]byte{
+		"members": doc("<DataType><Name>T</Name>"+strings.Repeat("<SubItem/>", 900_000)+"</DataType>", ""),
+		"comment": doc("<DataType><Name>T</Name></DataType>"+strings.Repeat("<DataType><Name>T</Name></DataType>", 900_000), ""),
+	} {
+		if _, err := Parse(b, Options{}); !errors.Is(err, adscodec.ErrTypeLimit) || !strings.Contains(err.Error(), "memory") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// An element counts once, however it is written, and text does not count.
+func TestCountElements(t *testing.T) {
+	const most = 10
+	for name, tc := range map[string]struct {
+		one string
+		n   int // of them fit
+	}{
+		"empty": {"<SubItem/>", 10}, "with an end": {"<SubItem></SubItem>", 10}, "with a prefix": {"<a:SubItem a=\"<\" />", 10}, "on two lines": {"<SubItem\n/>", 10},
+		"in a comment": {"<!--<SubItem/>-->", 100}, "in text": {"<![CDATA[<SubItem/>]]>", 100}, "in an instruction": {"<?x <SubItem/>?>", 100},
+		"other": {"<SubItems/><Name>SubItem</Name>", 100},
+	} {
+		if err := checkSize([]byte(strings.Repeat(tc.one, tc.n)), most); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err := checkSize([]byte(strings.Repeat(tc.one, most+1)), most); tc.n == 10 && !errors.Is(err, adscodec.ErrTypeLimit) {
+			t.Errorf("%s: 11 pass: %v", name, err)
+		}
+	}
+	if err := checkSize([]byte("<"+strings.Repeat("a", maxTag)+":SubItem/>"), most); !errors.Is(err, adscodec.ErrTypeLimit) {
+		t.Errorf("a long prefix: %v", err)
+	}
+	for name, s := range map[string]string{"declaration": `<!DOCTYPE x "<!--"><SubItem/>`, "no end of a comment": "<!-- <SubItem/>", "cut": "<", "cut name": "<Sub"} {
+		if _, err := Parse([]byte(s), Options{}); !errors.Is(err, adscodec.ErrMalformed) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	// Small seeds: with whole files, the fuzzer does little but shorten them.
 	for i, t := range strings.SplitAfter(layouts, "</DataType>") {
@@ -486,12 +684,15 @@ func FuzzParse(f *testing.F) {
 		if x64 {
 			o.PointerSize = 8
 		}
-		file, err := Parse(b, o)
+		file, made, err := read(b, o)
 		if err != nil {
 			if !errors.Is(err, adscodec.ErrMalformed) && !errors.Is(err, adscodec.ErrTypeLimit) {
 				t.Error(err)
 			}
 			return
+		}
+		if n := kept(file); made < n {
+			t.Errorf("%d bytes counted, %d kept", made, n)
 		}
 		types, err := adscodec.NewTypes(file.Types, adscodec.TypeLimits{Values: 10_000, Bytes: 1 << 16})
 		if err != nil {

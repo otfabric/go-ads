@@ -40,7 +40,8 @@
 
 - `tmc` does not know what a device runs. Two builds of a project can have the same names with other layouts.
 - `tmc` gives symbols without an index group and offset, and leaves out methods, properties, attributes and initial values.
-- `tmc` reads UTF-8 and ISO-8859-1. It refuses files of more than 64 MiB or a million parts, names of more than 4096 bytes, and files whose types would take more than 128 MiB with every use of a name counted. The longest type name seen has 87 bytes.
+- `tmc` reads UTF-8 and ISO-8859-1. It refuses files of more than 64 MiB, with more than a million elements for types, members, symbols and the like, with a name of more than 4096 bytes, or whose types and symbols take more than 128 MiB, where every use of a type counts with its name. The largest file seen has 350 KB, and the longest type name 87 bytes.
+- `tmc` refuses a file that declares a type with the name of an elementary type, or one that starts with `ARRAY`, `POINTER TO` or `REFERENCE TO`, and one with a document type declaration.
 
 ## Verification
 

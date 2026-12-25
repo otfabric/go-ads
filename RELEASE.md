@@ -4,8 +4,7 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.4.0
 
-**Status:** draft
-
+**Date:** 2026-12-25
 **Previous release:** v0.3.2
 
 Sum commands by symbol handle, types from `.tmc` files, and a fix in the server. There is nothing to migrate.
@@ -32,7 +31,7 @@ Sum commands by symbol handle, types from `.tmc` files, and a fix in the server.
 - A handle does not protect the layout of a structure. Read the type table again after an online change.
 - Devices without sum commands answer with an error. There is no fallback to single requests.
 - It was not tested on a TwinCAT device, and so not in an online change. Getting handles and writing with them was tested against the server of ads-rs, one command at a time ([INTEROPERABILITY.md](https://github.com/otfabric/go-ads/blob/v0.4.0/INTEROPERABILITY.md)).
-- `tmc` was tested with files of public projects, not against the type table of a device with the same build. Types whose layout the file does not give are listed in `File.Incomplete`.
+- `tmc` was tested with files of public projects, not against the type table of a device with the same build. Types whose layout the file does not give, or not clearly, are listed in `File.Incomplete`, and their values stay bytes. Files that need too much memory are refused; [LIMITATIONS.md](https://github.com/otfabric/go-ads/blob/v0.4.0/LIMITATIONS.md) has the limits.
 
 ---
 

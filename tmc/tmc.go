@@ -19,25 +19,32 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/otfabric/go-ads/adscodec"
 )
 
 const (
-	maxBytes = 64 << 20
-	// maxParts bounds the types, members, names, dimensions and symbols in a
-	// file.
-	maxParts   = 1_000_000
-	maxPointer = 16 // of pointers to pointers
+	maxBytes   = 64 << 20
+	maxTag     = 4096      // a longer name of an element is refused
+	maxParts   = 1_000_000 // elements of the file; see parts
+	maxPointer = 16        // of pointers to pointers
 	maxName    = 4096
-	// maxMetadata bounds what Parse makes out of the file: every use of a type
-	// counts with its name, and an inherited member or an array with an entry.
-	// The file alone does not bound that, because a short GUID can stand for a
-	// long name.
+	// maxMetadata bounds what Parse makes out of the file: every type, member,
+	// name of an enumeration, dimension and symbol with its size, its text, and
+	// the name of its type at every use. The size of the file does not bound
+	// that: a short GUID can stand for a long name, and a type that extends
+	// another one has a copy of its members.
 	maxMetadata = 128 << 20
 )
 
-var entrySize = int(reflect.TypeFor[adscodec.DataType]().Size())
+const (
+	entrySize     = int(unsafe.Sizeof(typ{}))
+	symbolSize    = int(unsafe.Sizeof(adscodec.Symbol{}))
+	moduleSize    = int(unsafe.Sizeof(Module{}))
+	enumSize      = int(unsafe.Sizeof(adscodec.EnumValue{})) + 8 // and the number
+	dimensionSize = int(unsafe.Sizeof(adscodec.Dimension{}))
+)
 
 // File is what a .tmc file says about types and symbols.
 type File struct {
@@ -54,7 +61,7 @@ type File struct {
 	// types with the name or two names with the GUID, or a type extends such a
 	// type. Types has them without members when their size is known, and
 	// otherwise not at all. A use that does not say which type it means has a
-	// name of its own here: that in the file, and the GUID.
+	// name of its own here, such as "<unclear: ST_Motor {GUID}>".
 	Incomplete []string
 	Modules    []Module
 }
@@ -80,20 +87,26 @@ type Options struct {
 }
 
 // Parse reads a .tmc file. An error is [adscodec.ErrMalformed] or, for more
-// than 64 MiB, a million parts, a name of 4096 bytes or what would take too much
-// memory, [adscodec.ErrTypeLimit].
+// than 64 MiB, a million elements for types and symbols, a name of 4096 bytes, or
+// types and symbols of 128 MiB, [adscodec.ErrTypeLimit].
 func Parse(b []byte, o Options) (*File, error) {
+	f, _, err := read(b, o)
+	return f, err
+}
+
+// read also returns how much of maxMetadata the file took.
+func read(b []byte, o Options) (*File, int, error) {
 	if o.PointerSize != 0 && o.PointerSize != 4 && o.PointerSize != 8 {
-		return nil, fmt.Errorf("tmc: pointer size %d, want 4 or 8", o.PointerSize)
+		return nil, 0, fmt.Errorf("tmc: pointer size %d, want 4 or 8", o.PointerSize)
 	}
-	if err := checkSize(b); err != nil {
-		return nil, err
+	if err := checkSize(b, maxParts); err != nil {
+		return nil, 0, err
 	}
 	var x xmlFile
 	d := xml.NewDecoder(bytes.NewReader(b))
 	d.CharsetReader = charset
 	if err := d.Decode(&x); err != nil {
-		return nil, fmt.Errorf("%w: tmc: %w", adscodec.ErrMalformed, err)
+		return nil, 0, fmt.Errorf("%w: tmc: %w", adscodec.ErrMalformed, err)
 	}
 	r := reader{pointer: o.PointerSize, guids: map[string]guid{}, named: map[string]bool{}, types: map[string]*typ{}, arrays: map[string]adscodec.DataType{}, usedAt: map[string]int{}, ids: map[string]uint32{}}
 	for _, m := range x.Modules {
@@ -110,7 +123,8 @@ func Parse(b []byte, o Options) (*File, error) {
 	if r.pointer == 0 {
 		r.pointer = 4
 	}
-	return r.file(&x)
+	f, err := r.file(&x)
+	return f, r.made, err
 }
 
 // charset reads what is not UTF-8.
@@ -135,19 +149,59 @@ func malformed(format string, args ...any) error {
 
 func limit(what string) error { return fmt.Errorf("%w: tmc: %s", adscodec.ErrTypeLimit, what) }
 
-// checkSize runs before anything is allocated for the elements of the file.
-func checkSize(b []byte) error {
+// parts are the elements that Parse makes something of.
+var parts = map[string]bool{
+	"DataType": true, "SubItem": true, "EnumInfo": true, "ArrayInfo": true, "ExtendsType": true, "Module": true, "DataArea": true, "Symbol": true,
+}
+
+// checkSize runs before anything is allocated for the elements of the file. It
+// counts those in parts, wherever they are and however they are written.
+func checkSize(b []byte, most int) error {
 	if len(b) > maxBytes {
 		return limit("a file of more than 64 MiB")
 	}
+	skip := func(end string) {
+		if i := bytes.Index(b, []byte(end)); i >= 0 {
+			b = b[i+len(end):]
+		} else {
+			b = nil
+		}
+	}
 	n := 0
-	for _, name := range []string{"DataType", "SubItem", "EnumInfo", "ArrayInfo", "Symbol", "ExtendsType", "Module", "DataArea"} {
-		n += bytes.Count(b, []byte(name))
+	for {
+		i := bytes.IndexByte(b, '<')
+		if i < 0 {
+			return nil
+		}
+		b = b[i+1:]
+		switch {
+		case bytes.HasPrefix(b, []byte("!--")):
+			b = b[3:]
+			skip("-->")
+			continue
+		case bytes.HasPrefix(b, []byte("![CDATA[")):
+			skip("]]>")
+			continue
+		case bytes.HasPrefix(b, []byte("?")):
+			skip("?>")
+			continue
+		case bytes.HasPrefix(b, []byte("!")): // it could hide elements from this count
+			return malformed("a document type declaration")
+		}
+		end := bytes.IndexAny(b[:min(len(b), maxTag)], " \t\r\n/>")
+		if end < 0 && len(b) >= maxTag {
+			return limit("an element with a name of more than 4096 bytes")
+		}
+		if end <= 0 { // an end tag, or the file is cut
+			continue
+		}
+		name := b[:end]
+		if parts[string(name[bytes.LastIndexByte(name, ':')+1:])] {
+			if n++; n > most {
+				return limit("a file of more than a million types, members, symbols and the like")
+			}
+		}
 	}
-	if n > 2*maxParts { // most elements have a start and an end
-		return limit("a file of more than a million parts")
-	}
-	return nil
 }
 
 type xmlFile struct {
@@ -282,6 +336,9 @@ func (r *reader) charge(n int) error {
 	return nil
 }
 
+// entry charges size bytes for an entry and those of its texts.
+func (r *reader) entry(size int, comment string) error { return r.charge(size + len(comment)) }
+
 // checkName comes before a name of n bytes is made or used.
 func (r *reader) checkName(n int) error {
 	if n > maxName {
@@ -300,6 +357,9 @@ func (r *reader) file(x *xmlFile) (*File, error) {
 		var err error
 		if names[i], err = r.qualified(&x.Types[i].Name); err != nil {
 			return nil, err
+		}
+		if reserved(names[i]) {
+			return nil, malformed("a type has the name %q", names[i])
 		}
 		written[key(names[i])] = names[i]
 		if x.Types[i].Name.GUID == "" {
@@ -362,6 +422,9 @@ func (r *reader) file(x *xmlFile) (*File, error) {
 func (r *reader) undescribed(f *File) {
 	for _, u := range r.used {
 		k := key(u.name)
+		if _, ok := r.arrays[k]; ok {
+			continue
+		}
 		described, there := r.types[k]
 		if _, err := adscodec.SizeOf(u.name); err == nil || described != nil && described.known {
 			continue
@@ -403,17 +466,21 @@ var system = map[string]struct {
 }
 
 // use notes that something with this size has the type.
-func (r *reader) use(name string, size uint32) {
+func (r *reader) use(name string, size uint32) error {
 	if size == 0 || name == "" {
-		return
+		return nil
 	}
 	k := key(name)
 	i, ok := r.usedAt[k]
 	if !ok {
+		if err := r.charge(entrySize); err != nil {
+			return err
+		}
 		r.usedAt[k], r.used = len(r.used), append(r.used, use{name, size})
 	} else if r.used[i].size != size {
 		r.used[i].size = 0
 	}
+	return nil
 }
 
 // identify sets the data type IDs that need every type to be known.
@@ -436,42 +503,60 @@ func (r *reader) identify(f *File) {
 // idOther is the data type ID of anything that is not elementary.
 const idOther = 65
 
-// id returns the data type ID of a type, or that of what it stands for.
+// id returns the data type ID of a type, or that of what it stands for. It
+// follows a name once: every name on the way gets the result. A circle has none.
 func (r *reader) id(name string) uint32 {
-	id, ok := r.ids[name]
-	if !ok {
-		id = r.findID(name)
+	id := uint32(idOther)
+	var way []string
+	for {
+		if known, ok := r.ids[name]; ok { // idOther when it is on the way
+			id = known
+			break
+		}
+		r.ids[name] = idOther
+		way = append(way, name)
+		of, direct := r.standsFor(name)
+		if of == "" {
+			id = direct
+			break
+		}
+		name = of
+	}
+	for _, name := range way {
 		r.ids[name] = id
 	}
 	return id
 }
 
-func (r *reader) findID(name string) uint32 {
-	for range 64 {
-		if id, err := adscodec.DataTypeID(name); err == nil {
-			return id
-		}
-		k := key(name)
-		if t, ok := r.types[k]; ok {
-			if t == nil || t.Type == "" || len(t.Members) > 0 {
-				break
-			}
-			name = t.Type
-		} else if a, ok := r.arrays[k]; ok {
-			name = a.Type
-		} else if s, ok := system[k]; ok {
-			return s.id
-		} else {
-			break
-		}
+// standsFor returns the type that a name is another name or an array for, or
+// else its data type ID.
+func (r *reader) standsFor(name string) (string, uint32) {
+	if id, err := adscodec.DataTypeID(name); err == nil {
+		return "", id
 	}
-	return idOther
+	k := key(name)
+	if t, ok := r.types[k]; ok {
+		if t == nil || len(t.Members) > 0 {
+			return "", idOther
+		}
+		return t.Type, idOther
+	}
+	if a, ok := r.arrays[k]; ok {
+		return a.Type, idOther
+	}
+	if known, ok := system[k]; ok {
+		return "", known.id
+	}
+	return "", idOther
 }
 
 func (r *reader) dataType(name string, x *xmlType) (*typ, error) {
 	t := &typ{state: unseen, DataType: adscodec.DataType{Name: name, Comment: strings.TrimSpace(x.Comment)}}
 	if t.Name == "" {
 		return nil, malformed("no name")
+	}
+	if err := r.entry(entrySize, t.Comment); err != nil {
+		return nil, err
 	}
 	bits, ok, err := r.bits(x.Size)
 	if err != nil {
@@ -491,12 +576,17 @@ func (r *reader) dataType(name string, x *xmlType) (*typ, error) {
 				return nil, err
 			}
 		} else if ok {
-			r.use(t.Type, t.Size)
+			if err := r.use(t.Type, t.Size); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for i := range x.Enum {
 		t.Flags |= adscodec.TypeFlagEnum
 		if err := r.checkName(len(x.Enum[i].Text)); err != nil {
+			return nil, err
+		}
+		if err := r.charge(enumSize); err != nil {
 			return nil, err
 		}
 		v, err := number(x.Enum[i].Value)
@@ -544,6 +634,9 @@ func (r *reader) member(x *xmlItem) (adscodec.DataType, bool, error) {
 	if err := r.checkName(len(m.Name)); err != nil {
 		return m, false, err
 	}
+	if err := r.entry(entrySize, m.Comment); err != nil {
+		return m, false, err
+	}
 	size, sized, err := r.bits(x.Size)
 	if err != nil {
 		return m, false, err
@@ -582,6 +675,9 @@ func (r *reader) module(x *xmlModule) (Module, error) {
 	if err := r.checkName(len(m.Name)); err != nil {
 		return m, err
 	}
+	if err := r.charge(moduleSize); err != nil {
+		return m, err
+	}
 	for i := range x.Areas {
 		if !isTrue(x.Areas[i].Number.Symbols) {
 			continue
@@ -604,6 +700,9 @@ func (r *reader) module(x *xmlModule) (Module, error) {
 func (r *reader) symbol(x *xmlSymbol) (adscodec.Symbol, error) {
 	s := adscodec.Symbol{Name: strings.TrimSpace(x.Name), Comment: strings.TrimSpace(x.Comment)}
 	if err := r.checkName(len(s.Name)); err != nil {
+		return s, err
+	}
+	if err := r.entry(symbolSize, s.Comment); err != nil {
 		return s, err
 	}
 	size, sized, err := r.bits(x.Size)
@@ -661,6 +760,22 @@ func (r *reader) inherit(k string) error {
 	return nil
 }
 
+// unclear starts the name of a use that does not say which type it means. No
+// name in the file may have it, so it is never the name of a type there. The
+// end is fixed too: some types are known by the end of their name.
+const unclear = "<unclear: "
+
+// reserved tells whether no type may be declared with a name: it means
+// something else already.
+func reserved(name string) bool {
+	if _, err := adscodec.SizeOf(name); err == nil {
+		return true
+	}
+	first, _, _ := strings.Cut(strings.Join(strings.Fields(key(name)), " "), "[")
+	first += " "
+	return strings.HasPrefix(first, "ARRAY ") || strings.HasPrefix(first, pointerTo) || strings.HasPrefix(first, referenceTo)
+}
+
 // name returns the name of a type as it is used. A GUID says best which type is
 // meant, because the namespace is often left out. When it does not say it, or
 // contradicts the name, the result is the name of no type.
@@ -673,10 +788,10 @@ func (r *reader) name(x *xmlRef) (string, error) {
 		g, ok := r.guids[key(x.GUID)]
 		switch {
 		case g.ambiguous, !ok && r.named[key(name)]:
-			if err := r.checkName(len(name) + 1 + len(x.GUID)); err != nil {
+			if err := r.checkName(len(unclear) + len(name) + 1 + len(x.GUID) + 1); err != nil {
 				return "", err
 			}
-			name += " " + x.GUID
+			name = unclear + name + " " + x.GUID + ">"
 		case ok:
 			name = g.name
 		}
@@ -694,7 +809,10 @@ func (r *reader) qualified(x *xmlRef) (string, error) {
 		return "", err
 	}
 	if space != "" && name != "" {
-		return space + "." + name, nil
+		name = space + "." + name
+	}
+	if strings.Contains(key(name), key(unclear)) {
+		return "", malformed("a type with the name %q", name)
 	}
 	return name, nil
 }
@@ -726,6 +844,9 @@ func (r *reader) array(element string, arrays []xmlArray, size uint32, sized boo
 	type level struct {
 		dimensions         []adscodec.Dimension
 		pointer, reference string
+	}
+	if err := r.charge(len(arrays) * dimensionSize); err != nil {
+		return "", err
 	}
 	var levels []level
 	for i := range arrays {
@@ -772,8 +893,7 @@ func (r *reader) array(element string, arrays []xmlArray, size uint32, sized boo
 			n = min(n*uint64(d.Length), math.MaxUint32)
 		}
 		if l.pointer != "" || isTrue(l.reference) || n > uint64(size) && size > 0 { // an address, or an array of bits
-			r.use(inner, size)
-			return name, nil
+			return name, r.use(inner, size)
 		}
 		e := entries[i]
 		e.Size = size
@@ -788,8 +908,7 @@ func (r *reader) array(element string, arrays []xmlArray, size uint32, sized boo
 		}
 		inner, size = e.Type, size/uint32(n)
 	}
-	r.use(inner, size)
-	return name, nil
+	return name, r.use(inner, size)
 }
 
 func arrayName(element string, dimensions []adscodec.Dimension) string {
