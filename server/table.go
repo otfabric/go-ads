@@ -41,6 +41,7 @@ type table struct {
 
 	types      *adscodec.Types
 	typeUpload []byte
+	methods    map[string]method // with a handler, by the name as it was added
 }
 
 type entry struct {

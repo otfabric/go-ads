@@ -120,7 +120,7 @@ Three observations with the .NET server shape the decision:
     | go-ads | Beckhoff.TwinCAT.Ads |
     | Beckhoff.TwinCAT.Ads, ads-client | go-ads |
 
-    ads-client cannot test against the .NET server: it asks for 0xFFFFFFFF bytes where that server wants the exact number, and gets 0x705.
+    ads-client asks for 0xFFFFFFFF bytes where the .NET server wants the exact number, and gets 0x705. The adapter of ads-interop gets the handle itself, so that these two test each other too.
 
 17. Method calls are **experimental** until they are validated with TwinCAT. The documentation of v0.8.0 says so, names the implementations they were tested with, and lists the layout as observed. A test with a device should come before v1.0.0.
 

@@ -24,7 +24,7 @@
 //
 // # Application code
 //
-// A [Handler] runs on a goroutine of its own. At most Limits.Handlers run at
+// A [Handler] or a [MethodHandler] runs on a goroutine of its own. At most Limits.Handlers run at
 // once; more requests get [adscodec.CodeBusy]. A handler that takes longer
 // than the handler timeout has its request answered with
 // [adscodec.CodeDeviceTimeout] and its context cancelled, but goes on, and

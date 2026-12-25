@@ -107,9 +107,9 @@ func container(t *testing.T, args ...string) string {
 	return id
 }
 
-func fixture(t *testing.T) (Fixture, []byte) {
+func fixture(t *testing.T, name string) (Fixture, []byte) {
 	t.Helper()
-	b := []byte(docker(t, "run", "--rm", image("beckhoff-dotnet"), "print-fixture"))
+	b := []byte(docker(t, "run", "--rm", image("beckhoff-dotnet"), "print-fixture", name))
 	f, err := ParseFixture(b)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,10 @@ func eventually(t *testing.T, what string, ok func() bool) {
 func TestInterop(t *testing.T) {
 	require(t)
 	net := network(t)
-	f, raw := fixture(t)
+	f, raw := fixture(t, "baseline")
+	if len(f.Symbols) < 16 || len(f.Types) < 3 {
+		t.Fatalf("the fixture has %d symbols and %d types", len(f.Symbols), len(f.Types))
+	}
 	target, err := f.Addr()
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +144,7 @@ func TestInterop(t *testing.T) {
 	t.Run("server", func(t *testing.T) { t.Parallel(); testServer(t, net, f, raw) })
 	t.Run("sum", func(t *testing.T) { t.Parallel(); testSum(t, net, f, target) })
 	t.Run("udp", func(t *testing.T) { t.Parallel(); testUDP(t, net, f, target, raw) })
+	t.Run("methods", func(t *testing.T) { t.Parallel(); testMethods(t, net) })
 }
 
 type capabilities struct {
@@ -568,6 +572,114 @@ func testSum(t *testing.T, net string, f Fixture, target ams.Addr) {
 			t.Error("the server has a sum read now, test it:", err)
 		}
 		valid(t, c)
+	})
+}
+
+// testMethods calls the methods of the fixture "methods": package client those
+// of Beckhoff's .NET server, and two reference clients those of package server.
+func testMethods(t *testing.T, net string) {
+	f, raw := fixture(t, "methods")
+	target, err := f.Addr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := func(fn func(m Method, c Call)) {
+		n := 0
+		for _, typ := range f.Types {
+			for _, m := range typ.Methods {
+				for _, c := range m.Calls {
+					fn(m, c)
+					n++
+				}
+			}
+		}
+		if n < 5 {
+			t.Errorf("the fixture has %d calls", n)
+		}
+	}
+	block := f.Symbols[0].Name
+	t.Run("client", func(t *testing.T) {
+		t.Parallel()
+		local := ams.Addr{NetID: ams.NetID{192, 0, 2, 33, 1, 1}, Port: 33000}
+		id := container(t, "--network", net, "--ip", subnet+"14", "-p", "127.0.0.1::48898", image("beckhoff-dotnet"),
+			"server", "--fixture", "methods", "--route", local.NetID.String()+"="+subnet+"1")
+		eventually(t, "the server is healthy", func() bool { return docker(t, "inspect", "-f", "{{.State.Health.Status}}", id) == "healthy" })
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		c, err := client.Dial(ctx, docker(t, "port", id, "48898/tcp"), client.WithLocalAddr(local))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		d := c.Device(target)
+		types, err := d.Types(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The reference has no counter of online changes.
+		if _, err := d.OpenMethod(ctx, types, block, "Mixed"); !errors.Is(err, client.ErrNoOnlineChangeDetection) || !errors.Is(err, client.ErrNotSent) {
+			t.Error(err)
+		}
+		allow := client.AllowUndetectedOnlineChange()
+		calls(func(m Method, call Call) {
+			h, err := d.OpenMethod(ctx, types, block, strings.ToUpper(m.Name), allow)
+			if err != nil {
+				t.Errorf("%s: %v", m.Name, err)
+				return
+			}
+			got, err := h.Call(ctx, call.Arguments)
+			if want := (client.MethodResult{Return: call.ReturnValue, Outputs: call.Outputs}); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: %v, %v; want %v", m.Name, got, err, want)
+			}
+			if err := h.Close(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+		// The server answers 1 for any failure, also after a method ran.
+		_, err = d.CallMethod(ctx, types, block, "Mixed", map[string]any{"a": false, "b": 1.5, "c": -2}, allow)
+		if !errors.Is(err, client.ErrOutcomeUnknown) || !errors.Is(err, adscodec.ReturnCode(1)) || errors.Is(err, client.ErrNotSent) {
+			t.Error(err)
+		}
+		if s := c.Stats(); s.Malformed+s.Unmatched != 0 || s.Handles != 0 {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("server", func(t *testing.T) {
+		t.Parallel()
+		args := serverArgs(t, net, raw)
+		for i, adapter := range []string{"beckhoff-dotnet", "ads-client"} {
+			t.Run(adapter, func(t *testing.T) {
+				t.Parallel()
+				host, local := fmt.Sprintf("%s%d", subnet, 80+i), fmt.Sprintf("192.0.2.%d.1.1", 90+i)
+				id := container(t, append(append([]string{"--ip", host}, args...), "-dotnet", "-route", fmt.Sprintf("%s=%s%d", local, subnet, 90+i))...)
+				eventually(t, "the server runs", func() bool { return docker(t, "inspect", "-f", "{{.State.Running}}", id) == "true" })
+				run := func(method, arguments string) answer {
+					cmd := exec.Command("docker", "run", "--rm", "--network", net, "--ip", fmt.Sprintf("%s%d", subnet, 90+i), image(adapter), "client", "call",
+						"--host", host, "--target-netid", f.NetID, "--target-port", fmt.Sprint(f.Port), "--local-netid", local,
+						"--symbol", strings.ToUpper(block), "--method", method, "--arguments", arguments)
+					out, _ := cmd.Output()
+					var a answer
+					if err := json.Unmarshal(out, &a); err != nil {
+						t.Fatalf("%s: %q, %v", method, out, err)
+					}
+					return a
+				}
+				calls(func(m Method, call Call) {
+					a := run(m.Name, call.ArgumentsJSON)
+					var got, want any
+					_ = json.Unmarshal(a.Result, &got)
+					if err := json.Unmarshal([]byte(call.ResultJSON), &want); err != nil {
+						t.Fatal(err)
+					}
+					if !a.OK || !reflect.DeepEqual(got, want) {
+						t.Errorf("%s: %s, %+v; want %s", m.Name, a.Result, a.Error, call.ResultJSON)
+					}
+				})
+				if a := run("Mixed", `{"a":false,"b":1.5,"c":-2}`); a.OK || a.Error.ADSError == nil || *a.Error.ADSError != int(adscodec.CodeInvalidData) {
+					t.Errorf("other arguments: %s, %+v", a.Result, a.Error)
+				}
+			})
+		}
 	})
 }
 

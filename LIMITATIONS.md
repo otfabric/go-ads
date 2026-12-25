@@ -3,13 +3,15 @@
 ## Not implemented
 
 - Conversion to and from Go structs: a typed read gives `map[string]any` and `[]any`.
-- The methods, attributes and GUIDs of a type.
+- The attributes and GUIDs of a type.
+- Method calls with pointers, references, interfaces, `VAR_IN_OUT`, `TcRpcLengthIs`, or an array as a parameter or return value. A structure with an array in it works. Such a method is refused when it is opened.
+- Method calls in a sum command.
 - Dates and times as `time.Time`: they are the number the device keeps.
 - The sum commands 0xF083 to 0xF086: reads with the length of each item, and notifications. The server refuses them with 0x701, which stops the sum read of the ads crate (0xF083). The published sources contradict each other or the devices about them, see [docs/STANDARDS.md](docs/STANDARDS.md#sum-commands).
 - Parts of a symbol that are bits, by name, in the server.
 - Reconnection. A client ends with its connection.
 - Removing a route over UDP, and route requests with an encrypted password ([docs/STANDARDS.md](docs/STANDARDS.md#discovery-and-routes)). Over ADS, `client.Device.RemoveRoute` removes a route.
-- An AMS router, remote method calls, file access, ADS over MQTT and Secure ADS. See [docs/ROADMAP.md](docs/ROADMAP.md).
+- An AMS router, file access, ADS over MQTT and Secure ADS. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Behaviour to know about
 
@@ -25,6 +27,12 @@
 - `Handle`, the sum commands and access by index group do not check the revision. They write the bytes they are given: what was a `DINT` can be a `REAL` by then, unless the device refuses the handle.
 - Typed access needs a device that gives its symbol version, and that permits access to it. It fails with a device that answers 0x701, 0x702 or 0x704 to that, `Device.ReadValue` and `Device.WriteValue` included. The servers of the ads crate (0x702) and of ads-async (0x704) do. Use `Handle` with `adscodec.EncodeValue` and `adscodec.DecodeValue` there, without protection against a change of the program.
 - What was found with one `Types` is not known to another one that was read separately.
+- **Method calls are experimental.** Beckhoff does not publish how inputs and results are laid out. The layout here is what two independent implementations agree on; no TwinCAT device was tried.
+- **A method call is no transaction.** Beckhoff documents that a method runs after the PLC program, in the computing time left in the cycle. That does not make it atomic, does not keep other tasks from the same variables, and a long one can exceed the cycle time.
+- An online change between the check before a call and the call can go unnoticed, as for a write. The device can then run the method with wrong inputs and answer with a success: Beckhoff's .NET server was seen to do that. On a device without a counter of online changes, `OpenMethod` therefore needs `AllowUndetectedOnlineChange`.
+- A method call is never repeated. After `ErrOutcomeUnknown` nothing tells whether it ran, unless the program has a way to ask. A method that starts something should take an identifier from the caller.
+- A method that a function block inherits is found only if the device lists it for that type. Whether TwinCAT does was not tested.
+- An open method costs up to 17 requests for each call, 16 of them to check the revision.
 - The order of members and the bytes between them come from the device, not from alignment rules here.
 - Names and `STRING` values are converted as Latin-1. The code page a device reports is not used.
 - The server sends the first sample of a subscription 20 ms after it wrote the answer, or one cycle if that is shorter. AdsLib drops a sample that comes before it has stored the handle, and ADS has no message that says when a client is ready. So the pause makes a lost first sample unlikely, but a client or network that stalls for longer can still lose it. With notifications on change, such a client sees the value when it changes next; one that must not miss it reads the symbol after it subscribed.
@@ -60,4 +68,5 @@
 - WriteControl was tested only between the client and the server of this module.
 - No independent server gives an error for a single item of a sum read. The client is tested with answers of TwinCAT 2.11 and 3.1.4026 that another project recorded.
 - `SumOpen` as a whole was tested only against the server of this module. No reference server has both sum commands and entries of symbols: against ads-rs, handles, the write by handle and its errors were tested one by one.
+- Method calls were tested with Beckhoff's .NET packages in both directions, and with ads-client against the server here. What a device answers to a wrong input length, or to a call after an online change, is not known.
 - Certification: none.

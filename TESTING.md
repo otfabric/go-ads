@@ -16,6 +16,8 @@ The constants of `adscodec` are compared with a copy of Beckhoff's `AdsDef.h` in
 
 The files in [tmc/testdata](tmc/testdata/README.md) are `.tmc` files of public projects; the README there gives source and licence. `TestExpansion`, `TestAliasChain` and `TestBudget` check that a small file cannot take much memory, and `TestForgedNames` that a file cannot give a type the name of another one.
 
+`TestMethodCallChecks` lets each request of a method call fail in turn, and `TestMethodCallOutcome` tries what a device can answer: the error always matches exactly one of the three outcomes.
+
 The type tables in [adscodec/testdata/types](adscodec/testdata/types/README.md) were recorded from a TwinCAT 3.1.4026 runtime by another project, and from Beckhoff's .NET server. The README there gives source and licence.
 
 ## Interoperability tests

@@ -21,6 +21,9 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Types.List`, `Types.Lookup`, `Types.SizeOf`, `Types.EnumName`, `Types.Decode`, `Types.Encode` | Read it and convert with it, as with an `adscodec.Types` |
 | `Types.Check` | Whether the revision has changed since. Once anything found a change, the table is stale for all that use it |
 | `Device.OpenTyped`, `TypedHandle` | Repeated access to a symbol with its types. The symbol, the types and their revision belong together. `Read` and `Write` check the revision each time; `Check`, `Symbol`, `Types`, `Revision`, `Close`; `Raw` is the `Handle` below |
+| `Device.OpenMethod`, `MethodHandle` | **Experimental.** Calls of a method of a function block. `Call` takes the inputs by name, checks the revision before and after, and sends the call once; `Method`, `Check`, `Types`, `Revision`, `Close` |
+| `Device.CallMethod`, `MethodResult` | The same for one call; the return value and the outputs by name |
+| `AllowUndetectedOnlineChange`, `MethodOption` | Permits calls on a device without a counter of online changes |
 | `Device.ReadTyped`, `Device.WriteTyped` | The same for one access |
 | `Device.Open`, `Handle` | Repeated access to the bytes of a symbol, without conversion and without checks |
 | `Device.SumOpen`, `OpenResult`, `Device.SumClose` | Open and close several symbols with sum commands |
@@ -31,7 +34,7 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Client.Stats` | Counters, see [OBSERVABILITY.md](OBSERVABILITY.md) |
 | `WithLocalAddr`, `WithRequestTimeout`, `WithFrameTimeout`, `WithLimits`, `WithLogger`, `WithDialer` | Options (`Option`, `Limits`) |
 | `WithCompatibility`, `Compatibility`, `DotNetNotificationLength` | Accept a known deviation |
-| `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrClosed`, `ErrConnectionLost`, `ErrLimit`, `ErrInvalidAnswer`, `ErrOverflow`, `ErrHandler`, `ErrNoHandle`, `ErrHandleClosed`, `ErrStaleTypes`, `ErrProgramChanged` | See [ERRORS.md](ERRORS.md) |
+| `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrClosed`, `ErrConnectionLost`, `ErrLimit`, `ErrInvalidAnswer`, `ErrOverflow`, `ErrHandler`, `ErrNoHandle`, `ErrHandleClosed`, `ErrStaleTypes`, `ErrProgramChanged`, `ErrNoOnlineChangeDetection`, `ErrMethodResultUnavailable` | See [ERRORS.md](ERRORS.md) |
 
 A client does not reconnect and never repeats a request. `Close` and `Unsubscribe` do not wait for a notification handler; `Done` and `Wait` do.
 
@@ -44,6 +47,7 @@ A client does not reconnect and never repeats a request. `Close` and `Unsubscrib
 | `AddSymbol`, `Symbol`, `SymbolGroup`, `Value`, `SetValue` | Symbols, all in one index group; a client can write those with `Writable` only |
 | `AddTypes` | Describe the types of symbols. Clients can then convert structures, and reach a part such as `Main.motors[1].speed` by name |
 | `HandleRead`, `HandleChange`, `HandleControl`, `Handler`, `Request` | Application code for index groups and for WriteControl |
+| `HandleMethod`, `MethodHandler`, `Call`, `Result` | Application code for a method of a symbol whose type lists it |
 | `SetState`, `State` | The ADS state |
 | `ListenAndServe`, `Serve`, `Close`, `Done`, `Wait` | Lifecycle; `DefaultAddress` is on loopback |
 | `Stats`, `WithEvents`, `Event`, `EventKind` | See [OBSERVABILITY.md](OBSERVABILITY.md) |
@@ -98,6 +102,11 @@ The data of the ADS commands. It does no I/O.
 | `TypeFlagDataType`, `TypeFlagDataItem`, `TypeFlagBitValues`, `TypeFlagProperty`, `TypeFlagGUID`, `TypeFlagCopyMask`, `TypeFlagMethods`, `TypeFlagAttributes`, `TypeFlagEnum`, `TypeFlagStatic` | Flags of a type or a member |
 | `NewTypes`, `Types`, `TypeLimits` | A table that converts values |
 | `Types.Decode`, `Types.Encode`, `Types.EnumName`, `Types.SizeOf`, `Types.Lookup`, `Types.Composed`, `Types.List` | Its methods |
+| `Method`, `Parameter`, `DataType.Methods` | The methods that a type lists |
+| `MethodFlagPLCCall`, `MethodFlagCallUnlocked`, `MethodFlagNotCallable`, `MethodFlagAttributes` | `Method.Flags` |
+| `ParameterFlagIn`, `ParameterFlagOut`, `ParameterFlagReference`, `ParameterFlagAttributes` | `Parameter.Flags` |
+| `Types.Method`, `ErrNoMethod` | Finds a method by name |
+| `Types.MethodCodec`, `MethodCodec` | Checks that the values of a method can be converted safely, and converts them: `EncodeInputs`, `DecodeInputs`, `EncodeResult`, `DecodeResult`, `InputSize`, `ResultSize`, `Method` |
 | `EncodeValue`, `DecodeValue`, `SizeOf`, `DataTypeID` | IEC 61131-3 elementary types and strings |
 | `ErrMalformed`, `ErrUnsupportedType`, `ErrValue`, `ErrTypeLimit` | See [ERRORS.md](ERRORS.md) |
 

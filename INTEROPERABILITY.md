@@ -26,6 +26,7 @@ No TwinCAT runtime and no Beckhoff device was tested.
 | Writes by name and by address | Works |
 | Unknown symbol | `CodeSymbolNotFound` |
 | Notifications | Works with `client.WithCompatibility(client.DotNetNotificationLength)`. Without it they are dropped and counted, and the connection stays open |
+| Method calls, with `client.AllowUndetectedOnlineChange` because this server has no counter | Works: mixed sizes, outputs between inputs, strings, a structure in and out, no parameters. A refused call is an unknown outcome with the code 1 |
 
 ## Our client's sum commands
 
@@ -72,6 +73,14 @@ Sum commands, each with items that succeed and items that fail:
 | ads-client | Works | Works | Works |
 | ads (Rust) | Refused: it uses 0xF083 | Works | Works |
 | AdsLib | Not offered by the adapter | the same | the same |
+
+Method calls, with the same methods as above and one that the handler refuses with 0x706:
+
+| Client | Result |
+|---|---|
+| Beckhoff .NET | Works |
+| ads-client | Works |
+| AdsLib, ads (Rust) | Not offered by the adapters |
 
 Every client also gets the right return code for an unknown symbol, and for a write to a read-only symbol by handle and by address.
 

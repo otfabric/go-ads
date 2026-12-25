@@ -30,6 +30,9 @@ type program struct {
 	asked   int              // requests
 	invalid func(n int) bool // the device answers request n with 0x711; nil for never
 	fail    func(n int) bool // the device answers request n with an error; nil for never
+	silent  func(n int) bool // the device does not answer request n; nil for never
+	result  func() []byte    // the answer to a method call; none when it is empty
+	called  [][]byte         // the inputs of the calls
 }
 
 // run serves the program until the connection ends. before is called for each
@@ -45,6 +48,9 @@ func (p *program) run(t *testing.T, d *device, before func(n int)) {
 			before(n)
 		}
 		p.asked++
+		if p.silent != nil && p.silent(n) {
+			continue
+		}
 		if p.fail != nil && p.fail(n) {
 			d.send(answerTo(h), codeOnly(adscodec.CodeBusy))
 			continue
@@ -74,6 +80,13 @@ func (p *program) run(t *testing.T, d *device, before func(n int)) {
 			}
 		case adscodec.CmdReadWrite:
 			r, _ := adscodec.ParseReadWriteRequest(b)
+			if r.Group == adscodec.GroupValueByHandle {
+				p.called = append(p.called, r.Data)
+				if answer = p.result(); len(answer) == 0 {
+					continue
+				}
+				break
+			}
 			name := string(bytes.TrimSuffix(r.Data, []byte{0}))
 			if r.Group == adscodec.GroupInfoByNameEx {
 				e, _ := p.entry.Append(nil)

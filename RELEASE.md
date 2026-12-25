@@ -2,6 +2,38 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.8.0
+
+**Status:** draft
+**Date:** 2026-12-25
+**Previous release:** v0.7.0
+
+Methods of PLC function blocks can be called: `Device.OpenMethod` and `Device.CallMethod`. **This is experimental.** Beckhoff does not publish the layout of a call. It was tested with Beckhoff's .NET packages and with ads-client, and not with a TwinCAT device.
+
+A call runs code in the PLC, so read this first:
+
+- **The error tells what is known about the call**, and matches exactly one of three: `client.ErrNotSent` when the method did not run, `client.ErrOutcomeUnknown` when it may have run, and `client.ErrMethodResultUnavailable` when the device answered with a success and the result cannot be returned. Any ADS error of the call itself is an unknown outcome.
+- **A call is never repeated.**
+- **A call is no transaction.** The method runs in the computing time left in a PLC cycle. That does not make it atomic, or keep other tasks from the same variables.
+- **An online change can go unnoticed**, if it comes between the check before the call and the call. The method can then run with wrong inputs.
+
+### Added
+
+- `client.MethodHandle` with `Call`, `Method`, `Check`, `Types`, `Revision` and `Close`. `Call` takes every input by name. It compares the revision of the program before the call, and again before it converts the result.
+- `client.AllowUndetectedOnlineChange`. A device without a counter of online changes, such as TwinCAT 2, needs it to open a method. Without it, opening fails with `client.ErrNoOnlineChangeDetection`.
+- `server.Server.HandleMethod` for the methods that the types of a server list. A method without a handler is refused with 0x701. The size of the inputs, and the room for the result, are checked before the handler runs.
+- `adscodec.DataType.Methods`, `Types.Method`, and `Types.MethodCodec` with the conversion. A method with pointers, references, interfaces, `VAR_IN_OUT`, `TcRpcLengthIs`, or an array as a parameter or return value is refused before anything is sent.
+
+### Changed
+
+- `adscodec.DataType.Append`, and with it `server.Server.AddTypes`, writes the methods of a type. They were left out before. `DataType` has a new field, so a literal without field names no longer compiles.
+
+### Fixed
+
+- `server`: a subscription by handle read the table of handles without its lock, while a sum command in a handler slot could change it.
+
+---
+
 ## v0.7.0
 
 **Date:** 2026-12-25

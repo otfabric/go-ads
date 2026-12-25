@@ -36,7 +36,7 @@ No published page describes an entry of the type table. The layout comes from th
 | Element | Source | Here |
 |---|---|---|
 | The 42 bytes in front, name, type, comment, dimensions, members | All three implementations, both tables | Implemented |
-| GUID, copy mask, methods, attributes, enumeration values, behind the members and each with a flag | PLC4X and ads-client | Read over, except the enumeration values. When this part is not as expected, the entry has no enumeration values and is used without them |
+| GUID, copy mask, methods, attributes, enumeration values, behind the members and each with a flag | PLC4X and ads-client | Read over, except the methods and the enumeration values. When one of these is not as expected, the entry is used without it |
 | Index group 0xF011 | ads-client; the .NET server answers it | The server answers it. The client reads the whole table |
 | Version of an entry | Only 1 was seen | Any other is refused |
 | Pointers and references | In the recorded table their names start with `POINTER TO` and `REFERENCE TO`. `PVOID` is a pointer too ([Special data types](https://infosys.beckhoff.com/content/1033/tc3_plc_intro/2529448075.html), [ADR](https://infosys.beckhoff.com/content/1033/tc3_plc_intro/2529015179.html)), which its entry does not show. The flag for references is not used: the .NET server sets it for enumerations and aliases | Recognised by the name |
@@ -47,8 +47,30 @@ No published page describes an entry of the type table. The layout comes from th
 | Count of online changes, `TwinCAT_SystemInfoVarList._AppInfo.OnlineChangeCnt` | UDINT, the online changes since the last complete download ([PlcAppSystemInfo](https://infosys.beckhoff.com/content/1031/tc3_plc_intro/714818699.html)). Beckhoff's own advice is to watch it together with the symbol version ([Beckhoff/ADS#90](https://github.com/Beckhoff/ADS/issues/90), [#234](https://github.com/Beckhoff/ADS/issues/234)). TwinCAT 3 only | Read with the symbol version, by handle. A device that does not know the name, or has no handles, does not have it; any other error stops the typed write |
 | Compile time, `TwinCAT_SystemInfoVarList._AppInfo.AppTimestamp` | DT, when the program was compiled (the same page). Whether an online change changes it is not said | Read as well: it tells two downloads apart when the symbol version, one byte, is the same again |
 | Symbol handle after an online change | It can become invalid: 0x711, and a new handle is needed ([return codes](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html)) | The error is passed on. No handle is opened again |
-| Methods of a type | A flag announces them | A type with methods is not written |
+| Methods of a type | A flag announces them; see [Method calls](#method-calls) | A type with methods is not written as a value |
 | Index of an element in a name: `a[1,2]` | Element names in the .NET packages, for one dimension; IEC 61131-3 for more | The server finds `a[1,2]`, and not `a[1][2]` for an array with two dimensions |
+
+## Method calls
+
+A method with the attribute [`TcRpcEnable`](https://infosys.beckhoff.com/content/1033/tc3_plc_intro/7145472907.html) can be called. Beckhoff publishes neither the layout of the data nor that of the description.
+
+| Element | Source | Here |
+|---|---|---|
+| A handle for `instance#method`, then a ReadWrite to 0xF005 with the handle as index offset | [PLC method call](https://infosys.beckhoff.com/content/1033/tc3_adssamples_net/18014399555831179.html), Beckhoff's [PLC sample](https://github.com/Beckhoff-USA-Community/PLC-to-PLC-ADS-RPC) | Implemented |
+| When a method runs | After the PLC program, in the computing time left in the cycle; it can exceed the cycle time (the first page) | Documented in [LIMITATIONS.md](../LIMITATIONS.md#behaviour-to-know-about) |
+| Inputs follow each other in the order of the declaration, without padding | Observed: Beckhoff.TwinCAT.Ads 8.0.123, client and server; ads-client 2.2.0 does the same | Implemented |
+| The result is the return value and then the outputs in the order of the declaration, without padding | The same | Implemented |
+| The description: behind the members, after the GUID and the copy mask, each method and parameter with its length in front | ads-client and PLC4X; checked with a table of the .NET server. The table recorded from TwinCAT has no callable method | Implemented. When it is not as expected, the entry can be used for values, and no method of it can be opened |
+| ADS data type of a parameter and of a return value | The .NET server sends 0 | The type goes by its name |
+| Names | The .NET server takes a method in any case | The same |
+
+What was seen with the .NET server, and what the server here does instead:
+
+| Behaviour of Beckhoff.TwinCAT.Ads.SymbolicServer 8.0.123 | Here |
+|---|---|
+| It runs a method whose input is longer than declared, with wrong values, and answers with a success | Refused with 0x705, and the handler does not run |
+| It runs a method before it looks at the length that the client asked for, and sends more than that | The same |
+| It answers 1 for every failure, also when a method ran and its result cannot be encoded | The code of the handler; 0x700 for a result that does not fit. The client takes every code for an unknown outcome |
 
 ## Module class files
 

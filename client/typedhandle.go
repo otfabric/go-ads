@@ -161,7 +161,7 @@ func (t *TypedHandle) Write(ctx context.Context, v any) error {
 		return fmt.Errorf("symbol %q: %w: %w", t.h.symbol.Name, ErrNotSent, limit(err))
 	}
 	if err := t.Check(ctx); err != nil {
-		return &notWritten{t.h.symbol.Name, "check the types", err}
+		return &notDone{writes(t.h.symbol.Name), "check the types", err}
 	}
 	return t.types.seen(t.h.d.Write(ctx, adscodec.GroupValueByHandle, t.h.handle, b))
 }

@@ -54,6 +54,12 @@ The application keeps the table. `Device.OpenTyped` binds it to a symbol in a `T
 
 A `client.Types` knows its device, its client and the `Revision` of the program that held before and after it was read. `OpenTyped` reads the revision again before it opens the symbol and after it has its entry, `TypedHandle.Write` before each write, and `TypedHandle.Read` after each read and before it converts the bytes. Whatever finds a change marks the `Types` as stale, for all handles with them and for good: the revision can become the old one again while the layout does not. An answer with 0x711 counts as a change wherever it comes. `Device.ElementaryTypes` reads the revision and no table. Each check costs eight requests with TwinCAT 3, and four on a device without its counters: a handle, a read and a release for each of the two variables, between two reads of the symbol version. An error of any of them fails the check, also of a release: the device may refuse the handle because the program changed. The variables are read by handle and not by address, because an online change can move them too ([docs/STANDARDS.md](docs/STANDARDS.md#data-types)).
 
+## Method calls
+
+A `MethodHandle` is a `TypedHandle` on `instance#method` with an `adscodec.MethodCodec`, which client and server share. The codec checks inputs, outputs and return value when it is made, so nothing runs whose result could not be read. `Call` compares the revision, sends one request, and compares the revision again before it converts the result. Once the device has answered with a success, every later error becomes `ErrMethodResultUnavailable`, which hides what that error says about its own request ([ADR 0006](docs/adr/0006-remote-method-calls.md)).
+
+In the server a handle stands for the bytes of a symbol or for a method. A call goes to the handler of the application, in a handler slot and outside the locks, as a change does.
+
 ## Discovery
 
 A call of `discovery` opens a socket, sends, reads until its time limit and closes the socket. It leaves no goroutine. `Responder.Serve` answers one datagram after the other on the goroutine of its caller, and runs the route handler there too. So a slow handler delays the next answer, and nothing queues up but the datagrams of the operating system.

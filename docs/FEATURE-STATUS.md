@@ -21,6 +21,7 @@ Levels: **tested** (in this repository), **independently verified** (against an 
 | Writing them | independently verified, types of the fixture | tested |
 | Reading unions, bit members, nested arrays, subranges and addresses | tested, with recorded types | n/a |
 | Parts of a symbol by name, such as `Main.motor.speed` | independently verified: the device finds them | independently verified |
+| Method calls, experimental | independently verified, methods of the fixture | independently verified, same |
 | Reconnection | not implemented | n/a |
 | Identification (UDP) | independently verified | independently verified |
 | Search by broadcast (UDP) | tested on loopback | n/a |

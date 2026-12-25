@@ -34,6 +34,12 @@
 // [Device.WriteValue] do the same for one access, and [Handle] gives the bytes
 // without any check.
 //
+// # Method calls
+//
+// [Device.CallMethod] and [Device.OpenMethod] call a method of a function block.
+// This is experimental. A call runs code in the PLC and is never repeated:
+// [MethodHandle.Call] says what each error means.
+//
 // # One connection for each router
 //
 // An AMS router keeps one connection for each IP address. A second client, or

@@ -28,6 +28,7 @@ The reason comes with the first two:
 | `client.ErrHandleClosed` | The symbol handle was closed |
 | `client.ErrStaleTypes` | The type table is from another device or client, or the program of the device has changed (`client.Revision`): read it again. A device without a counter of online changes does not cause it after one: see `Revision.HasOnlineChanges`. Once anything found that with a `Types`, everything that uses them returns it: read them again and open the symbols again. A write returns it with `client.ErrNotSent`. The exception is a device that refused the write itself with `adscodec.CodeSymbolVersionInvalid`: then the write was sent, and the error has that code and not `client.ErrNotSent` |
 | `client.ErrProgramChanged` | The program of the device changed while `Device.Revision` read its revision: ask again. `Types` and `Types.Check` return it with `client.ErrStaleTypes` |
+| `client.ErrNoOnlineChangeDetection` | A method was not opened, because the device does not tell about online changes; comes with `client.ErrNotSent`. See `client.AllowUndetectedOnlineChange` |
 
 `Subscription.Err` also gives:
 
@@ -37,6 +38,20 @@ The reason comes with the first two:
 | `client.ErrHandler` | its handler panicked or called `runtime.Goexit` |
 
 Typed reads and writes also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched. A write makes requests before it, to check the types and, for one of a `Device`, to open the symbol. When one of those fails, nothing was written: the error matches `client.ErrNotSent` and the cause, such as `client.ErrTimeout` or an `adscodec.ReturnCode`, but never `client.ErrOutcomeUnknown`. Its text says which step failed. So for a write, look at `ErrNotSent` before the return code.
+
+### Method calls
+
+A method call runs code in the PLC. The error of `MethodHandle.Call` matches exactly one of these:
+
+| Error | What is known about the call |
+|---|---|
+| `client.ErrNotSent` | The method did not run: the inputs do not fit, a check before the call failed, or the context ended before the request was sent |
+| `client.ErrOutcomeUnknown` | The request was sent, and no success came back. The method may have run. With an `adscodec.ReturnCode`, the device answered with that. No code is an exception, not even `CodeSymbolNotFound`: none is documented to mean that the method did not run |
+| `client.ErrMethodResultUnavailable` | The device answered with a success, but the result cannot be returned: it does not fit, or the program changed or may have changed since. The cause comes with it. Do not treat this as a call that failed |
+
+After the last two, look at the state of the machine before you call again. `Device.CallMethod` gives the same errors, and `client.ErrNotSent` when it cannot open the method. An error of the release of the handle does not change the outcome. An error number or `FALSE` that the method returns is a result and not an error.
+
+`Device.OpenMethod` calls nothing. It also returns `adscodec.ErrNoMethod`, and `adscodec.ErrUnsupportedType` for a method that cannot be called safely.
 
 ## Discovery
 
@@ -59,7 +74,7 @@ A route handler answers with the `adscodec.ReturnCode` that its error wraps, and
 | `server.ErrSymbol` | A symbol cannot be added, does not exist, or has another size |
 | `server.ErrType` | A type cannot be added; none of the call was |
 
-A `Handler` that returns an `adscodec.ReturnCode`, wrapped or not, sends it to the client. Any other error becomes `adscodec.CodeDeviceError`: its text stays in the server.
+A `Handler` that returns an `adscodec.ReturnCode`, wrapped or not, sends it to the client. Any other error becomes `adscodec.CodeDeviceError`: its text stays in the server. The same holds for a `MethodHandler`. When what that returned does not fit the declaration, the client also gets `adscodec.CodeDeviceError`, and the event has the reason.
 
 ## Codecs
 
@@ -69,6 +84,7 @@ A `Handler` that returns an `adscodec.ReturnCode`, wrapped or not, sends it to t
 | `adscodec.ErrUnsupportedType` | The type cannot be converted: it is not described, or `Types.Encode` cannot write it safely |
 | `adscodec.ErrValue` | The value does not fit the type, or a member or an element is missing |
 | `adscodec.ErrTypeLimit` | Types nest too deeply, or a value has too many parts; `Device.Types` returns it with `client.ErrLimit` |
+| `adscodec.ErrNoMethod` | The type does not list the method |
 | `ams.ErrInvalidAddress` | The text is not a canonical AMS NetID or `<NetID>:<port>` address |
 | `ams.ErrShortHeader` | Fewer than `ams.HeaderLen` bytes were given |
 
