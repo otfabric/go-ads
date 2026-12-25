@@ -17,8 +17,9 @@
 - The symbol table has to fit one frame: `client.Limits.FrameData`, 16 MiB by default.
 - `WriteTyped` writes the whole symbol. If you read a structure, change a member and write it back, you also write back the other members, which the PLC may have changed in between. To change one member, write that: `Main.motor.speed`.
 - `WriteTyped` refuses what it could damage: pointers, `PVOID` and references, unions, function blocks and other types with methods, types without a description, and structures with bytes that no member explains. Write their members one by one.
-- A type table is that of the PLC program when it was read. After an online change or a download, read it again. `WriteTyped` asks the device for its symbol version first and writes nothing with an outdated table, but two cases remain: a change between that request and the write, unless the device then refuses the handle, and exactly 256 changes, because the version is one byte.
-- `ReadTyped` does not ask for the symbol version. After an online change, a value can end up under the name of another member until the table is read again; `Types.Check` tells.
+- A type table is that of the PLC program when it was read. After an online change or a download, read it again.
+- **The module does not notice an online change.** `WriteTyped` asks the device for its symbol version first, and writes nothing when that has changed. According to Beckhoff, an online change does not change it ([docs/STANDARDS.md](docs/STANDARDS.md#data-types)). `WriteTyped` can then write a structure that kept its size with its old layout, and so change other members than you meant, unless the device refuses the handle. It also misses a change between that request and the write, and exactly 256 changes, because the version is one byte.
+- `ReadTyped` does not ask for the symbol version. After a change of the program, a value can end up under the name of another member until the table is read again.
 - The order of members and the bytes between them come from the device, not from alignment rules here.
 - Names and `STRING` values are converted as Latin-1. The code page a device reports is not used.
 - The server sends the first sample of a subscription 20 ms after it wrote the answer, or one cycle if that is shorter. AdsLib drops a sample that comes before it has stored the handle, and ADS has no message that says when a client is ready. So the pause makes a lost first sample unlikely, but a client or network that stalls for longer can still lose it. With notifications on change, such a client sees the value when it changes next; one that must not miss it reads the symbol after it subscribed.
@@ -38,7 +39,7 @@
 
 ## Verification
 
-- No test ran against a TwinCAT runtime or a Beckhoff device.
+- No test ran against a TwinCAT runtime or a Beckhoff device. So what happens to handles and types in an online change was not tested.
 - Types were tested with those of the ads-interop fixture, one structure, one array, one enumeration and one alias, and with a table that another project recorded from TwinCAT 3.1.4026. Unions, bit members, nested structures and arrays with several dimensions were not read from another implementation.
 - The route table over ADS (`Routes`, `AddRoute`, `RemoveRoute` of `client.Device`) was tested only against handlers written here. Its layout comes from two open-source implementations.
 - Adding a route over UDP was tested against a server that checks the user but keeps no route. That shows that the messages are right, not that a TwinCAT device installs the route.

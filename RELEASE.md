@@ -2,6 +2,26 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.3.2
+
+**Date:** 2026-12-25
+**Previous release:** v0.3.1
+
+A correction of the documentation. The code is that of v0.3.1.
+
+### If you write structures
+
+The documentation of v0.3.0 and v0.3.1 said that `WriteTyped` writes nothing with an outdated type table. **That is wrong for an online change.** `WriteTyped` compares the symbol version of the device, and according to [Beckhoff](https://infosys.beckhoff.com/content/1033/tc3_adsnetref/7312917643.html) an online change does not change that version. A structure that kept its size can then be written with its old layout, so that other members change than you meant, unless the device refuses the handle.
+
+Read the type table again after every online change, before you write. The application has to know when that is: the module cannot tell.
+
+- `Types.Check`, `Device.Types`, `ReadTyped`, `WriteTyped`, `Handle` and `ErrStaleTypes` now say what is noticed and what is not.
+- [LIMITATIONS.md](https://github.com/otfabric/go-ads/blob/v0.3.2/LIMITATIONS.md) and [docs/STANDARDS.md](https://github.com/otfabric/go-ads/blob/v0.3.2/docs/STANDARDS.md#data-types) have the sources.
+
+This comes from published pages. It was not tested on a TwinCAT device.
+
+---
+
 ## v0.3.1
 
 **Date:** 2026-12-25
