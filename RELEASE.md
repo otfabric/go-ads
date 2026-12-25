@@ -4,8 +4,7 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.3.2
 
-**Status:** draft
-
+**Date:** 2026-12-25
 **Previous release:** v0.3.1
 
 A correction of the documentation. The code is that of v0.3.1.
