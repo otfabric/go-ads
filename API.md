@@ -108,7 +108,7 @@ Reads the `.tmc` file that TwinCAT writes when it builds a PLC project. It needs
 |---|---|
 | `Parse`, `Options` | Reads a file. `Options.PointerSize` chooses between 32 and 64 bits when the file has both |
 | `File`, `Module` | Its types, for `adscodec.NewTypes`, and the symbols of each module |
-| `File.Incomplete` | The types whose layout the file does not give |
+| `File.Incomplete` | The types whose layout the file does not give, or not clearly. Code that needs every type should refuse a file that has any it uses |
 
 ```go
 f, err := tmc.Parse(b, tmc.Options{})

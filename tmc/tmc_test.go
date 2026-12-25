@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -366,6 +367,106 @@ func TestLimits(t *testing.T) {
 		if _, err := Parse(b, Options{}); !errors.Is(err, adscodec.ErrTypeLimit) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A GUID is short and the name it stands for can be long: names of arrays can
+// take far more memory than the file.
+func TestExpansion(t *testing.T) {
+	// n members, each an array with other bounds, of the type with the GUID.
+	file := func(name, n int) []byte {
+		var b strings.Builder
+		b.WriteString(`<DataType><Name GUID="{A}">` + strings.Repeat("x", name) + "</Name><BitSize>8</BitSize></DataType><DataType><Name>T</Name><BitSize>32</BitSize>")
+		for i := range n {
+			fmt.Fprintf(&b, `<SubItem><Name>m</Name><Type GUID="{A}">x</Type><ArrayInfo><LBound>%d</LBound><Elements>1</Elements></ArrayInfo><BitSize>8</BitSize><BitOffs>0</BitOffs></SubItem>`, i)
+		}
+		b.WriteString("</DataType>")
+		return doc(b.String(), "")
+	}
+	allocated := func(b []byte) (uint64, error) {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := Parse(b, Options{})
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc, err
+	}
+	if n, err := allocated(file(1<<20, 1000)); !errors.Is(err, adscodec.ErrTypeLimit) || n > 64<<20 {
+		t.Errorf("one long name: %d MiB, %v", n>>20, err)
+	}
+	// Names within the limit reach that of the whole file.
+	b := file(maxName-100, 50_000)
+	base, err := allocated(file(1, 50_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := allocated(b); !errors.Is(err, adscodec.ErrTypeLimit) || n > base+5*maxMetadata {
+		t.Errorf("many names: %d MiB, %d with short names, %v", n>>20, base>>20, err)
+	}
+	if _, err := Parse(file(maxName-100, 1000), Options{}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestLongNames(t *testing.T) {
+	long := strings.Repeat("x", maxName+1)
+	half := long[:maxName/2+10]
+	for name, b := range map[string][]byte{
+		"type":      doc("<DataType><Name>"+long+"</Name></DataType>", ""),
+		"namespace": doc(`<DataType><Name Namespace="`+half+`">`+half+"</Name></DataType>", ""),
+		"member":    doc("<DataType><Name>T</Name><SubItem><Name>"+long+"</Name></SubItem></DataType>", ""),
+		"use":       doc("<DataType><Name>T</Name><BaseType>"+long+"</BaseType></DataType>", ""),
+		"pointer":   doc(`<DataType><Name>T</Name><BaseType PointerTo="1">`+long[:maxName-5]+"</BaseType></DataType>", ""),
+		"array":     doc("<DataType><Name>T</Name><BaseType>"+long[:maxName-5]+"</BaseType><ArrayInfo><LBound>0</LBound><Elements>1</Elements></ArrayInfo></DataType>", ""),
+		"dimensions": doc("<DataType><Name>T</Name><BaseType>INT</BaseType>"+
+			strings.Repeat("<ArrayInfo><LBound>0</LBound><Elements>1</Elements></ArrayInfo>", 200)+"</DataType>", ""),
+		"enumeration": doc("<DataType><Name>T</Name><EnumInfo><Text>"+long+"</Text><Enum>1</Enum></EnumInfo></DataType>", ""),
+		"GUID":        doc(`<DataType><Name GUID="1">A</Name></DataType><DataType><Name>T</Name><BaseType GUID="`+long+`">A</BaseType></DataType>`, ""),
+		"module":      doc("", "<Module><Name>"+long+"</Name></Module>"),
+		"symbol":      doc("", `<Module><DataAreas><DataArea><AreaNo CreateSymbols="1"/><Symbol><Name>`+long+"</Name></Symbol></DataArea></DataAreas></Module>"),
+	} {
+		_, err := Parse(b, Options{})
+		if !errors.Is(err, adscodec.ErrTypeLimit) || len(err.Error()) > 500 {
+			t.Errorf("%s: %.200v", name, err)
+		}
+	}
+}
+
+// A use of a type that the GUID does not settle must not become another type.
+func TestAmbiguousGUID(t *testing.T) {
+	const types = `
+<DataType><Name GUID="{A}" Namespace="L">Speed</Name><BitSize>32</BitSize><SubItem><Name>rpm</Name><Type>DINT</Type><BitSize>32</BitSize><BitOffs>0</BitOffs></SubItem></DataType>
+<DataType><Name GUID="{%s}">Level</Name><BitSize>32</BitSize><BaseType>REAL</BaseType></DataType>
+<DataType><Name GUID="{C}">Speed</Name><BitSize>32</BitSize><BaseType>UDINT</BaseType></DataType>
+<DataType><Name>Motor</Name><BitSize>64</BitSize>
+<SubItem><Name>one</Name><Type GUID="{%s}">Speed</Type><BitSize>32</BitSize><BitOffs>0</BitOffs></SubItem>
+<SubItem><Name>two</Name><Type GUID="{C}">Speed</Type><BitSize>32</BitSize><BitOffs>32</BitOffs></SubItem></DataType>`
+	raw := []byte{1, 0, 0, 0}
+	for name, tc := range map[string]struct {
+		level, use string
+		want       any // of Motor.one
+		incomplete []string
+	}{
+		"clear":            {"B", "A", map[string]any{"rpm": int64(1)}, nil},
+		"two names":        {"a", "A", raw, []string{"L.Speed", "Level", "Speed {A}"}},
+		"unknown GUID":     {"B", "D", raw, []string{"Speed {D}"}},
+		"both definitions": {"A", "C", uint64(1), []string{"L.Speed", "Level"}},
+	} {
+		f, table := parse(t, doc(fmt.Sprintf(types, tc.level, tc.use), ""), Options{})
+		if !slices.Equal(f.Incomplete, tc.incomplete) {
+			t.Errorf("%s: incomplete %q, want %q", name, f.Incomplete, tc.incomplete)
+		}
+		v, err := table.Decode("Motor", []byte{1, 0, 0, 0, 1, 0, 0, 0})
+		if want := map[string]any{"one": tc.want, "two": uint64(1)}; err != nil || !reflect.DeepEqual(v, want) {
+			t.Errorf("%s: %v, %v, want %v", name, v, err, want)
+		}
+		if v, err := table.Decode("Level", raw); slices.Contains(tc.incomplete, "Level") && (err != nil || !reflect.DeepEqual(v, raw)) {
+			t.Errorf("%s: an incomplete type has a layout: %v, %v", name, v, err)
+		}
+	}
+	// The same type twice is no conflict.
+	twice := `<DataType><Name GUID="{A}">T</Name><BitSize>16</BitSize><BaseType>INT</BaseType></DataType>`
+	if f, _ := parse(t, doc(twice+twice, ""), Options{}); len(f.Incomplete) != 0 || len(f.Types) != 1 {
+		t.Errorf("%+v", f)
 	}
 }
 
