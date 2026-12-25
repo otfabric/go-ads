@@ -1,6 +1,6 @@
 # ADR 0006: Remote method calls
 
-- Status: Proposed
+- Status: Accepted (maintainer, 2026-12-25), with the amendments of the review
 - Date: 2026-12-25
 
 ## Context
@@ -57,53 +57,63 @@ Three observations with the .NET server shape the decision:
    | Convert the inputs | `ErrNotSent` |
    | Compare the revision | `ErrNotSent`, and `ErrStaleTypes` for a change |
    | Send, once | See decision 4 |
-   | Compare the revision again, before the result is converted | `ErrMethodRan` |
-   | Convert the result | `ErrMethodRan` |
+   | Compare the revision again, before the result is converted | `ErrMethodResultUnavailable` |
+   | Convert the result | `ErrMethodResultUnavailable` |
 
    This is the same best effort as for a write. An online change between the check and the call stays possible, and here it can run a method with the wrong inputs.
 
-4. An error tells what is known about the method:
+4. An error tells what is known about the call. Exactly one of these holds:
 
-   | Error | Meaning |
+   | Situation | Result of `Call` |
    |---|---|
-   | `ErrNotSent` | It did not run |
-   | `ErrMethodRan`, new | The device answered with success, so the method ran. Its result is lost: the program changed, or the answer does not have the expected length or content |
-   | `ErrOutcomeUnknown` | No answer: a timeout, a cancelled context, or a lost connection |
-   | An `adscodec.ReturnCode` with `ErrOutcomeUnknown` | The device answered with an error, and no source says that the method did not run |
-   | An `adscodec.ReturnCode` alone | Only for 0x701, 0x702, 0x710 and 0x711: they say that the device does not know the service, the address, the symbol or the handle |
+   | The inputs or a check before the call failed, or the call was cancelled before the writer took the request | `ErrNotSent` |
+   | A timeout, a cancelled context or a lost connection after that | `ErrOutcomeUnknown` |
+   | The device answered with any ADS error | `ErrOutcomeUnknown`, with the `adscodec.ReturnCode` |
+   | The device answered with success, and the result cannot be returned safely | `ErrMethodResultUnavailable`, new |
+   | The device answered with success, and the result is valid | The result |
 
-   A return value of `FALSE` or an error number of the program is a result, not an error.
+   - No ADS error is an exception. Beckhoff says what the codes mean, and not that the method did not run.
+   - 0x711 also marks the shared `Types` as stale. That says nothing about the call.
+   - `ErrMethodResultUnavailable` means that the device acknowledged the call. It does not say that a machine did what the method is for.
+   - The error of a check never brings its own outcome along. When the check after an acknowledged call times out, the error matches `ErrMethodResultUnavailable` and `ErrTimeout`, and not `ErrOutcomeUnknown`. When the check before the call times out, it matches `ErrNotSent` and `ErrTimeout`.
+   - An error of the release of a handle does not change the outcome of a call.
+   - A return value of `FALSE` or an error number of the program is a result, not an error.
 
 5. **A call is never repeated**, whatever the error, and is not sent on another handle. The documentation says that a method that starts something should take an identifier from the caller, so that the program can recognise a repetition.
 
-6. The library refuses what it cannot send or read safely, when the method is opened:
+6. The library refuses what it cannot send or read safely. It looks at the inputs, the outputs and the return value when the method is opened, so nothing runs whose result it could not read:
    - a method flagged as not callable
-   - pointers, references, interfaces and `VAR_IN_OUT`, and parameters whose length is in another one (`TcRpcLengthIs`)
+   - pointers, references, interfaces and `VAR_IN_OUT`, also inside a structure or an array in one
+   - parameters whose length is in another one (`TcRpcLengthIs`)
    - an array as a parameter or return value, not inside a structure. The author of ads-client advises against them, and no source shows their bytes
-   - a type that `Types.Encode` refuses for an input
+   - a type that `Types.Encode` refuses, for an output too
    - a parameter whose size differs from that of its type in the table
 
+   More types follow when there is enough evidence for them.
 7. A call is not an item of a sum command.
+8. On a device without a counter of online changes, a call needs an explicit opt-in: `OpenMethod` and `CallMethod` fail with `ErrNoOnlineChangeDetection` and `ErrNotSent`, unless the application passes `AllowUndetectedOnlineChange()`. Typed reads and writes have no such rule. A call does, because an outdated description runs code with wrong inputs.
+9. A `MethodHandle` follows the rules of a `TypedHandle`: it holds a `Handle`, `Close` waits for calls that are running, and what it learns about a change counts for everything with the same `Types`.
 
 ### Codec
 
-8. `adscodec.DataType` gets `Methods`. A description of methods that is not as expected leaves the entry usable for values, and `OpenMethod` fails with `ErrMalformed`; it does not guess. The decoder checks each length before it allocates, and has a fuzz target.
-9. A type with methods is still refused by `Types.Encode`, as now.
+10. `adscodec.DataType` gets `Methods`. A description of methods that is not as expected leaves the entry usable for values, and `OpenMethod` fails with `ErrMalformed`; it does not guess. The decoder checks each length before it allocates, and has a fuzz target.
+11. A type with methods is still refused by `Types.Encode`, as now.
 
 ### Server
 
-10. The application registers a method with its handler. Without one, a method in the type table answers 0x701. This is the rule of ADR 0003 for anything that changes state.
+12. A call changes state, also one without inputs and outputs. The application registers a handler for each method. Without one, a method in the type table answers 0x701. This is the rule of ADR 0003. The filter for clients applies before.
 
     ```go
     err := s.HandleMethod("Main.pump", "Start", func(ctx context.Context, c server.Call) (server.Result, error) { … })
     ```
 
-11. The server is stricter than the .NET one. The input must have exactly the length of the parameters, and the result must fit what the client asked for. Otherwise the answer is 0x705, and the handler does not run.
-12. A handler runs outside locks and counts against `Limits.Handlers` (ADR 0004). It changes symbols with the methods of `Server`, as the rest of the application does, so `table.write` stays the only way for a client to change one.
+13. The server is stricter than the .NET one. Before the handler runs, it checks that the input has exactly the declared size and that the client asked for at least the declared size of the result. Otherwise the answer is 0x705, and the handler does not run.
+14. What the handler returns can only be checked after it ran. When that does not fit the declaration, the answer is 0x700, device error, and the server reports an event. The client gets `ErrOutcomeUnknown`, which is right: the handler did run.
+15. A handler runs outside locks and counts against `Limits.Handlers` (ADR 0004). It changes symbols with the methods of `Server`, as the rest of the application does, so `table.write` stays the only way for a client to change one.
 
 ### Evidence
 
-13. ads-interop gets a fixture with methods first, in a minor version of its contract. The cases: mixed sizes that would show padding, outputs between inputs, a structure, a string, a method without parameters or result, wrong lengths.
+16. ads-interop gets a fixture with methods first, in a minor version of its contract. The cases: mixed sizes that would show padding, outputs between inputs, a structure, a string, a method without parameters or result, wrong lengths.
 
     | Client | Server |
     |---|---|
@@ -112,20 +122,21 @@ Three observations with the .NET server shape the decision:
 
     ads-client cannot test against the .NET server: it asks for 0xFFFFFFFF bytes where that server wants the exact number, and gets 0x705.
 
-14. The documentation of v0.8.0 says that method calls were tested with these implementations and not with TwinCAT, and lists the layout as observed. A test with a device should come before v1.0.0.
+17. Method calls are **experimental** until they are validated with TwinCAT. The documentation of v0.8.0 says so, names the implementations they were tested with, and lists the layout as observed. A test with a device should come before v1.0.0.
 
 ## Consequences
 
 - One call of an open method costs 17 requests with TwinCAT 3: a revision before, the call, and a revision after. An application that calls often keeps the `MethodHandle` open; the checks remain.
-- Some errors that mean "refused" in practice are reported as unknown. That is the safe side: the caller reads back before it calls again.
-- The program decides whether values that belong together are applied together. A method that takes them all in one structure runs between two cycles of the program, which a sum write cannot promise. This is the base for the transactions planned after v0.8.0. They need more: the program has to check that the caller knows its current layout, because the client cannot close the gap in decision 3. That gets a record of its own.
+- Errors that mean "refused" in practice, such as 0x710, are reported as unknown with their code. That is the safe side: the caller looks at the state of the machine before it calls again.
+- **A call is no transaction.** The method runs in the time left in a PLC cycle, and can cause real-time overruns. That scheduling promises neither that a method is atomic nor that other PLC tasks do not see or change the same variables meanwhile. The PLC program has to provide both.
+- The transactions planned after v0.8.0 can use a call to start one, and need more than that: the program has to apply the values as a whole, and to check that the caller knows its current layout, because the client cannot close the gap in decision 3. That gets a record of its own.
 - adsctl gets `methods` to list and `call` to run one with `--yes`, after this release.
 
 ## Alternatives
 
 - **Inputs as a list by position.** Shorter, but two values of the same type can be swapped without an error.
 - **A method as a `TypedHandle`.** `Read` and `Write` have no meaning for a method.
-- **Any ADS error means that the method did not run.** Simple for callers, but no source says so. The caller would repeat a call that may have run.
+- **Any ADS error means that the method did not run**, or only 0x701, 0x702, 0x710 and 0x711, as the first draft had it. Simple for callers, but no source says so. The caller would repeat a call that may have run.
 - **No check after the call.** Saves eight requests. A result could then be converted with the types of another program, which `TypedHandle.Read` does not allow either.
 - **Accept arrays because the bytes are probably the elements in order.** To be revisited with evidence from a device.
 - **Wait for a TwinCAT device before starting.** The layout is supported by two independent implementations, and the checks above limit what a mistake can do. The missing evidence is stated instead.
