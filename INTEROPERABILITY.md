@@ -34,6 +34,8 @@ No TwinCAT runtime and no Beckhoff device was tested.
 | Sum read (0xF080) | ads-async | Works for the symbols of the fixture, WSTRING excepted. When an item fails, this server answers the whole command with an error |
 | Sum write (0xF081) | ads-rs | Works, with an error for the item that fails |
 | Sum read-write (0xF082) | ads-rs | Works, with an error for each item that fails |
+| Sum write by handle: 0xF005 in 0xF081, with a handle from 0xF082 | ads-rs | Works, with an error for the item with an unknown handle. Its only symbol was used, through `SumReadWrite` and `SumWrite` |
+| Release of handles: 0xF006 in 0xF081 | none | ads-rs wants the handle in another place than Beckhoff, see [docs/STANDARDS.md](docs/STANDARDS.md#sum-commands) |
 | Sum read | Beckhoff .NET | It has no sum commands: `CodeServiceNotSupported` |
 
 The server of ads-rs is the device that the tests of that crate run against.

@@ -106,36 +106,36 @@ func (d *Device) Open(ctx context.Context, name string) (*Handle, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !d.c.takeHandle() {
+	if !d.c.takeHandles(1) {
 		return nil, fmt.Errorf("symbol %q: %w: %w: open handles", name, ErrNotSent, ErrLimit)
 	}
 	b, err := d.ReadWrite(ctx, adscodec.GroupHandleByName, 0, 4, request)
 	if err != nil {
-		d.c.releaseHandle()
+		d.c.releaseHandles(1)
 		return nil, fmt.Errorf("symbol %q: %w", name, err)
 	}
 	h, err := adscodec.ParseHandle(b)
 	if err != nil {
-		d.c.releaseHandle()
+		d.c.releaseHandles(1)
 		return nil, d.invalid("open symbol", err)
 	}
 	return &Handle{d: d, symbol: symbol, handle: h}, nil
 }
 
-func (c *Client) takeHandle() bool {
+func (c *Client) takeHandles(n int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.handles >= c.cfg.limits.Handles {
+	if n > c.cfg.limits.Handles-c.handles {
 		return false
 	}
-	c.handles++
+	c.handles += n
 	return true
 }
 
-func (c *Client) releaseHandle() {
+func (c *Client) releaseHandles(n int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.handles--
+	c.handles -= n
 }
 
 // Symbol returns the entry of the symbol, as it was when it was opened.
@@ -223,25 +223,34 @@ func (h *Handle) Subscribe(ctx context.Context, r SubscribeRequest, handler func
 // Close is safe to call more than once and from multiple goroutines; only the
 // first call sends something.
 func (h *Handle) Close(ctx context.Context) error {
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
+	first, idle := h.end()
+	if !first {
 		return nil
 	}
-	h.closed = true
-	var idle chan struct{}
-	if h.active > 0 {
-		idle = make(chan struct{})
-		h.idle = idle
-	}
-	h.mu.Unlock()
-	defer h.d.c.releaseHandle()
+	defer h.d.c.releaseHandles(1)
 	if idle != nil {
 		if err := wait(ctx, idle); err != nil {
 			return fmt.Errorf("close symbol %q: %w: %w", h.symbol.Name, ErrNotSent, err)
 		}
 	}
 	return h.d.Write(ctx, adscodec.GroupReleaseHandle, 0, adscodec.AppendHandle(nil, h.handle))
+}
+
+// end makes sure that no operation starts with the handle any more. first is
+// false when that was already so. idle is closed when the operations that use
+// the handle have ended; it is nil when there are none.
+func (h *Handle) end() (first bool, idle <-chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return false, nil
+	}
+	h.closed = true
+	if h.active > 0 {
+		h.idle = make(chan struct{})
+		return true, h.idle
+	}
+	return true, nil
 }
 
 // ReadValue reads a symbol once; see [Handle.ReadValue]. For repeated access

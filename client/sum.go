@@ -37,6 +37,9 @@ func (d *Device) SumRead(ctx context.Context, items []adscodec.ReadRequest) ([]a
 //
 // It is not atomic: the device writes what it can, and an item that fails does
 // not undo the others. An error with [ErrOutcomeUnknown] is for every item.
+//
+// The index group and offset of a symbol can belong to another one after the
+// PLC program changed. [Device.SumWriteHandles] writes symbols by handle.
 func (d *Device) SumWrite(ctx context.Context, items []adscodec.WriteRequest) ([]adscodec.SumResult, error) {
 	size := 12 * uint64(len(items))
 	for _, r := range items {
@@ -55,7 +58,7 @@ func (d *Device) SumWrite(ctx context.Context, items []adscodec.WriteRequest) ([
 // error means then.
 //
 // It can get symbol handles, but those are not counted against [Limits].Handles
-// and the caller has to release them.
+// and the caller has to release them. [Device.SumOpen] does both.
 func (d *Device) SumReadWrite(ctx context.Context, items []adscodec.ReadWriteRequest) ([]adscodec.SumResult, error) {
 	size := 16 * uint64(len(items))
 	for _, r := range items {

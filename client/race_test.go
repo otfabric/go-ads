@@ -114,7 +114,7 @@ func TestHandleReleasedLast(t *testing.T) {
 	for n := range uint32(handles) {
 		limit <- struct{}{}
 		h := &Handle{d: c.Device(plcAddr), handle: n}
-		c.takeHandle()
+		c.takeHandles(1)
 		var both sync.WaitGroup
 		for i, do := range []func(context.Context) error{func(ctx context.Context) error { return h.Write(ctx, []byte{1}) }, h.Close} {
 			wg.Add(1)
@@ -183,7 +183,7 @@ func TestHandleCloseWaits(t *testing.T) {
 	run(t, nil, func(t *testing.T, c *Client, d *device) {
 		for _, giveUp := range []bool{false, true} {
 			h := &Handle{d: c.Device(plcAddr), handle: 7}
-			c.takeHandle()
+			c.takeHandles(1)
 			first, _ := h.use()
 			second, _ := h.use()
 			ctx, cancel := context.WithCancel(t.Context())

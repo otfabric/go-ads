@@ -7,6 +7,7 @@ package interop
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -521,6 +522,17 @@ func testSum(t *testing.T, net string, f Fixture, target ams.Addr) {
 		got, err = d.SumReadWrite(ctx, []adscodec.ReadWriteRequest{handle, unknown, {Group: 1, ReadLength: 2, Data: []byte{0}}, handle})
 		if err != nil || len(got) != 4 || !bytes.Equal(got[0].Data, []byte{77, 0, 0, 0}) || got[1].Code != adscodec.CodeSymbolNotFound || got[2].Code != adscodec.CodeInvalidIndexGroup || !bytes.Equal(got[3].Data, got[0].Data) {
 			t.Errorf("sum read-write: %v, %v", got, err)
+		}
+		// What SumWriteHandles sends, but for the name: this server wants it without
+		// a terminator, and has no entry for the symbol. It takes the handle to
+		// release from the index offset, which is not where Beckhoff has it.
+		number := binary.LittleEndian.Uint32(got[0].Data)
+		wrote, err := d.SumWrite(ctx, []adscodec.WriteRequest{{Group: adscodec.GroupValueByHandle, Offset: number, Data: []byte{6, 7, 8, 9}}, {Group: adscodec.GroupValueByHandle, Offset: number + 1, Data: []byte{0}}, {Group: adscodec.GroupValueByHandle, Offset: number, Data: []byte{5}}})
+		if err != nil || len(wrote) != 3 || wrote[0].Err() != nil || wrote[1].Code != adscodec.CodeSymbolNotFound || wrote[2].Err() != nil {
+			t.Errorf("sum write by handle: %v, %v", wrote, err)
+		}
+		if got, err := d.Read(ctx, adscodec.GroupValueByHandle, number, 4); err != nil || !bytes.Equal(got, []byte{5, 7, 8, 9}) {
+			t.Errorf("after the sum write by handle: %x, %v", got, err)
 		}
 		if _, err := d.SumRead(ctx, []adscodec.ReadRequest{{Group: group, Length: 1}}); !errors.Is(err, adscodec.CodeInvalidIndexGroup) {
 			t.Error("the server has a sum read now, test it:", err)

@@ -20,6 +20,8 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Types.Check` | Whether the symbol version has changed since; `WriteTyped` asks before it writes. It does not notice an online change |
 | `Device.ReadTyped`, `Device.WriteTyped`, `Handle.ReadTyped`, `Handle.WriteTyped` | Structures, arrays, enumerations and aliases too, with the type table |
 | `Device.Open`, `Handle` | Repeated access to a symbol |
+| `Device.SumOpen`, `OpenResult`, `Device.SumClose` | Open and close several symbols with sum commands |
+| `Device.SumReadHandles`, `Device.SumWriteHandles`, `HandleWrite` | Read or write several open symbols in one command, by handle |
 | `Device.Subscribe`, `Handle.Subscribe`, `SubscribeRequest`, `Subscription`, `Sample` | Notifications, with a queue and an `OverflowPolicy` (`DropOldest`, `FailOnOverflow`) for each subscription |
 | `Subscription.Unsubscribe`, `Done`, `Wait`, `Err`, `Lost` | The end of a subscription, and how many samples its queue dropped |
 | `Client.Close`, `Disconnected`, `Done`, `Wait`, `Err` | The end of a connection |

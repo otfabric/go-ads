@@ -2,6 +2,32 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.4.0
+
+**Status:** draft
+
+**Previous release:** v0.3.2
+
+Sum commands by symbol handle. Nothing of v0.3.2 changes, so there is nothing to migrate.
+
+### Added
+
+- `Device.SumOpen` gets handles for several symbols with two commands, and `Device.SumClose` releases them with one. The handles are ordinary `Handle` values, count against `Limits.Handles`, and each symbol has an error of its own.
+- `Device.SumReadHandles` and `Device.SumWriteHandles` read and write open symbols with one command.
+
+### Why
+
+`SumWrite` needs the index group and offset of a symbol. Those can belong to another symbol after an online change of the PLC program, and the write then changes the wrong one. A device can refuse a handle that became invalid, with `CodeSymbolVersionInvalid`. Use `SumWriteHandles` for symbols, and `SumWrite` for addresses that you mean as such.
+
+### What this does not do
+
+- A sum write is still not atomic: an item that is refused does not stop the others.
+- A handle does not protect the layout of a structure. Read the type table again after an online change.
+- Devices without sum commands answer with an error. There is no fallback to single requests.
+- It was not tested on a TwinCAT device, and so not in an online change. Getting handles and writing with them was tested against the server of ads-rs, one command at a time ([INTEROPERABILITY.md](https://github.com/otfabric/go-ads/blob/v0.4.0/INTEROPERABILITY.md)).
+
+---
+
 ## v0.3.2
 
 **Status:** draft
