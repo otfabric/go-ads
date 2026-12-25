@@ -7,7 +7,7 @@ Every wire field is taken from a published Beckhoff page, or marked here as obse
 | AMS NetID, AMS port, AMS header (32 bytes, little endian) | [TwinCAT ADS/AMS specification](https://infosys.beckhoff.com/content/1033/tcadscommon/12440276875.html) | Implemented in `ams` |
 | AMS/TCP header (6 bytes), ADS commands | [TwinCAT ADS/AMS specification](https://infosys.beckhoff.com/content/1033/tcadscommon/12440276875.html), [BC9xx0 ADS protocol](https://infosys.beckhoff.com/content/1033/bc9xx0/2802214411.html) | Implemented in `internal/transport` and `adscodec` |
 | Return codes | [ADS return codes](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html) | Implemented in `adscodec`, those the module uses or a device commonly returns |
-| Index groups 0xF003 to 0xF00F, symbol entries | `AdsDef.h` of [Beckhoff/ADS](https://github.com/Beckhoff/ADS) | Implemented in `adscodec` |
+| Index groups 0xF003 to 0xF00F, symbol entries | `AdsDef.h` of [Beckhoff/ADS](https://github.com/Beckhoff/ADS) | Implemented in `adscodec`. A test compares every constant that is in the header with a [pinned copy](../adscodec/testdata/beckhoff/README.md) |
 | Type table (0xF00E), one type by name (0xF011) | `AdsDef.h` has the number 0xF00E only. The layout is observed, see [Data types](#data-types) | Implemented in `adscodec` |
 | Sum commands 0xF080, 0xF081, 0xF082; at most 500 items | [Specification of the ADS system services](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/117463563.html), `AdsDef.h` | Implemented in `adscodec`; see [Sum commands](#sum-commands) |
 | Discovery, and a route with a password (UDP 48899) | The code of Beckhoff's [AdsLib v113.0.33](https://github.com/Beckhoff/ADS/blob/77953d58f2690436e82db9954e2e55878c5edaa4/AdsLib/AdsLib.cpp); no page describes the layout. The port and the broadcast search are in [Secure ADS](https://infosys.beckhoff.com/content/1033/secure_ads/6917981195.html) | Implemented in `adscodec` and `discovery`; see [Discovery and routes](#discovery-and-routes) |
@@ -47,6 +47,22 @@ No published page describes an entry of the type table. The layout comes from th
 | Symbol handle after an online change | It can become invalid: 0x711, and a new handle is needed ([return codes](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html)) | The error is passed on. No handle is opened again |
 | Methods of a type | A flag announces them | A type with methods is not written |
 | Index of an element in a name: `a[1,2]` | Element names in the .NET packages, for one dimension; IEC 61131-3 for more | The server finds `a[1,2]`, and not `a[1][2]` for an array with two dimensions |
+
+## Module class files
+
+No published schema of `.tmc` files was found; the files name one, `TcModuleClass`. Beckhoff describes the [editor](https://infosys.beckhoff.com/content/1033/tc3_c/721428747.html) for them. What package `tmc` relies on was seen in about 160 files of public projects from TwinCAT 3; three are in [tmc/testdata](../tmc/testdata/README.md).
+
+| Element | Seen | Here |
+|---|---|---|
+| Sizes and offsets | In bits. Attribute `X64` has a second value | `X64` counts for a 64-bit platform |
+| `TargetPlatform` of a module | `TwinCAT RT (x64)`, `TwinCAT OS (x64)` and others; missing in old files and for C++ | Decides about `X64`, unless `Options.PointerSize` does |
+| `GUID` of a type | A use of a type often has no namespace, but the GUID of the type | The GUID counts before the name. When types with different names share it, or the file has the name with another GUID only, the value stays bytes, and the type is called `<unclear: name GUID>`. No file seen has either case |
+| `Namespace` | `Tc2_Standard`, in old files `tc2_standard, 3.3.0.0 (beckhoff automation gmbh)` | In front of the name up to the comma, as in the recorded type table (`Tc2_System.T_MaxString`) |
+| `ExtendsType` | The type has its own members only, with offsets that count from the start of the whole | The members of both are put together |
+| `ArrayInfo` | One for each dimension. `Level` numbers arrays of arrays; `PointerTo` makes it a pointer to the array | Level 0 is the outer array, as its size and the bounds in the sources suggest |
+| Enumeration values | Decimal, some as `#x0800` | Both are read |
+| `CreateSymbols` of an area, `CreateSymbol` of a symbol | `true`, `1`, `0` or missing. It says whether ADS symbols are made ([Data Areas Properties](https://infosys.beckhoff.com/content/1033/tc3_c/721896587.html)) | Without `true` or `1` for the area, or with another value for the symbol, it is left out |
+| Types of TwinCAT, such as `TIME`, `OTCID` and `HRESULT` | Used but not described | Size from the file. Numbers as in the recorded type table for `DT`, `LTIME`, `OTCID` and `HRESULT`. Other dates and times are UDINT or ULINT ([Date and time data types](https://infosys.beckhoff.com/content/1033/tc3_plc_intro/2529415819.html), [TIME/LTIME](https://infosys.beckhoff.com/content/1033/tc3_plc_intro/12189021579.html)) |
 
 ## Discovery and routes
 

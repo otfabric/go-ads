@@ -4,16 +4,16 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.4.0
 
-**Status:** draft
-
+**Date:** 2026-12-25
 **Previous release:** v0.3.2
 
-Sum commands by symbol handle, and a fix in the server. There is nothing to migrate.
+Sum commands by symbol handle, types from `.tmc` files, and a fix in the server. There is nothing to migrate.
 
 ### Added
 
 - `Device.SumOpen` gets handles for several symbols with two commands, and `Device.SumClose` releases them with one. The handles are ordinary `Handle` values, count against `Limits.Handles`, and each symbol has an error of its own.
 - `Device.SumReadHandles` and `Device.SumWriteHandles` read and write open symbols with one command.
+- Package `tmc` reads the types and symbols of a TwinCAT project from its `.tmc` file. `adscodec.NewTypes` takes the types, so a program can convert the values of a PLC without asking a device. The file does not tell whether a device runs that build, and the client still writes structures only with the types of the device.
 
 ### Fixed
 
@@ -31,6 +31,7 @@ Sum commands by symbol handle, and a fix in the server. There is nothing to migr
 - A handle does not protect the layout of a structure. Read the type table again after an online change.
 - Devices without sum commands answer with an error. There is no fallback to single requests.
 - It was not tested on a TwinCAT device, and so not in an online change. Getting handles and writing with them was tested against the server of ads-rs, one command at a time ([INTEROPERABILITY.md](https://github.com/otfabric/go-ads/blob/v0.4.0/INTEROPERABILITY.md)).
+- `tmc` was tested with files of public projects, not against the type table of a device with the same build. Types whose layout the file does not give, or not clearly, are listed in `File.Incomplete`, and their values stay bytes. Files that need too much memory are refused; [LIMITATIONS.md](https://github.com/otfabric/go-ads/blob/v0.4.0/LIMITATIONS.md) has the limits.
 
 ---
 

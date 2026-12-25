@@ -100,6 +100,24 @@ The data of the ADS commands. It does no I/O.
 
 `Types.Decode` gives a structure as `map[string]any`, an array as `[]any` and an enumeration as its number. `Types.Encode` takes the same, every member and element included, and enumerations by name too. It refuses pointers (`PVOID` too), unions, function blocks and structures with bytes that no member explains: see [LIMITATIONS.md](LIMITATIONS.md#behaviour-to-know-about).
 
+## Package `tmc`
+
+Reads the `.tmc` file that TwinCAT writes when it builds a PLC project. It needs no device and does no I/O.
+
+| Identifier | Purpose |
+|---|---|
+| `Parse`, `Options` | Reads a file. `Options.PointerSize` chooses between 32 and 64 bits when the file has both |
+| `File`, `Module` | Its types, for `adscodec.NewTypes`, and the symbols of each module |
+| `File.Incomplete` | The types whose layout the file does not give, or not clearly. Code that needs every type should refuse a file that has any it uses |
+
+```go
+f, err := tmc.Parse(b, tmc.Options{})
+types, err := adscodec.NewTypes(f.Types, adscodec.TypeLimits{})
+v, err := types.Decode("ST_Motor", data)
+```
+
+The file describes a build, and nothing in it tells whether the device runs that build. The client writes structures only with the types of the device (`Device.Types`).
+
 ## Package `ams`
 
 Addresses and the header of AMS, the routing layer that carries ADS commands. It does no I/O.

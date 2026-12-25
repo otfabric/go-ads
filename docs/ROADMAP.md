@@ -7,7 +7,7 @@ Planned, not promised. The version numbers show the order.
 | v0.1.0 | AMS/TCP, the ADS commands, client and server, notifications, reading and writing symbols |
 | v0.2.0 | Sum commands, discovery and routes |
 | v0.3.0 | Complex data types: type descriptions, structures, arrays and enumerations |
-| v0.4.0 | Sum commands by symbol handle |
+| v0.4.0 | Sum commands by symbol handle, types from `.tmc` files |
 | v0.5.0 | AMS router, remote method calls, file access |
 | v0.6.0 | ADS over MQTT, in a module of its own |
 | v0.7.0 | Secure ADS, for the modes a real TwinCAT runtime confirms ([ADR 0005](adr/0005-secure-ads-tls.md)) |

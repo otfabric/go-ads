@@ -63,7 +63,7 @@ A `Handler` that returns an `adscodec.ReturnCode`, wrapped or not, sends it to t
 
 | Error | Returned when |
 |---|---|
-| `adscodec.ErrMalformed` | The data does not have the layout it should have |
+| `adscodec.ErrMalformed` | The data does not have the layout it should have, or a `.tmc` file for `tmc.Parse` is not valid |
 | `adscodec.ErrUnsupportedType` | The type cannot be converted: it is not described, or `Types.Encode` cannot write it safely |
 | `adscodec.ErrValue` | The value does not fit the type, or a member or an element is missing |
 | `adscodec.ErrTypeLimit` | Types nest too deeply, or a value has too many parts; `Device.Types` returns it with `client.ErrLimit` |
