@@ -4,6 +4,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -96,13 +97,11 @@ type Handle struct {
 	idle   chan struct{} // closed when active is 0 after Close; nil when Close need not wait
 }
 
-// Open gets a handle for a symbol.
+// Open gets a handle for a symbol, and then reads its entry, so that the entry
+// is never older than the handle. When the entry cannot be read, it releases the
+// handle. An error with [ErrNoHandle] is from the request for the handle.
 func (d *Device) Open(ctx context.Context, name string) (*Handle, error) {
 	request, err := nameData(name)
-	if err != nil {
-		return nil, err
-	}
-	symbol, err := d.Symbol(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -112,14 +111,27 @@ func (d *Device) Open(ctx context.Context, name string) (*Handle, error) {
 	b, err := d.ReadWrite(ctx, adscodec.GroupHandleByName, 0, 4, request)
 	if err != nil {
 		d.c.releaseHandles(1)
-		return nil, fmt.Errorf("symbol %q: %w", name, err)
+		return nil, fmt.Errorf("symbol %q: %w", name, noHandle(err))
 	}
-	h, err := adscodec.ParseHandle(b)
+	number, err := adscodec.ParseHandle(b)
 	if err != nil {
 		d.c.releaseHandles(1)
 		return nil, d.invalid("open symbol", err)
 	}
-	return &Handle{d: d, symbol: symbol, handle: h}, nil
+	h := &Handle{d: d, handle: number}
+	if h.symbol, err = d.Symbol(ctx, name); err != nil {
+		h.release(ctx)
+		return nil, err
+	}
+	return h, nil
+}
+
+// noHandle adds ErrNoHandle to an error that the device answered with.
+func noHandle(err error) error {
+	if _, ok := errors.AsType[adscodec.ReturnCode](err); ok {
+		return fmt.Errorf("%w: %w", ErrNoHandle, err)
+	}
+	return err
 }
 
 func (c *Client) takeHandles(n int) bool {

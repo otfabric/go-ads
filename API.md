@@ -28,7 +28,7 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Client.Stats` | Counters, see [OBSERVABILITY.md](OBSERVABILITY.md) |
 | `WithLocalAddr`, `WithRequestTimeout`, `WithFrameTimeout`, `WithLimits`, `WithLogger`, `WithDialer` | Options (`Option`, `Limits`) |
 | `WithCompatibility`, `Compatibility`, `DotNetNotificationLength` | Accept a known deviation |
-| `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrClosed`, `ErrConnectionLost`, `ErrLimit`, `ErrInvalidAnswer`, `ErrOverflow`, `ErrHandler`, `ErrHandleClosed`, `ErrStaleTypes` | See [ERRORS.md](ERRORS.md) |
+| `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrClosed`, `ErrConnectionLost`, `ErrLimit`, `ErrInvalidAnswer`, `ErrOverflow`, `ErrHandler`, `ErrNoHandle`, `ErrHandleClosed`, `ErrStaleTypes` | See [ERRORS.md](ERRORS.md) |
 
 A client does not reconnect and never repeats a request. `Close` and `Unsubscribe` do not wait for a notification handler; `Done` and `Wait` do.
 

@@ -36,6 +36,15 @@ var (
 	// ErrHandler reports a subscription that ended because its handler
 	// panicked or called runtime.Goexit.
 	ErrHandler = errors.New("ads: notification handler failed")
+	// ErrNoHandle tells in which phase [Device.Open] or [Device.SumOpen] failed:
+	// the device answered the request for the handle with an error, and the
+	// [adscodec.ReturnCode] that comes with it says why. It is no proof that the
+	// device has no handles: the symbol can be unknown, access can be refused,
+	// and an error of SumOpen as a whole can mean that the device has no sum
+	// commands. A code without ErrNoHandle is about the entry of the symbol, for
+	// which the device gave a handle. After a timeout there is no ErrNoHandle, and
+	// the device may have given one.
+	ErrNoHandle = errors.New("ads: no symbol handle")
 	// ErrHandleClosed reports use of a symbol handle after its Close.
 	ErrHandleClosed = errors.New("ads: symbol handle closed")
 	// ErrStaleTypes reports a type table with another symbol version than the

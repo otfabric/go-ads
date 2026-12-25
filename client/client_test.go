@@ -668,12 +668,13 @@ func TestSymbolRequestsFail(t *testing.T) {
 		answers [][]byte
 		fails   bool
 	}{
-		"entry":        {[][]byte{refused}, true},
-		"handle":       {[][]byte{counted(entry...), refused}, true},
-		"short handle": {[][]byte{counted(entry...), counted(1)}, true},
-		"value":        {[][]byte{counted(entry...), counted(1, 0, 0, 0), refused, ok()}, true},
-		"short value":  {[][]byte{counted(entry...), counted(1, 0, 0, 0), counted(1), ok()}, true},
-		"release":      {[][]byte{counted(entry...), counted(1, 0, 0, 0), counted(5, 0), refused}, false},
+		"handle":       {[][]byte{refused}, true},
+		"short handle": {[][]byte{counted(1)}, true},
+		"entry":        {[][]byte{counted(1, 0, 0, 0), refused, ok()}, true},
+		"short entry":  {[][]byte{counted(1, 0, 0, 0), counted(1), ok()}, true},
+		"value":        {[][]byte{counted(1, 0, 0, 0), counted(entry...), refused, ok()}, true},
+		"short value":  {[][]byte{counted(1, 0, 0, 0), counted(entry...), counted(1), ok()}, true},
+		"release":      {[][]byte{counted(1, 0, 0, 0), counted(entry...), counted(5, 0), refused}, false},
 	} {
 		run(t, nil, func(t *testing.T, cl *Client, d *device) {
 			go func() {

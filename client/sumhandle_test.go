@@ -185,6 +185,105 @@ func TestSumOpenFails(t *testing.T) {
 	})
 }
 
+// The entry is read after the handle. The other way round, an online change in
+// between gives a valid handle with the type the symbol had before it: a DINT
+// written to what is a REAL now.
+func TestOpenOrder(t *testing.T) {
+	run(t, nil, func(t *testing.T, c *Client, d *device) {
+		sent := make(chan []byte, 1)
+		go func() {
+			typ := "DINT"
+			for {
+				h, b := d.next()
+				if h.Command == adscodec.CmdWrite {
+					if bytes.HasPrefix(b, number(adscodec.GroupValueByHandle)) {
+						sent <- b[12:]
+						d.send(answerTo(h), ok())
+						continue
+					}
+					d.send(answerTo(h), ok()) // the release
+					return
+				}
+				r, _ := adscodec.ParseReadWriteRequest(b)
+				if r.Group == adscodec.GroupHandleByName {
+					d.send(answerTo(h), counted(1, 0, 0, 0))
+				} else {
+					e, _ := adscodec.Symbol{Name: "x", Type: typ, Size: 4}.Append(nil)
+					d.send(answerTo(h), counted(e...))
+				}
+				typ = "REAL" // the program changes after the first request
+			}
+		}()
+		if err := c.Device(plcAddr).WriteValue(t.Context(), "x", 1); err != nil {
+			t.Fatal(err)
+		}
+		if b := <-sent; !bytes.Equal(b, []byte{0, 0, 0x80, 0x3F}) {
+			t.Errorf("wrote %x", b)
+		}
+	})
+}
+
+// ErrNoHandle is there when the device refused the handle, and not when it gave
+// one and refused the entry.
+func TestErrNoHandle(t *testing.T) {
+	run(t, nil, func(t *testing.T, c *Client, d *device) {
+		dev, ctx := c.Device(plcAddr), t.Context()
+		answers := func(all ...[]byte) {
+			go func() {
+				for _, a := range all {
+					h, _ := d.next()
+					d.send(answerTo(h), a)
+				}
+			}()
+		}
+		refused := number(0x702)
+		check := func(name string, err error, noHandle bool) {
+			t.Helper()
+			if !errors.Is(err, adscodec.CodeInvalidIndexGroup) || errors.Is(err, ErrNoHandle) != noHandle {
+				t.Errorf("%s: %v", name, err)
+			}
+			if n := c.Stats().Handles; n != 0 {
+				t.Errorf("%s: %d handles still counted", name, n)
+			}
+		}
+		answers(refused)
+		_, err := dev.Open(ctx, "a")
+		check("handle", err, true)
+		answers(refused)
+		check("handle for a write", dev.WriteValue(ctx, "a", 1), true)
+		answers(counted(1, 0, 0, 0), refused, ok())
+		_, err = dev.Open(ctx, "a")
+		check("entry", err, false)
+		answers(refused)
+		_, err = dev.SumOpen(ctx, []string{"a"})
+		check("sum, handles", err, true)
+
+		get := step{adscodec.GroupSumReadWrite, gets(adscodec.GroupHandleByName, 4, "a", "b"), both(sumItem(0, number(1)), sumItem(adscodec.CodeInvalidIndexGroup, nil))}
+		info := step{adscodec.GroupSumReadWrite, gets(adscodec.GroupInfoByNameEx, maxSymbolEntry, "a"), refused}
+		release := step{adscodec.GroupSumWrite, releases(1), codes(0)}
+		done := d.play(get, info, release)
+		_, err = dev.SumOpen(ctx, []string{"a", "b"})
+		<-done
+		check("sum, entries", err, false)
+		info.answer = both(sumItem(adscodec.CodeInvalidIndexGroup, nil))
+		done = d.play(get, info, release)
+		got, err := dev.SumOpen(ctx, []string{"a", "b"})
+		<-done
+		if err != nil || len(got) != 2 {
+			t.Fatal(got, err)
+		}
+		check("sum, one entry", got[0].Err, false)
+		check("sum, one handle", got[1].Err, true)
+
+		// No answer says nothing about handles.
+		ended, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := dev.Open(ended, "a"); err == nil || errors.Is(err, ErrNoHandle) {
+			t.Error(err)
+		}
+	})
+}
+
 // Nothing is sent when one of the handles cannot be used, and the others stay
 // usable.
 func TestSumHandlesRefused(t *testing.T) {
