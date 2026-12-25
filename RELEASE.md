@@ -2,6 +2,25 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.5.0
+
+**Status:** draft
+
+**Previous release:** v0.4.0
+
+A fix for writes during an online change, and an error that tells why a symbol could not be opened. There is nothing to migrate.
+
+### Fixed
+
+- **A value could be written with the type a symbol had before an online change.** `Device.Open` read the type of the symbol first and got the handle after that. When the program changed in between and the symbol kept its size, the handle was valid and the type was not: a `DINT` could be written to what had become a `REAL`. `Open` now gets the handle first, as `SumOpen` does. This also concerns `WriteValue`, `WriteTyped`, `ReadValue` and `ReadTyped` of a `Device`. It was found with a simulated device, not on a TwinCAT device.
+- An online change after `Open` is still not noticed by this module: the device has to refuse the handle.
+
+### Added
+
+- `client.ErrNoHandle` tells an error of `Open` and `SumOpen` about the handle from one about the entry of the symbol. Only the first can mean that a device has no handles.
+
+---
+
 ## v0.4.0
 
 **Date:** 2026-12-25

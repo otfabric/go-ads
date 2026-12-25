@@ -105,7 +105,7 @@ func TestTyped(t *testing.T) {
 		run(t, nil, func(t *testing.T, cl *Client, d *device) {
 			entry, _ := adscodec.Symbol{Name: "x", Type: c.typ, Size: c.size}.Append(nil)
 			go func() {
-				answers := [][]byte{counted(entry...), counted(1, 0, 0, 0)}
+				answers := [][]byte{counted(1, 0, 0, 0), counted(entry...)}
 				if c.sent && c.write == nil {
 					answers = append(answers, counted(append([]byte{1, 0, 0xFF, 0xFF}, make([]byte, c.size-4)...)...))
 				} else if c.sent {
@@ -152,7 +152,7 @@ func TestTyped(t *testing.T) {
 	run(t, nil, func(t *testing.T, cl *Client, d *device) {
 		entry, _ := adscodec.Symbol{Name: "x", Type: "S", Size: 4}.Append(nil)
 		go func() {
-			for _, a := range [][]byte{counted(entry...), counted(1, 0, 0, 0), {8, 7, 0, 0}, ok()} {
+			for _, a := range [][]byte{counted(1, 0, 0, 0), counted(entry...), {8, 7, 0, 0}, ok()} {
 				h, _ := d.next()
 				d.send(answerTo(h), a)
 			}
@@ -190,7 +190,7 @@ func TestStaleTypes(t *testing.T) {
 		"the zero value": {func(*Device) *Types { return &Types{} }, nil, ErrStaleTypes, true},
 	} {
 		run(t, nil, func(t *testing.T, cl *Client, d *device) {
-			answers := [][]byte{counted(entry...), counted(1, 0, 0, 0)}
+			answers := [][]byte{counted(1, 0, 0, 0), counted(entry...)}
 			if c.version != nil {
 				answers = append(answers, c.version)
 			}
@@ -215,7 +215,7 @@ func TestStaleTypes(t *testing.T) {
 	}
 	run(t, nil, func(t *testing.T, cl *Client, d *device) {
 		go func() {
-			for _, a := range [][]byte{counted(entry...), counted(1, 0, 0, 0), ok()} {
+			for _, a := range [][]byte{counted(1, 0, 0, 0), counted(entry...), ok()} {
 				h, _ := d.next()
 				d.send(answerTo(h), a)
 			}
@@ -233,7 +233,7 @@ func TestWriteFailsBeforeIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry, _ := adscodec.Symbol{Name: "x", Type: "INT", Size: 2}.Append(nil)
-	good := [][]byte{counted(entry...), counted(1, 0, 0, 0), counted(7)}
+	good := [][]byte{counted(1, 0, 0, 0), counted(entry...), counted(7)}
 	for stage, text := range []string{"open the symbol", "open the symbol", "check the types"} {
 		for _, typed := range []bool{true, false} {
 			if stage == 2 && !typed {
@@ -255,7 +255,7 @@ func TestWriteFailsBeforeIt(t *testing.T) {
 								d.send(answerTo(h), answer)
 							}
 						}
-						if stage == 2 { // the handle is released
+						if stage > 0 { // the handle is released
 							h, b := d.next()
 							if !bytes.HasPrefix(b, []byte{6, 0xF0, 0, 0}) {
 								t.Errorf("sent %x", b)

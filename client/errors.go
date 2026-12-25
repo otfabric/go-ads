@@ -36,6 +36,12 @@ var (
 	// ErrHandler reports a subscription that ended because its handler
 	// panicked or called runtime.Goexit.
 	ErrHandler = errors.New("ads: notification handler failed")
+	// ErrNoHandle reports that the device answered a request for the handle of a
+	// symbol with an error. It comes with the [adscodec.ReturnCode], which says
+	// why: an unknown symbol, or a device without handles. An error of
+	// [Device.Open] or [Device.SumOpen] with a code and without ErrNoHandle is
+	// about the entry of the symbol: the device did give a handle.
+	ErrNoHandle = errors.New("ads: no symbol handle")
 	// ErrHandleClosed reports use of a symbol handle after its Close.
 	ErrHandleClosed = errors.New("ads: symbol handle closed")
 	// ErrStaleTypes reports a type table with another symbol version than the

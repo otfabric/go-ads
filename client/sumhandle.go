@@ -29,7 +29,8 @@ type HandleWrite struct {
 // one.
 //
 // A symbol that cannot be opened has an error of its own, for example
-// [adscodec.CodeSymbolNotFound]. An error of SumOpen is for all: it then has
+// [adscodec.CodeSymbolNotFound]. [ErrNoHandle] tells whether the device refused
+// the handle or the entry. An error of SumOpen is for all: it then has
 // released the handles it got. When it does not know what the device did
 // ([ErrOutcomeUnknown]), the device may keep some until the connection ends.
 //
@@ -50,13 +51,13 @@ func (d *Device) SumOpen(ctx context.Context, names []string) ([]OpenResult, err
 	got, err := d.SumReadWrite(ctx, get)
 	if err != nil {
 		d.c.releaseHandles(len(names))
-		return nil, err
+		return nil, noHandle(err)
 	}
 	out := make([]OpenResult, len(names))
 	var opened []*Handle
 	var at []int // the place of each opened handle in names
 	for i, r := range got {
-		handle, err := uint32(0), r.Err()
+		handle, err := uint32(0), noHandle(r.Err())
 		if err == nil {
 			if handle, err = adscodec.ParseHandle(r.Data); err != nil {
 				err = d.invalid("open symbol", err)
