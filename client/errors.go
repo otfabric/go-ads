@@ -47,10 +47,10 @@ var (
 	ErrNoHandle = errors.New("ads: no symbol handle")
 	// ErrHandleClosed reports use of a symbol handle after its Close.
 	ErrHandleClosed = errors.New("ads: symbol handle closed")
-	// ErrStaleTypes reports a type table with another symbol version than the
-	// device has now, or that comes from another device or client. Read it
-	// again with [Device.Types]. An online change does not cause this error: see
-	// [Types.Check].
+	// ErrStaleTypes reports a type table with another [Revision] than the device
+	// has now, or that comes from another device or client. Read it again with
+	// [Device.Types]. Not every device tells about an online change: see
+	// [Revision.HasOnlineChanges].
 	ErrStaleTypes = errors.New("ads: stale type table")
 )
 

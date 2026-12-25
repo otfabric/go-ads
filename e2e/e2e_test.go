@@ -254,3 +254,52 @@ func TestRouteTable(t *testing.T) {
 		t.Errorf("%+v, %v", routes, err)
 	}
 }
+
+// A server that counts online changes, as TwinCAT 3 does: the types are refused
+// after one, and read again they can be used.
+func TestOnlineChange(t *testing.T) {
+	s, cs := start(t, 1)
+	ctx, d := t.Context(), cs[0].Device(plc)
+	const counter = "TwinCAT_SystemInfoVarList._AppInfo.OnlineChangeCnt"
+	add := func(sym server.Symbol) {
+		t.Helper()
+		if err := s.AddSymbol(sym); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AddTypes(adscodec.DataType{Name: "S", DataType: 65, Size: 2, Members: []adscodec.DataType{{Name: "a", Type: "INT", DataType: 2, Size: 2}}}); err != nil {
+		t.Fatal(err)
+	}
+	add(server.Symbol{Name: "Main.s", Type: "S", Writable: true})
+	if r, err := d.Revision(ctx); err != nil || r.HasOnlineChanges || r.HasTimestamp {
+		t.Fatal(r, err)
+	}
+	add(server.Symbol{Name: counter, Type: "UDINT"})
+	add(server.Symbol{Name: "TwinCAT_SystemInfoVarList._AppInfo.AppTimestamp", Type: "DT", Size: 4, Data: []byte{0, 0, 0, 1}})
+	types, err := d.Types(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := types.Revision(); !r.HasOnlineChanges || r.OnlineChanges != 0 || r.Timestamp != 1<<24 {
+		t.Error(r)
+	}
+	write := func(v int) error { return d.WriteTyped(ctx, types, "Main.s", map[string]any{"a": v}) }
+	if err := write(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetValue(counter, []byte{1, 0, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(2); !errors.Is(err, client.ErrStaleTypes) || !errors.Is(err, client.ErrNotSent) {
+		t.Error(err)
+	}
+	if b, err := s.Value("Main.s"); err != nil || !bytes.Equal(b, []byte{1, 0}) {
+		t.Errorf("%x, %v", b, err)
+	}
+	if types, err = d.Types(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(3); err != nil {
+		t.Error(err)
+	}
+}

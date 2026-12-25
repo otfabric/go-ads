@@ -286,6 +286,11 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The reference is no TwinCAT 3 runtime, and says so with a code the
+		// client takes for that.
+		if r := types.Revision(); r.HasOnlineChanges || r.HasTimestamp {
+			t.Errorf("revision: %v", r)
+		}
 		if name, ok := types.EnumName("E_Color", 3); !ok || name != "Green" {
 			t.Errorf("E_Color 3 is %q", name)
 		}

@@ -2,6 +2,34 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.6.0
+
+**Status:** draft
+**Date:** 2026-12-25
+**Previous release:** v0.5.0
+
+`WriteTyped` now notices an online change of a TwinCAT 3 program, and writes nothing with the types from before it. There is nothing to migrate.
+
+### Added
+
+- `client.Revision` tells one state of a PLC program from another. It has the symbol version, and two variables of TwinCAT 3: the count of online changes and the time the program was compiled. `Device.Revision` reads it, and `Types.Revision` is the one the type table was read with.
+- `Revision.HasOnlineChanges` and `HasTimestamp` tell which of the variables the device has.
+
+### Changed
+
+- **`Types.Check` and `WriteTyped` compare the whole revision**, and not only the symbol version, which an online change does not change. After an online change they return `client.ErrStaleTypes`. `WriteTyped` has then written nothing: read the types again.
+- `Types`, `Types.Check` and `WriteTyped` send more requests: for each check seven with TwinCAT 3 instead of one, and three on a device without these variables. They need one free symbol handle (`Limits.Handles`) while they run.
+- When a device refuses access to one of the variables, or does not answer, the revision is not known. `Types`, `Types.Check` and `WriteTyped` then fail, and nothing is written.
+
+### Limitations
+
+- A change between the check and the write is still not noticed.
+- On a device without the counter, such as TwinCAT 2, an online change is still not noticed. `Types.Revision().HasOnlineChanges` is false then.
+- A `Handle` that was opened before the program changed does not go with a table read after it: open it again, or use `Device.WriteTyped`.
+- This was tested with simulated devices, and not on a TwinCAT device.
+
+---
+
 ## v0.5.0
 
 **Date:** 2026-12-25

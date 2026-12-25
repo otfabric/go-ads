@@ -8,9 +8,12 @@ Planned, not promised. The version numbers show the order.
 | v0.2.0 | Sum commands, discovery and routes |
 | v0.3.0 | Complex data types: type descriptions, structures, arrays and enumerations |
 | v0.4.0 | Sum commands by symbol handle, types from `.tmc` files |
-| v0.5.0 | AMS router, remote method calls, file access |
-| v0.6.0 | ADS over MQTT, in a module of its own |
-| v0.7.0 | Secure ADS, for the modes a real TwinCAT runtime confirms ([ADR 0005](adr/0005-secure-ads-tls.md)) |
+| v0.5.0 | Symbols opened with the handle first |
+| v0.6.0 | Online changes noticed through the counters of TwinCAT 3 |
+| v0.7.0 | Remote method calls |
+| v0.8.0 | AMS router, file access |
+| v0.9.0 | ADS over MQTT, in a module of its own |
+| v0.10.0 | Secure ADS, for the modes a real TwinCAT runtime confirms ([ADR 0005](adr/0005-secure-ads-tls.md)) |
 
 The client and the server are tested against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop). Reconnection has no release yet: a client ends with its connection.
 

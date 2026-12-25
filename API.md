@@ -15,9 +15,10 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Device.Routes`, `Device.AddRoute`, `Device.RemoveRoute` | The route table of a TwinCAT device, through its system service (`adscodec.PortSystemService`) |
 | `Device.Symbols`, `Device.Symbol` | The symbol table, or one entry |
 | `Device.ReadValue`, `Device.WriteValue` | One access to a symbol by name, with conversion |
-| `Device.Types`, `Types` | The type table of a device, tied to the device, the client and the symbol version |
+| `Device.Types`, `Types` | The type table of a device, tied to the device, the client and the revision of the program |
+| `Device.Revision`, `Types.Revision`, `Revision` | What tells one state of a PLC program from another: symbol version, count of online changes, compile time, and which of them the device has |
 | `Types.List`, `Types.Lookup`, `Types.SizeOf`, `Types.EnumName`, `Types.Decode`, `Types.Encode` | Read it and convert with it, as with an `adscodec.Types` |
-| `Types.Check` | Whether the symbol version has changed since; `WriteTyped` asks before it writes. It does not notice an online change |
+| `Types.Check` | Whether the revision has changed since; `WriteTyped` asks before it writes |
 | `Device.ReadTyped`, `Device.WriteTyped`, `Handle.ReadTyped`, `Handle.WriteTyped` | Structures, arrays, enumerations and aliases too, with the type table |
 | `Device.Open`, `Handle` | Repeated access to a symbol |
 | `Device.SumOpen`, `OpenResult`, `Device.SumClose` | Open and close several symbols with sum commands |
