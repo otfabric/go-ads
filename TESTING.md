@@ -12,6 +12,10 @@
 
 No test needs hardware.
 
+The constants of `adscodec` are compared with a copy of Beckhoff's `AdsDef.h` in [adscodec/testdata/beckhoff](adscodec/testdata/beckhoff/README.md). The Nightly workflow runs `make adsdef-upstream`, which compares that copy with Beckhoff's current file.
+
+The files in [tmc/testdata](tmc/testdata/README.md) are `.tmc` files of public projects; the README there gives source and licence.
+
 The type tables in [adscodec/testdata/types](adscodec/testdata/types/README.md) were recorded from a TwinCAT 3.1.4026 runtime by another project, and from Beckhoff's .NET server. The README there gives source and licence.
 
 ## Interoperability tests

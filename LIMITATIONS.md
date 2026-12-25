@@ -38,7 +38,13 @@
 - A device may confirm that it removed a route and keep it: list the routes to be sure.
 - `ams.ParseHeader` does not check the data length against the input or a limit; the caller must.
 
+- `tmc` does not know what a device runs. Two builds of a project can have the same names with other layouts.
+- `tmc` gives symbols without an index group and offset, and leaves out methods, properties, attributes and initial values.
+- `tmc` reads UTF-8 and ISO-8859-1.
+
 ## Verification
+
+- `tmc` was tested with files of public projects, three of them in this repository. No type table of a device was at hand for the same build, so whether a device gives every type the same name and layout was not tested.
 
 - No test ran against a TwinCAT runtime or a Beckhoff device. So what happens to handles and types in an online change was not tested.
 - Types were tested with those of the ads-interop fixture, one structure, one array, one enumeration and one alias, and with a table that another project recorded from TwinCAT 3.1.4026. Unions, bit members, nested structures and arrays with several dimensions were not read from another implementation.

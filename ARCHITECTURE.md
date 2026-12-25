@@ -6,6 +6,7 @@ go-ads/
 ├── adscodec/             data of the ADS commands, symbols, types, notifications, values
 ├── client/               one connection to a router; devices, handles, subscriptions
 ├── server/               one device: symbols, handlers, notifications
+├── tmc/                  types and symbols from the .tmc file of a TwinCAT project
 ├── discovery/            UDP: finds devices, adds routes; the responder for both
 ├── internal/
 │   ├── transport/        frames on a connection: limits and time limits

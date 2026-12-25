@@ -10,6 +10,7 @@ A Go implementation of ADS (Automation Device Specification) and AMS, the protoc
 - `client`: device information and state, reads and writes by address or symbol name, several of them in one command, symbol table, structures and arrays, notifications, the route table
 - `discovery`: finds devices over UDP and adds routes to them
 - `server`: a device with symbols, handlers for index groups, notifications, and an allow list of clients
+- `tmc`: reads the types and symbols of a TwinCAT project from its `.tmc` file
 - `adscodec` and `ams`: the wire format, without I/O
 
 ADS has no encryption and no authentication. Use it on a protected network, and read [SECURITY.md](SECURITY.md).
