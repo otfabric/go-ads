@@ -4,11 +4,12 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.3.1
 
-**Status:** draft
-
+**Date:** 2026-12-25
 **Previous release:** v0.3.0
 
 A fix for a resource exhaustion: a device could keep a client busy for minutes with a small type table. Update if you use `Types` with devices or networks that you do not trust. The API is the same.
+
+Only v0.3.0 is affected. adsctl v0.3.0 uses it, and gets the fix with v0.3.1. A security advisory for both follows then.
 
 ### Security
 
@@ -21,7 +22,7 @@ A fix for a resource exhaustion: a device could keep a client busy for minutes w
 
 ### Behaviour to know about
 
-- `NewTypes`, and so `Device.Types`, does this work in advance: about 6 ms and 4 MB, part of it only for a moment, for an enumeration of 65,535 names.
+- `NewTypes`, and so `Device.Types`, does this work in advance: for the largest enumeration, 65,535 names, about 6 ms and 5 MB with short names, and 80 ms and 23 MB with names of 255 bytes. Part of the memory is needed only for a moment.
 
 ---
 

@@ -203,25 +203,43 @@ func BenchmarkEnumName(b *testing.B) {
 	}
 }
 
+// longEnum is an enumeration with names as long as the wire format allows, 255
+// bytes, that differ only at the end.
+func longEnum(n int) DataType {
+	e := largeEnum(n)
+	for i := range e.Enum {
+		e.Enum[i].Name = strings.Repeat("n", 255-len(e.Enum[i].Name)) + e.Enum[i].Name
+	}
+	return e
+}
+
 func BenchmarkEnumValue(b *testing.B) {
 	for _, n := range []int{16, maxNames} {
-		types := table(b, largeEnum(n))
-		name := fmt.Sprintf("NAME%05d", n-1)
-		b.Run(fmt.Sprint(n), func(b *testing.B) {
-			for b.Loop() {
-				_, _ = types.Encode("E", name)
+		for what, e := range map[string]DataType{"short": largeEnum(n), "255 bytes": longEnum(n)} {
+			types := table(b, e)
+			for spelling, name := range map[string]string{"same": e.Enum[n-1].Name, "other case": strings.ToUpper(e.Enum[n-1].Name)} {
+				b.Run(fmt.Sprintf("%d/%s/%s", n, what, spelling), func(b *testing.B) {
+					for b.Loop() {
+						if _, err := types.Encode("E", name); err != nil {
+							b.Fatal(err)
+						}
+					}
+				})
 			}
-		})
+		}
 	}
 }
 
 // BenchmarkNewTypes is what the index costs: the largest enumeration, with
 // names in the worst order for it.
 func BenchmarkNewTypes(b *testing.B) {
-	e := largeEnum(maxNames)
-	b.ReportAllocs()
-	for b.Loop() {
-		table(b, e)
+	for what, e := range map[string]DataType{"short": largeEnum(maxNames), "255 bytes": longEnum(maxNames)} {
+		b.Run(what, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				table(b, e)
+			}
+		})
 	}
 }
 

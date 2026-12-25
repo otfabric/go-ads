@@ -82,7 +82,10 @@ func (t *Types) index() {
 // enumIndex has the places of the names of an enumeration in three orders.
 // Names that are equal in an order stay in that of the table, so a search finds
 // the first of them.
-type enumIndex struct{ byValue, byName, byFold []uint32 }
+type enumIndex struct {
+	byValue, byName, byFold []uint32
+	folded                  []string // the names, as fold returns them, in the order of byFold
+}
 
 func newEnumIndex(list []EnumValue) enumIndex {
 	keys := make([]struct {
@@ -103,11 +106,16 @@ func newEnumIndex(list []EnumValue) enumIndex {
 		slices.SortFunc(places, func(a, b uint32) int { return cmp.Or(compare(a, b), cmp.Compare(a, b)) })
 		return places
 	}
-	return enumIndex{
+	x := enumIndex{
 		byValue: order(func(a, b uint32) int { return compareInteger(keys[a].neg, keys[a].abs, keys[b].neg, keys[b].abs) }),
 		byName:  order(func(a, b uint32) int { return strings.Compare(list[a].Name, list[b].Name) }),
 		byFold:  order(func(a, b uint32) int { return strings.Compare(keys[a].fold, keys[b].fold) }),
+		folded:  make([]string, len(list)),
 	}
+	for i, place := range x.byFold {
+		x.folded[i] = keys[place].fold
+	}
+	return x
 }
 
 // compareInteger gives any fixed order in which only equal integers are equal.
@@ -141,10 +149,7 @@ func (t *Types) enumValue(i int, name string) (any, bool) {
 	if ok {
 		return list[x.byName[at]].Value, true
 	}
-	at, ok = slices.BinarySearchFunc(x.byFold, fold(name), func(place uint32, folded string) int {
-		return strings.Compare(fold(list[place].Name), folded)
-	})
-	if ok {
+	if at, ok = slices.BinarySearch(x.folded, fold(name)); ok {
 		return list[x.byFold[at]].Value, true
 	}
 	return nil, false
