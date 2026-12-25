@@ -27,6 +27,8 @@ var (
 	ErrClosed = errors.New("ads: server closed")
 	// ErrSymbol reports a symbol that cannot be added, or does not exist.
 	ErrSymbol = errors.New("ads: symbol")
+	// ErrType reports a type that cannot be added.
+	ErrType = errors.New("ads: type")
 )
 
 // Server is one ADS device. Its methods may be called from any goroutine,

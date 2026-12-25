@@ -12,6 +12,8 @@
 
 No test needs hardware.
 
+The type tables in [adscodec/testdata/types](adscodec/testdata/types/README.md) were recorded from a TwinCAT 3.1.4026 runtime by another project, and from Beckhoff's .NET server. The README there gives source and licence.
+
 ## Interoperability tests
 
 `make interop` uses the published images of ads-interop v0.3.0, pinned by digest in `interop/interop_test.go`. These variables name other ones, for example the `:dev` images that the Makefile of ads-interop builds (target `images`): `ADS_INTEROP_BECKHOFF_DOTNET_IMAGE`, `ADS_INTEROP_ADSLIB_IMAGE`, `ADS_INTEROP_ADS_RS_IMAGE`, `ADS_INTEROP_ADS_CLIENT_IMAGE`, `ADS_INTEROP_ADS_ASYNC_IMAGE`. The tests use the Docker network 10.214.0.0/24.

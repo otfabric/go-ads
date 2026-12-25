@@ -19,9 +19,10 @@ const SymbolGroup uint32 = 0x4020
 // Symbol is a variable of the device.
 type Symbol struct {
 	Name    string // such as "Main.counter"; not case-sensitive for clients
-	Type    string // such as "INT" or "STRING(80)"
+	Type    string // such as "INT" or "STRING(80)", or one of [Server.AddTypes]
 	Comment string
-	// Size in bytes. It may be 0 for the types [adscodec.SizeOf] knows.
+	// Size in bytes. It may be 0 for the types [adscodec.SizeOf] knows and
+	// those of [Server.AddTypes].
 	Size int
 	// Writable lets clients write the symbol, by name and by address.
 	Writable bool
@@ -37,6 +38,9 @@ type table struct {
 	mem     []byte
 	upload  []byte
 	version uint8
+
+	types      *adscodec.Types
+	typeUpload []byte
 }
 
 type entry struct {
@@ -52,7 +56,10 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	fail := func(format string, args ...any) error {
 		return fmt.Errorf("%w %q: %s", ErrSymbol, sym.Name, fmt.Sprintf(format, args...))
 	}
-	size, err := adscodec.SizeOf(sym.Type)
+	t := &s.table
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	size, err := t.types.SizeOf(sym.Type)
 	switch {
 	case sym.Name == "" || strings.ContainsRune(sym.Name, 0):
 		return fail("invalid name")
@@ -68,13 +75,13 @@ func (s *Server) AddSymbol(sym Symbol) error {
 		return fail("%d bytes of data, want %d", len(sym.Data), size)
 	}
 	id, _ := adscodec.DataTypeID(sym.Type)
+	if e, ok := t.types.Lookup(sym.Type); ok && id == 0 && len(e.Dimensions) == 0 {
+		id = e.DataType
+	}
 	if id == 0 {
 		id = 65 // a type without an ID of its own
 	}
 
-	t := &s.table
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	key := strings.ToLower(sym.Name)
 	if _, ok := t.byName[key]; ok {
 		return fail("exists")
@@ -108,7 +115,62 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	return nil
 }
 
-// Value returns a copy of the bytes of a symbol.
+// AddTypes adds entries to the type table, for symbols with structures, arrays
+// and enumerations. Offsets and sizes are the caller's: the server checks only
+// that members are in their type, and that no type contains itself. It may be
+// called while the server runs; a type cannot be changed.
+func (s *Server) AddTypes(types ...adscodec.DataType) error {
+	t := &s.table
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	upload := t.typeUpload
+	for _, e := range types {
+		fail := func(format string, args ...any) error {
+			return fmt.Errorf("%w %q: %s", ErrType, e.Name, fmt.Sprintf(format, args...))
+		}
+		if e.Name == "" || strings.ContainsRune(e.Name, 0) {
+			return fail("invalid name")
+		}
+		for _, m := range e.Members {
+			size := uint64(e.Size)
+			if m.Flags&adscodec.TypeFlagBitValues != 0 {
+				size *= 8
+			}
+			if m.Offset != adscodec.OffsetNone && uint64(m.Offset)+uint64(m.Size) > size {
+				return fail("%s ends after its %d bytes", m.Name, e.Size)
+			}
+		}
+		var err error
+		if upload, err = e.Append(upload); err != nil {
+			return fail("%v", err)
+		}
+	}
+	if len(upload) > s.cfg.limits.FrameData/2 {
+		return fmt.Errorf("%w: the type table is too large for a frame", ErrType)
+	}
+	list, err := adscodec.ParseDataTypes(upload, uint32(len(t.types.List())+len(types)))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrType, err)
+	}
+	names := map[string]bool{}
+	for _, e := range list {
+		key := strings.ToLower(e.Name)
+		if names[key] {
+			return fmt.Errorf("%w %q: exists", ErrType, e.Name)
+		}
+		names[key] = true
+	}
+	all, err := adscodec.NewTypes(list, adscodec.TypeLimits{})
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrType, err)
+	}
+	t.types, t.typeUpload = all, upload
+	t.version++
+	return nil
+}
+
+// Value returns a copy of the bytes of a symbol, or of a part of one, such as
+// "Main.motors[1].speed".
 func (s *Server) Value(name string) ([]byte, error) {
 	e, ok := s.table.find(name)
 	if !ok {
@@ -117,8 +179,8 @@ func (s *Server) Value(name string) ([]byte, error) {
 	return s.table.appendTo(nil, region{e.Offset, e.Size}), nil
 }
 
-// SetValue sets the bytes of a symbol, Writable or not. Subscribed clients get
-// the change with their next cycle.
+// SetValue sets the bytes of a symbol or of a part of one, Writable or not.
+// Subscribed clients get the change with their next cycle.
 func (s *Server) SetValue(name string, data []byte) error {
 	e, ok := s.table.find(name)
 	if !ok {
@@ -136,11 +198,10 @@ func (s *Server) SetValue(name string, data []byte) error {
 func (t *table) find(name string) (entry, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	i, ok := t.byName[strings.ToLower(name)]
-	if !ok {
-		return entry{}, false
+	if i, ok := t.byName[strings.ToLower(name)]; ok {
+		return t.entries[i], true
 	}
-	return t.entries[i], true
+	return t.member(name)
 }
 
 // appendTo appends the bytes of a region, which exists, to b.
@@ -191,7 +252,8 @@ func (t *table) write(offset uint32, data []byte) adscodec.ReturnCode {
 func (t *table) uploadInfo() adscodec.UploadInfo {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return adscodec.UploadInfo{Symbols: uint32(len(t.entries)), SymbolBytes: uint32(len(t.upload))}
+	return adscodec.UploadInfo{Symbols: uint32(len(t.entries)), SymbolBytes: uint32(len(t.upload)),
+		Types: uint32(len(t.types.List())), TypeBytes: uint32(len(t.typeUpload))}
 }
 
 // uploadBytes returns the encoded symbols. They are only ever appended to, so
@@ -200,6 +262,19 @@ func (t *table) uploadBytes() []byte {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.upload
+}
+
+// typeBytes returns the encoded types; they do not change.
+func (t *table) typeBytes() []byte {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.typeUpload
+}
+
+func (t *table) typeByName(name string) (adscodec.DataType, bool) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.types.Lookup(name)
 }
 
 func (t *table) currentVersion() uint8 {

@@ -3,7 +3,7 @@
 ```text
 go-ads/
 ├── ams/                  AMS addresses and header
-├── adscodec/             data of the ADS commands, symbols, notifications, values
+├── adscodec/             data of the ADS commands, symbols, types, notifications, values
 ├── client/               one connection to a router; devices, handles, subscriptions
 ├── server/               one device: symbols, handlers, notifications
 ├── discovery/            UDP: finds devices, adds routes; the responder for both
@@ -32,6 +32,14 @@ A sum command runs its items in order, each through the code of a single request
 
 All writes of clients to symbols go through one function, which checks every symbol that the range touches before it changes a byte.
 
+The type table is built and checked when `AddTypes` is called. A name that is no symbol is looked up as a part of one, so `Main.motor.speed` gets a handle to its bytes inside `Main.motor`, with the access rights of that symbol.
+
+## Types
+
+`adscodec.Types` holds a type table and does not change. `NewTypes` finds types that contain themselves, so no later step can run without end. A conversion counts the values it makes against `TypeLimits.Values`, because a few bytes can describe very many.
+
+The application keeps the table and passes it to each call. The client does not cache one: only the application knows when a program was downloaded.
+
 ## Discovery
 
 A call of `discovery` opens a socket, sends, reads until its time limit and closes the socket. It leaves no goroutine. `Responder.Serve` answers one datagram after the other on the goroutine of its caller, and runs the route handler there too. So a slow handler delays the next answer, and nothing queues up but the datagrams of the operating system.
@@ -40,4 +48,4 @@ A call of `discovery` opens a socket, sends, reads until its time limit and clos
 
 Lengths are checked against the limits before anything is allocated. Requests, answers, notifications, queued samples and subscriptions are counted against one limit for each client or server, `Limits.Memory`, before their buffers are allocated. Samples are decoded one by one from the frame. A client without room for a notification reads over it and counts its samples as lost.
 
-Not counted are fixed parts, such as the queues of answers without data (32 for each connection of a server), and what a call returns to the application, such as a decoded symbol table (bounded by `Limits.Symbols`).
+Not counted are fixed parts, such as the queues of answers without data (32 for each connection of a server), and what a call returns to the application, such as a decoded symbol table (bounded by `Limits.Symbols`) or type table (`Limits.Types`).

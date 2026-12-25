@@ -16,13 +16,9 @@ const maxSymbolEntry = 4096
 // Symbols reads the symbol table of the device. It can be large: the answer
 // has to fit one frame, see [Limits].
 func (d *Device) Symbols(ctx context.Context) ([]adscodec.Symbol, error) {
-	b, err := d.Read(ctx, adscodec.GroupUploadInfo2, 0, adscodec.UploadInfoLen)
+	info, err := d.uploadInfo(ctx)
 	if err != nil {
 		return nil, err
-	}
-	info, err := adscodec.ParseUploadInfo(b)
-	if err != nil {
-		return nil, d.invalid("read symbols", err)
 	}
 	if uint64(info.Symbols) > uint64(d.c.cfg.limits.Symbols) || uint64(info.SymbolBytes) > uint64(d.c.cfg.limits.FrameData) {
 		return nil, fmt.Errorf("read symbols %s: %w: the device has %d symbols in %d bytes", d.addr, ErrLimit, info.Symbols, info.SymbolBytes)
@@ -30,7 +26,7 @@ func (d *Device) Symbols(ctx context.Context) ([]adscodec.Symbol, error) {
 	if info.Symbols == 0 {
 		return nil, nil
 	}
-	b, err = d.Read(ctx, adscodec.GroupSymbolUpload, 0, int(info.SymbolBytes))
+	b, err := d.Read(ctx, adscodec.GroupSymbolUpload, 0, int(info.SymbolBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -39,6 +35,18 @@ func (d *Device) Symbols(ctx context.Context) ([]adscodec.Symbol, error) {
 		return nil, d.invalid("read symbols", err)
 	}
 	return symbols, nil
+}
+
+func (d *Device) uploadInfo(ctx context.Context) (adscodec.UploadInfo, error) {
+	b, err := d.Read(ctx, adscodec.GroupUploadInfo2, 0, adscodec.UploadInfoLen)
+	if err != nil {
+		return adscodec.UploadInfo{}, err
+	}
+	info, err := adscodec.ParseUploadInfo(b)
+	if err != nil {
+		return info, d.invalid("read upload information", err)
+	}
+	return info, nil
 }
 
 // Symbol reads the entry of one symbol. An unknown name gives
@@ -171,7 +179,8 @@ func (h *Handle) Write(ctx context.Context, data []byte) error {
 	return h.d.Write(ctx, adscodec.GroupValueByHandle, h.handle, data)
 }
 
-// ReadValue reads the symbol and converts it with [adscodec.DecodeValue].
+// ReadValue reads the symbol and converts it with [adscodec.DecodeValue]. It
+// takes elementary types and strings; [Handle.ReadTyped] takes the others.
 func (h *Handle) ReadValue(ctx context.Context) (any, error) {
 	if _, err := adscodec.SizeOf(h.symbol.Type); err != nil {
 		return nil, fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, err)
@@ -183,7 +192,8 @@ func (h *Handle) ReadValue(ctx context.Context) (any, error) {
 	return adscodec.DecodeValue(h.symbol.Type, b)
 }
 
-// WriteValue converts v with [adscodec.EncodeValue] and writes it.
+// WriteValue converts v with [adscodec.EncodeValue] and writes it. It takes
+// elementary types and strings; [Handle.WriteTyped] takes the others.
 func (h *Handle) WriteValue(ctx context.Context, v any) error {
 	b, err := adscodec.EncodeValue(h.symbol.Type, v)
 	if err != nil {

@@ -2,10 +2,11 @@
 
 ## Not implemented
 
-- Structures, arrays, enumerations and aliases: they are read and written as bytes. `ReadValue`, `WriteValue` and the server's symbols convert elementary types and strings only.
-- Data type descriptions. The server has none to give, so a client that asks for one before it converts a value cannot use it for that: `ads-client` does ([INTEROPERABILITY.md](INTEROPERABILITY.md)).
+- Conversion to and from Go structs: `ReadTyped` gives `map[string]any` and `[]any`.
+- The methods, attributes and GUIDs of a type.
+- Dates and times as `time.Time`: they are the number the device keeps.
 - The sum commands 0xF083 to 0xF086: reads with the length of each item, and notifications. The server refuses them with 0x701, which stops the sum read of the ads crate (0xF083). The published sources contradict each other or the devices about them, see [docs/STANDARDS.md](docs/STANDARDS.md#sum-commands).
-- Paths into structures and arrays, such as `Main.st.x`, in the server. The client sends a name as it is, so a device may accept them.
+- Parts of a symbol that are bits, by name, in the server.
 - Reconnection. A client ends with its connection.
 - Removing a route over UDP, and route requests with an encrypted password ([docs/STANDARDS.md](docs/STANDARDS.md#discovery-and-routes)). Over ADS, `client.Device.RemoveRoute` removes a route.
 - An AMS router, remote method calls, file access, ADS over MQTT and Secure ADS. See [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -14,6 +15,10 @@
 
 - An AMS router keeps one connection for each IP address. A client on a machine that already runs an AMS router, such as TwinCAT, can break that router's connection to the device.
 - The symbol table has to fit one frame: `client.Limits.FrameData`, 16 MiB by default.
+- `WriteTyped` writes the whole symbol. If you read a structure, change a member and write it back, you also write back the other members, which the PLC may have changed in between. To change one member, write that: `Main.motor.speed`.
+- `WriteTyped` refuses what it could damage: pointers and references, unions, function blocks, types without a description, and structures with bytes that no member explains. Write their members one by one.
+- A type table is that of the PLC program when it was read. After an online change or a download, read it again before you write. The client checks the size of a symbol against the table, which does not find members that moved within the same size.
+- The order of members and the bytes between them come from the device, not from alignment rules here.
 - Names and `STRING` values are converted as Latin-1. The code page a device reports is not used.
 - The server sends the first sample of a subscription 20 ms after it wrote the answer, or one cycle if that is shorter. AdsLib drops a sample that comes before it has stored the handle, and ADS has no message that says when a client is ready. So the pause makes a lost first sample unlikely, but a client or network that stalls for longer can still lose it. With notifications on change, such a client sees the value when it changes next; one that must not miss it reads the symbol after it subscribed.
 - The server refuses a subscription whose sample does not fit one frame: `server.Limits.FrameData` less 28 bytes.
@@ -33,6 +38,7 @@
 ## Verification
 
 - No test ran against a TwinCAT runtime or a Beckhoff device.
+- Types were tested with those of the ads-interop fixture, one structure, one array, one enumeration and one alias, and with a table that another project recorded from TwinCAT 3.1.4026. Unions, bit members, nested structures and arrays with several dimensions were not read from another implementation.
 - The route table over ADS (`Routes`, `AddRoute`, `RemoveRoute` of `client.Device`) was tested only against handlers written here. Its layout comes from two open-source implementations.
 - Adding a route over UDP was tested against a server that checks the user but keeps no route. That shows that the messages are right, not that a TwinCAT device installs the route.
 - Search was tested on loopback, not with a broadcast on a network.

@@ -33,6 +33,8 @@ The reason comes with the first two:
 | `client.ErrOverflow` | its queue was full, with `FailOnOverflow` |
 | `client.ErrHandler` | its handler panicked or called `runtime.Goexit` |
 
+`ReadTyped` and `WriteTyped` also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched.
+
 ## Discovery
 
 The errors of package `discovery` have the same meaning as those of the client with the same name: `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrInvalidAnswer`, `ErrLimit`. They are values of their own.
@@ -52,6 +54,7 @@ A route handler answers with the `adscodec.ReturnCode` that its error wraps, and
 |---|---|
 | `server.ErrClosed` | `Serve` or `ListenAndServe` ended because of `Close`, or was called after it |
 | `server.ErrSymbol` | A symbol cannot be added, does not exist, or has another size |
+| `server.ErrType` | A type cannot be added; none of the call was |
 
 A `Handler` that returns an `adscodec.ReturnCode`, wrapped or not, sends it to the client. Any other error becomes `adscodec.CodeDeviceError`: its text stays in the server.
 
@@ -60,8 +63,9 @@ A `Handler` that returns an `adscodec.ReturnCode`, wrapped or not, sends it to t
 | Error | Returned when |
 |---|---|
 | `adscodec.ErrMalformed` | The data does not have the layout it should have |
-| `adscodec.ErrUnsupportedType` | The type is not an elementary type or string |
-| `adscodec.ErrValue` | The value does not fit the type |
+| `adscodec.ErrUnsupportedType` | The type cannot be converted: it is not described, or `Types.Encode` cannot write it safely |
+| `adscodec.ErrValue` | The value does not fit the type, or a member or an element is missing |
+| `adscodec.ErrTypeLimit` | Types nest too deeply, or a value has too many parts; `Device.Types` returns it with `client.ErrLimit` |
 | `ams.ErrInvalidAddress` | The text is not a canonical AMS NetID or `<NetID>:<port>` address |
 | `ams.ErrShortHeader` | Fewer than `ams.HeaderLen` bytes were given |
 

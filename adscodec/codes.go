@@ -34,8 +34,9 @@ const (
 	GroupInfoByNameEx  uint32 = 0xF009 // ReadWrite: name to [Symbol]
 	GroupSymbolUpload  uint32 = 0xF00B // Read: every [Symbol]
 	GroupUploadInfo    uint32 = 0xF00C // Read: the first 8 bytes of [UploadInfo]
-	GroupTypeUpload    uint32 = 0xF00E // Read: every data type
+	GroupTypeUpload    uint32 = 0xF00E // Read: every [DataType]
 	GroupUploadInfo2   uint32 = 0xF00F // Read: [UploadInfo]
+	GroupTypeByName    uint32 = 0xF011 // ReadWrite: name to [DataType]
 )
 
 // State is the ADS state of a device.

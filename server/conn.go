@@ -347,7 +347,7 @@ func (c *conn) readOwn(r adscodec.ReadRequest) (outcome, bool) {
 	case adscodec.GroupSymbolUpload:
 		return bytesOutcome(t.uploadBytes()), true
 	case adscodec.GroupTypeUpload:
-		return bytesOutcome(nil), true // no type but the elementary ones
+		return bytesOutcome(t.typeBytes()), true
 	}
 	return outcome{}, false
 }
@@ -421,6 +421,13 @@ func (c *conn) readWriteRequest(h ams.Header, r adscodec.ReadWriteRequest) bool 
 // them changes a symbol. It returns false for any other group.
 func (c *conn) readWriteOwn(r adscodec.ReadWriteRequest) (outcome, bool) {
 	switch r.Group {
+	case adscodec.GroupTypeByName:
+		e, ok := c.s.table.typeByName(decodeName(r.Data))
+		if !ok {
+			return failed(adscodec.CodeSymbolNotFound), true
+		}
+		b, _ := e.Append(nil) // AddTypes has checked it
+		return bytesOutcome(b), true
 	case adscodec.GroupHandleByName, adscodec.GroupValueByName, adscodec.GroupInfoByName, adscodec.GroupInfoByNameEx:
 	default:
 		return outcome{}, false

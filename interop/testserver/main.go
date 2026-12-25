@@ -68,8 +68,11 @@ func run() error {
 		return err
 	}
 	s.SetState(adscodec.DeviceState{ADS: adscodec.State(f.ADSState), Device: f.DeviceState})
+	if err := s.AddTypes(f.DataTypes...); err != nil {
+		return err
+	}
 	for _, sym := range f.Symbols {
-		data, err := sym.Data()
+		data, err := f.Data(sym)
 		if err != nil {
 			return err
 		}

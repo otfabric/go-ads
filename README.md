@@ -7,7 +7,7 @@ A Go implementation of ADS (Automation Device Specification) and AMS, the protoc
 
 **Status: v0, the API may change.** The client and the server work over TCP. They are tested against five other implementations, Beckhoff's own among them, but not against a TwinCAT runtime or a real device: see [INTEROPERABILITY.md](INTEROPERABILITY.md). [LIMITATIONS.md](LIMITATIONS.md) lists what is missing.
 
-- `client`: device information and state, reads and writes by address or symbol name, several of them in one command, symbol table, notifications, the route table
+- `client`: device information and state, reads and writes by address or symbol name, several of them in one command, symbol table, structures and arrays, notifications, the route table
 - `discovery`: finds devices over UDP and adds routes to them
 - `server`: a device with symbols, handlers for index groups, notifications, and an allow list of clients
 - `adscodec` and `ams`: the wire format, without I/O
@@ -33,6 +33,9 @@ defer c.Close()
 
 plc := c.Device(ams.Addr{NetID: netID, Port: 851})
 v, err := plc.ReadValue(ctx, "Main.counter")
+
+types, err := plc.Types(ctx) // describes structures, arrays and enumerations
+motor, err := plc.ReadTyped(ctx, types, "Main.motor") // map[string]any
 ```
 
 [e2e/example_test.go](e2e/example_test.go) is a complete program with a server, a client and a notification.

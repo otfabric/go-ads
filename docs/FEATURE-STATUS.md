@@ -15,7 +15,12 @@ Levels: **tested** (in this repository), **independently verified** (against an 
 | Sum read (0xF080) | independently verified; with a failing item against recorded answers of devices only | independently verified, with a failing item too |
 | Sum write (0xF081), sum read-write (0xF082) | independently verified, with a failing item too | independently verified, with a failing item too |
 | Other sum commands (0xF083 to 0xF086) | not implemented | not implemented |
-| Structures, arrays | not implemented | not implemented |
+| Type table (0xF00E) | independently verified; a table recorded from TwinCAT 3.1.4026 too | independently verified |
+| One type by name (0xF011) | not used | tested |
+| Reading structures, arrays, enumerations and aliases | independently verified, types of the fixture | independently verified, same |
+| Writing them | independently verified, types of the fixture | tested |
+| Reading unions, bit members, nested arrays, subranges and addresses | tested, with recorded types | n/a |
+| Parts of a symbol by name, such as `Main.motor.speed` | independently verified: the device finds them | independently verified |
 | Reconnection | not implemented | n/a |
 | Identification (UDP) | independently verified | independently verified |
 | Search by broadcast (UDP) | tested on loopback | n/a |
