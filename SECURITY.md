@@ -22,4 +22,11 @@ What the server does about it:
 - A symbol is read-only unless it was added as `Writable`, by whichever command a client tries to write it, sum commands included. Index groups and WriteControl need a handler.
 - `WithEvents` reports connections and changes, without their data.
 
-Bytes from the network are untrusted input. Lengths are checked against limits before memory is allocated, wrong framing ends the connection, and every decoder and the request path of the server have a fuzz target. The limits of connections, handlers and memory are for the whole client or server; a client with a route can still use them up.
+Discovery and routes over UDP (package `discovery`):
+
+- A request for a route carries the user name and password of the device in clear. `AddRoute` sends nothing without `InsecureSendPasswordInClear`, whatever the password is. It never sends to a broadcast, multicast or network address, and sends one datagram only.
+- `Route` and `RouteRequest` do not show the password when they are formatted, logged or encoded as JSON.
+- An answer proves nothing about its sender. A random invoke ID only keeps out those who have not seen the request.
+- `Responder` listens on loopback unless it gets another address, and refuses every route without a handler. Its answers can be larger than a request, so do not offer it to an untrusted network.
+
+Bytes from the network are untrusted input. Lengths are checked against limits before memory is allocated, wrong framing ends the connection, and every decoder, the request path of the server and the responder have a fuzz target. The limits of connections, handlers and memory are for the whole client or server; a client with a route can still use them up.

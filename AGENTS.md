@@ -2,7 +2,7 @@
 
 ## What this is
 
-A pure Go implementation of ADS/AMS, the protocol of Beckhoff TwinCAT devices. Packages: `ams` and `adscodec` (wire format), `client`, `server`. Profile: **protocol-library**.
+A pure Go implementation of ADS/AMS, the protocol of Beckhoff TwinCAT devices. Packages: `ams` and `adscodec` (wire format), `client`, `server`, `discovery`. Profile: **protocol-library**.
 
 ## Organisation standards
 
@@ -35,7 +35,7 @@ This repository follows **otfabric/engineering policy 1.11**, profile **protocol
 | When you change… | Run |
 |---|---|
 | anything | `make check` |
-| a decoder, or the request path of the server | `make fuzz` |
+| a decoder, the request path of the server or the responder | `make fuzz` |
 | anything on the wire | `make interop` (Docker) |
 | packages | update `coverpkg` in `.github/workflows/ci.yml` (`make coverpkg-check`) |
 

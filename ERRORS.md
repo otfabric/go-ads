@@ -33,6 +33,19 @@ The reason comes with the first two:
 | `client.ErrOverflow` | its queue was full, with `FailOnOverflow` |
 | `client.ErrHandler` | its handler panicked or called `runtime.Goexit` |
 
+## Discovery
+
+The errors of package `discovery` have the same meaning as those of the client with the same name: `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrInvalidAnswer`, `ErrLimit`. They are values of their own.
+
+| Error | Returned when |
+|---|---|
+| `discovery.ErrPasswordInClear` | `AddRoute` was called without `InsecureSendPasswordInClear`; comes with `ErrNotSent` |
+| `discovery.ErrInvalidAnswer` | The answer cannot be decoded; comes with `ErrOutcomeUnknown`. For `AddRoute`, read the text: it may point to a wrong password |
+| `discovery.ErrClosed` | `Serve` or `ListenAndServe` ended because of `Close`, or was called after it |
+| an `adscodec.ReturnCode` | The device refused the route: 0x704 is a wrong user name or password |
+
+A route handler answers with the `adscodec.ReturnCode` that its error wraps, and with `adscodec.CodeDeviceError` for any other error or a panic.
+
 ## Server
 
 | Error | Returned when |

@@ -17,4 +17,8 @@ Levels: **tested** (in this repository), **independently verified** (against an 
 | Other sum commands (0xF083 to 0xF086) | not implemented | not implemented |
 | Structures, arrays | not implemented | not implemented |
 | Reconnection | not implemented | n/a |
-| Discovery, ADS over MQTT, Secure ADS | not implemented | not implemented |
+| Identification (UDP) | independently verified | independently verified |
+| Search by broadcast (UDP) | tested on loopback | n/a |
+| Adding a route with a password (UDP) | independently verified, refusal too | independently verified, refusal too |
+| Route table over ADS: list, add, remove | tested | with handlers of the application only |
+| ADS over MQTT, Secure ADS | not implemented | not implemented |

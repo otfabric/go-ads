@@ -2,7 +2,7 @@
 
 `make interop` tests this module against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop).
 
-**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.2.1, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
+**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.3.0, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
 
 | Implementation | Version |
 |---|---|
@@ -34,6 +34,19 @@ No TwinCAT runtime and no Beckhoff device was tested.
 | Sum read | Beckhoff .NET | It has no sum commands: `CodeServiceNotSupported` |
 
 The server of ads-rs is the device that the tests of that crate run against.
+
+## Discovery and routes over UDP
+
+These tests show that the messages agree, not that a TwinCAT device installs a route: the server of ads-rs builds its answers with the message type of that crate, checks the user and keeps no route.
+
+| Our side | Other side | Identify | Add a route | Wrong password |
+|---|---|---|---|---|
+| `discovery.Identify`, `AddRoute` | server of ads-rs | Works | Works | `CodeInvalidAccess` |
+| `discovery.Responder` | AdsLib | Works: the NetID, which is all it reads | Works | Refused with 0x704 |
+| | ads (Rust) | Works | Works | Refused with 0x704 |
+| | ads-async | Works | Works | It does not understand the answer and reports a timeout, see [LIMITATIONS.md](LIMITATIONS.md) |
+
+The route table over ADS was not tested against another implementation.
 
 ## Other clients against our server
 
