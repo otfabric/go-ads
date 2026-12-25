@@ -488,3 +488,80 @@ func TestElementaryTypes(t *testing.T) {
 		}
 	})
 }
+
+// The device refuses to release a handle because the program changed. That does
+// not change the result of the operation before it, and the types are stale.
+func TestReleaseFindsChange(t *testing.T) {
+	busy := func(name string) func(p *program) {
+		return func(p *program) { p.broken = map[string]adscodec.ReturnCode{name: adscodec.CodeBusy} }
+	}
+	for name, c := range map[string]struct {
+		stuck   string // the handle that is not released
+		prepare func(p *program)
+		do      func(t *testing.T, dev *Device, types *Types) error
+		err     error
+		written int
+	}{
+		"read": {"x", nil, func(t *testing.T, dev *Device, types *Types) error {
+			v, err := dev.ReadTyped(t.Context(), types, "x")
+			if err == nil && !reflect.DeepEqual(v, map[string]any{"a": int64(1), "b": int64(2)}) {
+				t.Error(v)
+			}
+			return err
+		}, nil, 0},
+		"write": {"x", nil, func(t *testing.T, dev *Device, types *Types) error {
+			return dev.WriteTyped(t.Context(), types, "x", motor)
+		}, nil, 1},
+		"failed read": {"x", busy("x"), func(t *testing.T, dev *Device, types *Types) error {
+			_, err := dev.ReadTyped(t.Context(), types, "x")
+			return err
+		}, adscodec.CodeBusy, 0},
+		"failed conversion": {"x", nil, func(t *testing.T, dev *Device, types *Types) error {
+			return dev.WriteTyped(t.Context(), types, "x", 1)
+		}, adscodec.ErrValue, 0},
+		"opening, another size": {"x", func(p *program) { p.entry.Size = 6 }, func(t *testing.T, dev *Device, types *Types) error {
+			_, err := dev.OpenTyped(t.Context(), types, "x")
+			return err
+		}, adscodec.ErrUnsupportedType, 0},
+		"opening, no entry": {"x", func(p *program) {
+			at := p.asked + 9 // after the check and the request for the handle
+			p.fail = func(n int) bool { return n == at }
+		}, func(t *testing.T, dev *Device, types *Types) error {
+			_, err := dev.OpenTyped(t.Context(), types, "x")
+			return err
+		}, adscodec.CodeBusy, 0},
+		"opening, the check after it": {"x", func(p *program) {
+			at := p.asked + 10
+			p.fail = func(n int) bool { return n == at }
+		}, func(t *testing.T, dev *Device, types *Types) error {
+			_, err := dev.OpenTyped(t.Context(), types, "x")
+			return err
+		}, adscodec.CodeBusy, 0},
+		"the counter": {onlineChanges, busy(onlineChanges), func(t *testing.T, dev *Device, types *Types) error { return types.Check(t.Context()) }, adscodec.CodeBusy, 0},
+	} {
+		run(t, nil, func(t *testing.T, cl *Client, d *device) {
+			p := newProgram(t)
+			go p.run(t, d, nil)
+			dev := cl.Device(plcAddr)
+			types, err := dev.Types(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.prepare != nil {
+				c.prepare(p)
+			}
+			p.stuck = map[string]adscodec.ReturnCode{c.stuck: adscodec.CodeSymbolVersionInvalid}
+			if err := c.do(t, dev, types); !errors.Is(err, c.err) {
+				t.Errorf("%s: %v", name, err)
+			}
+			p.stuck, p.broken, p.fail, p.entry.Size = nil, nil, nil, 4
+			asked := p.asked
+			if err := dev.WriteTyped(t.Context(), types, "x", motor); !errors.Is(err, ErrStaleTypes) || !errors.Is(err, ErrNotSent) || p.asked != asked || len(p.written) != c.written {
+				t.Errorf("%s: then %v, %d requests, wrote %x", name, err, p.asked-asked, p.written)
+			}
+			if n := cl.Stats().Handles; n != 0 {
+				t.Errorf("%s: %d handles", name, n)
+			}
+		})
+	}
+}

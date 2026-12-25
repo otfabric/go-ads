@@ -256,10 +256,17 @@ func TestReleaseRefusedBeforeWrite(t *testing.T) {
 			if len(p.written) != 0 {
 				t.Errorf("%s: wrote %x", name, p.written)
 			}
-			// An error of the read before it is the one that is returned.
+			// An error of the read before it comes first, and that the program
+			// changed is not lost.
 			p.broken = map[string]adscodec.ReturnCode{name: adscodec.CodeBusy}
 			_, err = dev.Revision(t.Context())
-			if want(t, err, adscodec.CodeBusy); errors.Is(err, adscodec.CodeSymbolVersionInvalid) {
+			want(t, err, adscodec.CodeBusy, adscodec.CodeSymbolVersionInvalid)
+			if code, _ := errors.AsType[adscodec.ReturnCode](err); code != adscodec.CodeBusy {
+				t.Error(err)
+			}
+			p.stuck[name] = adscodec.CodeInvalidAccess
+			_, err = dev.Revision(t.Context())
+			if want(t, err, adscodec.CodeBusy); errors.Is(err, adscodec.CodeInvalidAccess) {
 				t.Error(err)
 			}
 			if n := cl.Stats().Handles; n != 0 {

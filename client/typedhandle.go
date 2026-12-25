@@ -41,7 +41,7 @@ func (d *Device) OpenTyped(ctx context.Context, types *Types, name string) (*Typ
 		return nil, err
 	}
 	if err := t.Check(ctx); err != nil {
-		t.h.release(ctx)
+		t.release(ctx)
 		return nil, fmt.Errorf("symbol %q: after it was opened: %w", name, err)
 	}
 	return t, nil
@@ -61,15 +61,22 @@ func (d *Device) openTyped(ctx context.Context, types *Types, name string) (*Typ
 
 // bind opens a symbol right after the revision of types was read or checked.
 func (d *Device) bind(ctx context.Context, types *Types, name string) (*TypedHandle, error) {
-	h, err := d.Open(ctx, name)
+	h, err := d.getHandle(ctx, name) // first, as [Device.Open] does
 	if err != nil {
 		return nil, types.seen(err)
 	}
-	if err := types.describes(h.symbol); err != nil {
-		h.release(ctx)
+	t := &TypedHandle{h: h, types: types}
+	if h.symbol, err = d.Symbol(ctx, name); err != nil {
+		h.symbol.Name = name
+		err = types.seen(err)
+	} else {
+		err = types.describes(h.symbol)
+	}
+	if err != nil {
+		t.release(ctx)
 		return nil, err
 	}
-	return &TypedHandle{h: h, types: types}, nil
+	return t, nil
 }
 
 // Symbol returns the entry of the symbol, as it was when it was opened.
@@ -162,3 +169,12 @@ func (t *TypedHandle) Write(ctx context.Context, v any) error {
 // Close releases the handle; see [Handle.Close]. The types stay of use for
 // other symbols.
 func (t *TypedHandle) Close(ctx context.Context) error { return t.types.seen(t.h.Close(ctx)) }
+
+// release closes the handle even when ctx ended. Its error does not change the
+// result of the operation before it. It can say that the program changed, and
+// Close remembers that.
+func (t *TypedHandle) release(ctx context.Context) {
+	if err := t.Close(context.WithoutCancel(ctx)); err != nil {
+		t.h.d.c.logRelease(err)
+	}
+}

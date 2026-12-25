@@ -176,8 +176,7 @@ func (t *Types) seen(err error) error {
 // stale adds ErrStaleTypes to an error that says that the program changed: the
 // symbol version did, or the device answered with CodeSymbolVersionInvalid.
 func stale(err error) error {
-	code, _ := errors.AsType[adscodec.ReturnCode](err)
-	if (code == adscodec.CodeSymbolVersionInvalid || errors.Is(err, ErrProgramChanged)) && !errors.Is(err, ErrStaleTypes) {
+	if (errors.Is(err, adscodec.CodeSymbolVersionInvalid) || errors.Is(err, ErrProgramChanged)) && !errors.Is(err, ErrStaleTypes) {
 		return fmt.Errorf("%w: %w", ErrStaleTypes, err)
 	}
 	return err
@@ -248,7 +247,7 @@ func (d *Device) ReadTyped(ctx context.Context, types *Types, name string) (any,
 	if err != nil {
 		return nil, err
 	}
-	defer t.h.release(ctx)
+	defer t.release(ctx)
 	return t.Read(ctx)
 }
 
@@ -261,7 +260,7 @@ func (d *Device) WriteTyped(ctx context.Context, types *Types, name string, v an
 	if err != nil {
 		return &notWritten{name, "open the symbol", err}
 	}
-	defer t.h.release(ctx)
+	defer t.release(ctx)
 	return t.Write(ctx, v)
 }
 
@@ -273,7 +272,7 @@ func (d *Device) ReadValue(ctx context.Context, name string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer t.h.release(ctx)
+	defer t.release(ctx)
 	return t.Read(ctx)
 }
 
@@ -284,7 +283,7 @@ func (d *Device) WriteValue(ctx context.Context, name string, v any) error {
 	if err != nil {
 		return &notWritten{name, "open the symbol", err}
 	}
-	defer t.h.release(ctx)
+	defer t.release(ctx)
 	return t.Write(ctx, v)
 }
 

@@ -4,7 +4,6 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.7.0
 
-**Status:** draft
 **Date:** 2026-12-25
 **Previous release:** v0.6.0
 
@@ -45,7 +44,7 @@ Values are read and written only together with the types and the revision of the
 
 ### Changed
 
-- When the device answers 0x711, symbol version invalid, at any point of typed access, the error matches `client.ErrStaleTypes` too, besides the return code. For a write that was sent, it does not match `client.ErrNotSent`.
+- When the device answers 0x711, symbol version invalid, at any point of typed access, the error matches `client.ErrStaleTypes` too, besides the return code. When it refuses to release a handle that way after a read or a write that succeeded, the result stays, and the types are stale from then on. For a write that was sent, it does not match `client.ErrNotSent`.
 - Typed access sends more requests. A check takes up to eight. `OpenTyped` makes two, each `Read` and `Write` one, and one access with a `Device` two.
 
 Access to bytes, with `Handle`, the sum commands and index groups, is unchanged. So is the wire format.
