@@ -32,13 +32,13 @@ const subnet = "10.214.0."
 
 var clients = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client"}
 
-// The images of ads-interop v0.3.0, from the manifest.json of its release.
+// The images of ads-interop v0.4.0, from the manifest.json of its release.
 var images = map[string]string{
-	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:913f85e36896e7d221c0adb4059b8f5455677791d0cd876e4dd083ee08b7d730",
-	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:8ef2ea01b15173a35b4f92ab082aa03e09a00b12195070b3c418e154d3b5dd32",
-	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:4b1302bb93d030e49be38943a7e8a433a1711f46df25ed03aabcafecf3b89395",
-	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:daf192e53cbce63aa2795172c6313bdb84ea70f18d9120a360ed3af10b9dfb46",
-	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:c4441ab5c5356b56d5f620057fd22455b7b212798bd96b138cbceaa02fcbe155",
+	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:6b8b25ffb129f680fdfb12606314846bedec813f66c90fe08f4a7723d48fd1d7",
+	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:1cfd76cfd9964dd9b14f667a8c8ca9ad7d6f96a743c1dc84e2b39299eed36c5b",
+	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:f72faec621a8a725ebd1643708a2f9d6cf9044edcdadead6cebb3df8279c4aaa",
+	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:e2ff107db36872682dcb40277c69b383260945542cf3b561228964f03d9ac16a",
+	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:4c62d66409c10be6a9baab89562c8a0773d1720daab66d15b7bb3aac820ec7d3",
 }
 
 // image returns the image of an adapter: the pinned one, unless
@@ -583,12 +583,14 @@ func testMethods(t *testing.T, net string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := func(fn func(m Method, c Call)) {
+	// calls runs fn for each call as a subtest, and returns how many there are.
+	calls := func(t *testing.T, fn func(t *testing.T, m Method, c Call)) int {
+		t.Helper()
 		n := 0
 		for _, typ := range f.Types {
 			for _, m := range typ.Methods {
 				for _, c := range m.Calls {
-					fn(m, c)
+					t.Run(m.Name, func(t *testing.T) { fn(t, m, c) })
 					n++
 				}
 			}
@@ -596,6 +598,7 @@ func testMethods(t *testing.T, net string) {
 		if n < 5 {
 			t.Errorf("the fixture has %d calls", n)
 		}
+		return n
 	}
 	block := f.Symbols[0].Name
 	t.Run("client", func(t *testing.T) {
@@ -621,11 +624,10 @@ func testMethods(t *testing.T, net string) {
 			t.Error(err)
 		}
 		allow := client.AllowUndetectedOnlineChange()
-		calls(func(m Method, call Call) {
+		calls(t, func(t *testing.T, m Method, call Call) {
 			h, err := d.OpenMethod(ctx, types, block, strings.ToUpper(m.Name), allow)
 			if err != nil {
-				t.Errorf("%s: %v", m.Name, err)
-				return
+				t.Fatal(err)
 			}
 			got, err := h.Call(ctx, call.Arguments)
 			if want := (client.MethodResult{Return: call.ReturnValue, Outputs: call.Outputs}); err != nil || !reflect.DeepEqual(got, want) {
@@ -664,7 +666,7 @@ func testMethods(t *testing.T, net string) {
 					}
 					return a
 				}
-				calls(func(m Method, call Call) {
+				n := calls(t, func(t *testing.T, m Method, call Call) {
 					a := run(m.Name, call.ArgumentsJSON)
 					var got, want any
 					_ = json.Unmarshal(a.Result, &got)
@@ -678,6 +680,11 @@ func testMethods(t *testing.T, net string) {
 				if a := run("Mixed", `{"a":false,"b":1.5,"c":-2}`); a.OK || a.Error.ADSError == nil || *a.Error.ADSError != int(adscodec.CodeInvalidData) {
 					t.Errorf("other arguments: %s, %+v", a.Result, a.Error)
 				}
+				// One event for each call: every client sent it once.
+				eventually(t, fmt.Sprintf("the server ran %d calls and refused one", n), func() bool {
+					log := docker(t, "logs", id)
+					return strings.Count(log, "Kind:ChangeDone") == n && strings.Count(log, "Kind:ChangeRefused") == 1
+				})
 			})
 		}
 	})

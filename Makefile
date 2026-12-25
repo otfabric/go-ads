@@ -57,7 +57,7 @@ e2e: ## Client against server on loopback TCP (part of make test)
 # may name; see TESTING.md.
 interop: ## Interoperability tests (Docker)
 	@go vet -tags interop ./interop/...
-	@INTEROP_REQUIRED=1 go test -tags interop -count=1 -timeout 5m ./interop
+	@INTEROP_REQUIRED=1 go test -v -tags interop -count=1 -timeout 5m ./interop
 
 coverage: ## Coverage profile over COVER_PKGS
 	@go test -count=1 -race -covermode=atomic -coverpkg=$(COVER_PKGS) -coverprofile=coverage.out $(TEST_PKGS)

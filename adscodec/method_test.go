@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"math"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,29 +16,44 @@ func param(name, typ string, id, size, flags uint32) Parameter {
 	return Parameter{Name: name, Type: typ, DataType: id, Size: size, Flags: flags}
 }
 
-// The bytes of inputs and results are those that two independent
-// implementations agree on: fixture "methods" of ads-interop.
+// golden returns the inputs and the result of each method, as an independent
+// encoder gives them; see testdata/methods.
+func golden(t *testing.T) map[string][2][]byte {
+	t.Helper()
+	b, err := os.ReadFile("testdata/methods/ads-interop_v0.4.0_calls.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][2][]byte{}
+	for line := range strings.Lines(string(b)) {
+		f := strings.Fields(strings.ReplaceAll(line, "-", ""))
+		f = append(f, "", "") // methods without inputs or a result
+		out[f[1]] = [2][]byte{unhex(t, f[2]), unhex(t, f[3])}
+	}
+	return out
+}
+
 func TestMethodCodec(t *testing.T) {
 	types := recorded(t, methods, 11)
 	sample := func(flag bool, count int64, ratio float64) map[string]any {
 		return map[string]any{"flag": flag, "count": count, "ratio": ratio}
 	}
-	for name, c := range map[string]struct {
+	calls := map[string]struct {
 		in       map[string]any
 		returned any
 		out      map[string]any
-		input    string
-		result   string
 	}{
-		"Mixed": {map[string]any{"a": true, "b": 1.5, "c": int64(-2)}, int64(4660), map[string]any{"o1": true, "o2": -2.5},
-			"01 000000000000f83f feff", "3412 01 00000000000004c0"},
-		"Interleaved": {map[string]any{"x": int64(9), "y": uint64(4000000000)}, true, map[string]any{"total": int64(305419896), "part": int64(-3)},
-			"0900 00286bee", "01 78563412 fd"},
-		"Text": {map[string]any{"s": "Gr\u00fc\u00dfe", "n": int64(5)}, "xyz", map[string]any{}, "4772fcdf65000000 0500", "78797a000000"},
-		"Structure": {map[string]any{"n": uint64(7), "s": sample(true, 77, -0.25)}, sample(false, -77, 0.5), map[string]any{"ok": true},
-			"07 010000004d000000000000000000d0bf", "00000000b3ffffff000000000000e03f 01"},
-		"Nothing": {map[string]any{}, nil, map[string]any{}, "", ""},
-	} {
+		"Mixed":       {map[string]any{"a": true, "b": 1.5, "c": int64(-2)}, int64(4660), map[string]any{"o1": true, "o2": -2.5}},
+		"Interleaved": {map[string]any{"x": int64(9), "y": uint64(4000000000)}, true, map[string]any{"total": int64(305419896), "part": int64(-3)}},
+		"Text":        {map[string]any{"s": "Gr\u00fc\u00dfe", "n": int64(5)}, "xyz", map[string]any{}},
+		"Structure":   {map[string]any{"n": uint64(7), "s": sample(true, 77, -0.25)}, sample(false, -77, 0.5), map[string]any{"ok": true}},
+		"Nothing":     {map[string]any{}, nil, map[string]any{}},
+	}
+	want := golden(t)
+	if len(want) != len(calls) {
+		t.Fatalf("%d calls, but %d in testdata", len(calls), len(want))
+	}
+	for name, c := range calls {
 		m, err := types.Method("fb_calls", strings.ToLower(name))
 		if err != nil || m.Name != name {
 			t.Errorf("%s: %+v, %v", name, m, err)
@@ -48,7 +64,7 @@ func TestMethodCodec(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		input, result := unhex(t, c.input), unhex(t, c.result)
+		input, result := want[name][0], want[name][1]
 		if codec.InputSize() != len(input) || codec.ResultSize() != len(result) || codec.Method().Name != name {
 			t.Errorf("%s: %d and %d bytes", name, codec.InputSize(), codec.ResultSize())
 		}
