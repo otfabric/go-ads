@@ -105,3 +105,88 @@ func TestSlotsOfSlowClient(t *testing.T) {
 		}
 	})
 }
+
+// The same for handlers that pass their time limit: the answer that says so
+// keeps the slot, also when the handler ends while it waits.
+func TestSlotsAfterTimeout(t *testing.T) {
+	const slots, limit = 4, 100 * time.Millisecond
+	for name, wait := range map[string]func(context.Context){
+		"ends when cancelled": func(ctx context.Context) { <-ctx.Done() },
+		"ends later":          func(context.Context) { time.Sleep(3 * limit) },
+		"ends at the limit":   func(context.Context) { time.Sleep(limit) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			run(t, []server.Option{server.WithLimits(server.Limits{Handlers: slots}), server.WithHandlerTimeout(limit)}, func(t *testing.T, b *bench) {
+				var calls atomic.Int32
+				_ = b.HandleRead(1, func(ctx context.Context, _ server.Request) ([]byte, error) {
+					calls.Add(1)
+					wait(ctx)
+					return []byte{1}, nil
+				})
+				r := rawDial(t, b)
+				go func() {
+					for r.send(adscodec.CmdRead, 4, rd(1, 0, 1).Append(nil)) == nil {
+						time.Sleep(limit) // slow enough that a slot could be free again
+					}
+				}()
+				time.Sleep(5 * time.Second)
+				if n, s := calls.Load(), b.Stats(); n != slots+1 || s.Handlers != slots {
+					t.Errorf("%d calls of the handler, %+v", n, s)
+				}
+				time.Sleep(10 * time.Second) // the frame timeout ends the connection
+				if s := b.Stats(); s.Handlers != 0 || s.Connections != 0 || s.Memory != 0 {
+					t.Errorf("not released: %+v", s)
+				}
+			})
+		})
+	}
+}
+
+// A client that reads gets the slot back when both the answer has gone out and
+// the handler has ended.
+func TestSlotOfLateHandler(t *testing.T) {
+	run(t, []server.Option{server.WithLimits(server.Limits{Handlers: 1}), server.WithHandlerTimeout(time.Second)}, func(t *testing.T, b *bench) {
+		_ = b.HandleRead(1, func(context.Context, server.Request) ([]byte, error) {
+			time.Sleep(2 * time.Second)
+			return []byte{1}, nil
+		})
+		r := rawDial(t, b)
+		for _, want := range []adscodec.ReturnCode{adscodec.CodeDeviceTimeout, adscodec.CodeBusy} {
+			if err := r.send(adscodec.CmdRead, 4, rd(1, 0, 1).Append(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if c := r.code(); c != want {
+				t.Errorf("%v, want %v", c, want)
+			}
+		}
+		time.Sleep(1500 * time.Millisecond)
+		if s := b.Stats(); s.Handlers != 0 || s.HandlersLate != 1 {
+			t.Errorf("%+v", s)
+		}
+	})
+}
+
+// A handler is cancelled at its time limit, also when the queue of answers is
+// full.
+func TestCancelWithFullQueue(t *testing.T) {
+	const limit = time.Second
+	run(t, []server.Option{server.WithHandlerTimeout(limit)}, func(t *testing.T, b *bench) {
+		took := make(chan time.Duration, 1)
+		_ = b.HandleRead(1, func(ctx context.Context, _ server.Request) ([]byte, error) {
+			start := time.Now()
+			<-ctx.Done()
+			took <- time.Since(start)
+			return nil, nil
+		})
+		r := rawDial(t, b)
+		go func() {
+			err := r.send(adscodec.CmdRead, 4, rd(1, 0, 1).Append(nil))
+			for err == nil { // nobody reads these answers
+				err = r.send(adscodec.CmdReadState, 4, nil)
+			}
+		}()
+		if d := <-took; d != limit {
+			t.Errorf("cancelled after %v, want %v", d, limit)
+		}
+	})
+}

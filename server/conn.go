@@ -45,7 +45,21 @@ type outFrame struct {
 	reserved     int64
 	notification bool
 	starts       *subscription // of which this is the answer
-	slot         bool          // the answer of a handler, whose slot it still takes
+	slot         *slot         // of the handler that this is the answer for
+}
+
+// slot is one of the places for handlers. The handler and the answer to its
+// request each hold it: it is free when the handler has ended and the answer
+// has left the queue, or will not be sent.
+type slot struct {
+	holders atomic.Int32
+	free    func()
+}
+
+func (s *slot) release() {
+	if s.holders.Add(-1) == 0 {
+		s.free()
+	}
 }
 
 // drop releases what a frame holds that is not sent.
@@ -55,8 +69,8 @@ func (c *conn) drop(f outFrame) {
 }
 
 func (c *conn) freeSlot(f outFrame) {
-	if f.slot {
-		<-c.s.handlers
+	if f.slot != nil {
+		f.slot.release()
 	}
 }
 
@@ -555,11 +569,18 @@ func (c *conn) run(h ams.Header, limit int, held int64, event func(adscodec.Retu
 		return false
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
+	place := &slot{free: func() { <-s.handlers }}
+	place.holders.Store(2)
 	var answered atomic.Bool
-	// finish answers once. slot says that the handler has ended, so that its slot
-	// goes with the answer.
-	finish := func(code adscodec.ReturnCode, data []byte, slot bool) bool {
-		if c.ctx.Err() != nil || !answered.CompareAndSwap(false, true) {
+	// finish answers once, and reports whether it did. It cancels the handler
+	// first: a client that does not read can hold up the answer.
+	finish := func(code adscodec.ReturnCode, data []byte) bool {
+		if !answered.CompareAndSwap(false, true) {
+			return false
+		}
+		cancel()
+		if c.ctx.Err() != nil {
+			place.release() // no answer
 			return false
 		}
 		event(code, "")
@@ -569,7 +590,7 @@ func (c *conn) run(h ams.Header, limit int, held int64, event func(adscodec.Retu
 		} else {
 			f = answerFrame(h, code, nil)
 		}
-		f.slot = slot
+		f.slot = place
 		c.send(f)
 		return true
 	}
@@ -585,21 +606,19 @@ func (c *conn) run(h ams.Header, limit int, held int64, event func(adscodec.Retu
 		defer timer.Stop()
 		select {
 		case <-timer.C:
-			finish(adscodec.CodeDeviceTimeout, nil, false)
-			cancel()
+			finish(adscodec.CodeDeviceTimeout, nil)
 		case <-ctx.Done():
 		}
 	})
 	s.goLocked(false, func() {
 		code, data := adscodec.CodeDeviceError, []byte(nil)
 		defer func() {
-			_ = recover() // code is still CodeDeviceError
-			if !finish(code, data, true) {
+			_ = recover()   // code is still CodeDeviceError
+			place.release() // before the client can see the answer
+			if !finish(code, data) {
 				s.stats.late.Add(1)
 				event(code, lateReason)
-				<-s.handlers
 			}
-			cancel()
 			s.memory.Add(-held)
 		}()
 		code, data = fn(ctx)

@@ -17,7 +17,9 @@ Sum commands by symbol handle, and a fix in the server. There is nothing to migr
 
 ### Fixed
 
-- The server could refuse a request with `CodeBusy` although the client had the answer to the one before: it freed the slot of a handler at about the time it sent the answer. The slot is now free before the answer is sent. An answer that waits for a slow client keeps its slot, so such a client can occupy as many as `server.Limits.Handlers` allows until the frame timeout ends its connection, as before.
+- The server could refuse a request with `CodeBusy` although the client had the answer to the one before: it freed the slot of a handler at about the time it sent the answer. The slot is now free before the answer is sent.
+- The answer to a handler that passed its time limit did not count against `server.Limits.Handlers`. A client that sends requests and reads no answers could so have more handlers called than the limit allows, until the frame timeout ended its connection. Every answer now keeps the slot of its handler until it is sent, so such a client can occupy as many slots as there are.
+- A handler was cancelled late when such a client held up the answer about the timeout. It is now cancelled at its time limit.
 
 ### Why handles
 
