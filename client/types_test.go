@@ -61,8 +61,11 @@ func TestTypes(t *testing.T) {
 				for _, a := range c.answers {
 					h, _ := d.next()
 					d.send(answerTo(h), a)
+					if bytes.Equal(a, version) || bytes.Equal(a, next) { // asked for twice
+						h, _ = d.next()
+						d.send(answerTo(h), a)
+					}
 				}
-				d.noProgram()
 			}()
 			types, err := cl.Device(plcAddr).Types(t.Context())
 			if !errors.Is(err, c.err) || (types == nil) != (c.err != nil) {
@@ -110,11 +113,11 @@ func TestTyped(t *testing.T) {
 				if c.sent && c.write == nil {
 					answers = append(answers, counted(append([]byte{1, 0, 0xFF, 0xFF}, make([]byte, c.size-4)...)...))
 				} else if c.sent {
-					answers = append(answers, counted(7), ok())
+					answers = append(answers, counted(7), counted(7), ok())
 				}
 				for i, a := range append(answers, ok()) {
 					h, b := d.next()
-					if i == 3 && c.sent && c.write != nil && !bytes.HasSuffix(b, []byte{4, 0, 0, 0, 1, 0, 0xFF, 0xFF}) {
+					if i == 4 && c.sent && c.write != nil && !bytes.HasSuffix(b, []byte{4, 0, 0, 0, 1, 0, 0xFF, 0xFF}) {
 						t.Errorf("%s: sent %x", name, b)
 					}
 					d.send(answerTo(h), a)
@@ -194,6 +197,9 @@ func TestStaleTypes(t *testing.T) {
 			answers := [][]byte{counted(1, 0, 0, 0), counted(entry...)}
 			if c.version != nil {
 				answers = append(answers, c.version)
+				if errors.Is(c.err, ErrStaleTypes) {
+					answers = append(answers, c.version)
+				}
 			}
 			done := make(chan struct{})
 			go func() {
@@ -287,7 +293,7 @@ func TestWriteFailsBeforeIt(t *testing.T) {
 	// A failure of the write itself keeps its outcome.
 	run(t, []Option{WithRequestTimeout(time.Second)}, func(t *testing.T, cl *Client, d *device) {
 		go func() {
-			for _, a := range append(good, nil, ok()) {
+			for _, a := range append(good, counted(7), nil, ok()) {
 				h, _ := d.next()
 				if a != nil {
 					d.send(answerTo(h), a)

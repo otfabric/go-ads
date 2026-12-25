@@ -14,16 +14,17 @@ Each release gets a section here before it is made. The Release workflow publish
 
 - `client.Revision` tells one state of a PLC program from another. It has the symbol version, and two variables of TwinCAT 3: the count of online changes and the time the program was compiled. `Device.Revision` reads it, and `Types.Revision` is the one the type table was read with.
 - `Revision.HasOnlineChanges` and `HasTimestamp` tell which of the variables the device has.
+- `client.ErrProgramChanged`: the symbol version changed while the revision was read. `Types`, `Types.Check` and `WriteTyped` return it with `client.ErrStaleTypes`.
 
 ### Changed
 
 - **`Types.Check` and `WriteTyped` compare the whole revision**, and not only the symbol version, which an online change does not change. After an online change they return `client.ErrStaleTypes`. `WriteTyped` has then written nothing: read the types again.
-- `Types`, `Types.Check` and `WriteTyped` send more requests: for each check seven with TwinCAT 3 instead of one, and three on a device without these variables. They need one free symbol handle (`Limits.Handles`) while they run.
-- When a device refuses access to one of the variables, or does not answer, the revision is not known. `Types`, `Types.Check` and `WriteTyped` then fail, and nothing is written.
+- `Types`, `Types.Check` and `WriteTyped` send more requests: for each check eight with TwinCAT 3 instead of one, and four on a device without these variables. They need one free symbol handle (`Limits.Handles`) while they run.
+- When a device refuses access to one of the variables, refuses to release its handle, or does not answer, the revision is not known. `Types`, `Types.Check` and `WriteTyped` then fail, and nothing is written.
 
 ### Limitations
 
-- A change between the check and the write is still not noticed.
+- A revision is a series of observations and not a snapshot. An online change after the counter was read and before the write is not noticed.
 - On a device without the counter, such as TwinCAT 2, an online change is still not noticed. `Types.Revision().HasOnlineChanges` is false then.
 - A `Handle` that was opened before the program changed does not go with a table read after it: open it again, or use `Device.WriteTyped`.
 - This was tested with simulated devices, and not on a TwinCAT device.

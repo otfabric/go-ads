@@ -18,6 +18,7 @@ type program struct {
 	vars    map[string][]byte              // the values, by name
 	refused map[string]adscodec.ReturnCode // the answers to requests for a handle; none at all for 0
 	broken  map[string]adscodec.ReturnCode // the answers to reads by handle
+	stuck   map[string]adscodec.ReturnCode // the answers to the release of a handle
 	entry   adscodec.Symbol                // of the variable x
 	types   []byte
 	version byte
@@ -83,6 +84,9 @@ func (p *program) run(t *testing.T, d *device, before func(n int)) {
 			r, _ := adscodec.ParseWriteRequest(b)
 			if answer = ok(); r.Group == adscodec.GroupReleaseHandle {
 				p.open--
+				if number, _ := adscodec.ParseHandle(r.Data); p.stuck[p.names[number-1]] != 0 {
+					answer = codeOnly(p.stuck[p.names[number-1]])
+				}
 			} else {
 				p.written = append(p.written, r.Data)
 			}
@@ -92,6 +96,8 @@ func (p *program) run(t *testing.T, d *device, before func(n int)) {
 		d.send(answerTo(h), answer)
 	}
 }
+
+func codeOnly(c adscodec.ReturnCode) []byte { return number(uint32(c)) }
 
 func newProgram(t *testing.T) *program {
 	return &program{version: 7, entry: adscodec.Symbol{Name: "x", Type: "S", Size: 4},
@@ -153,8 +159,8 @@ func TestRevision(t *testing.T) {
 }
 
 // The program changes before request n of a typed write, for each n. The write
-// has to be refused each time, except when the counter was read already: only
-// the release of its handle is between that and the write.
+// has to be refused, except when what changed was read for the last time already:
+// the check is a series of requests and not a snapshot.
 func TestOnlineChangeBeforeWrite(t *testing.T) {
 	value := map[string]any{"a": 5, "b": 6}
 	online := func(p *program) { p.vars[onlineChanges] = number(4) }
@@ -170,7 +176,7 @@ func TestOnlineChangeBeforeWrite(t *testing.T) {
 		"the counter is gone": {func(p *program) { delete(p.vars, onlineChanges) }, onlineChanges},
 	} {
 		refusals := 0
-		for n := range 12 {
+		for n := range 13 {
 			run(t, nil, func(t *testing.T, cl *Client, d *device) {
 				p := newProgram(t)
 				start, noticed := -1, false
@@ -179,7 +185,8 @@ func TestOnlineChangeBeforeWrite(t *testing.T) {
 					last = request
 					if start >= 0 && request == start+n {
 						c.change(p)
-						noticed = !slices.Contains(p.reads, c.reads)
+						i := slices.Index(p.reads, c.reads)
+						noticed = i < 0 || c.reads == "version" && !slices.Contains(p.reads[i+1:], c.reads)
 					}
 				})
 				dev := cl.Device(plcAddr)
@@ -213,9 +220,75 @@ func TestOnlineChangeBeforeWrite(t *testing.T) {
 	}
 }
 
+// The device refuses to release the handle of a variable: it says that the
+// program is another one now. That is a failed check, and nothing is written.
+func TestReleaseRefusedBeforeWrite(t *testing.T) {
+	for _, name := range []string{onlineChanges, appTimestamp} {
+		run(t, nil, func(t *testing.T, cl *Client, d *device) {
+			p := newProgram(t)
+			go p.run(t, d, nil)
+			dev := cl.Device(plcAddr)
+			types, err := dev.Types(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.stuck = map[string]adscodec.ReturnCode{name: adscodec.CodeSymbolVersionInvalid}
+			err = dev.WriteTyped(t.Context(), types, "x", map[string]any{"a": 5, "b": 6})
+			want(t, err, ErrNotSent, adscodec.CodeSymbolVersionInvalid)
+			if len(p.written) != 0 {
+				t.Errorf("%s: wrote %x", name, p.written)
+			}
+			// An error of the read before it is the one that is returned.
+			p.broken = map[string]adscodec.ReturnCode{name: adscodec.CodeBusy}
+			_, err = dev.Revision(t.Context())
+			if want(t, err, adscodec.CodeBusy); errors.Is(err, adscodec.CodeSymbolVersionInvalid) {
+				t.Error(err)
+			}
+			if n := cl.Stats().Handles; n != 0 {
+				t.Errorf("%s: %d handles", name, n)
+			}
+		})
+	}
+}
+
+// The symbol version is asked for before and after the variables. When it
+// changed in between, there is no revision.
+func TestDownloadDuringRevision(t *testing.T) {
+	for n := range 9 {
+		run(t, nil, func(t *testing.T, cl *Client, d *device) {
+			p := newProgram(t)
+			go p.run(t, d, func(request int) {
+				if request == n {
+					p.version++
+				}
+			})
+			r, err := cl.Device(plcAddr).Revision(t.Context())
+			switch {
+			case n == 0 && (err != nil || r.SymbolVersion != 8), n == 8 && (err != nil || r.SymbolVersion != 7):
+				t.Errorf("request %d: %v, %v", n, r, err)
+			case n > 0 && n < 8 && (!errors.Is(err, ErrProgramChanged) || errors.Is(err, ErrStaleTypes) || r != Revision{}):
+				t.Errorf("request %d: %v, %v", n, r, err)
+			}
+			if p.open != 0 {
+				t.Errorf("request %d: %d handles left", n, p.open)
+			}
+		})
+	}
+	run(t, nil, func(t *testing.T, cl *Client, d *device) {
+		p := newProgram(t)
+		go p.run(t, d, func(request int) {
+			if request == 3 {
+				p.version++
+			}
+		})
+		_, err := cl.Device(plcAddr).Types(t.Context())
+		want(t, err, ErrStaleTypes, ErrProgramChanged)
+	})
+}
+
 // A program that changes while its types are read gives no table.
 func TestOnlineChangeWhileReadingTypes(t *testing.T) {
-	for n := range 17 {
+	for n := range 19 {
 		run(t, nil, func(t *testing.T, cl *Client, d *device) {
 			p := newProgram(t)
 			at := ""
@@ -223,9 +296,9 @@ func TestOnlineChangeWhileReadingTypes(t *testing.T) {
 				if request == n {
 					p.vars[onlineChanges] = number(4)
 					at = "before the first count"
-					if i := len(p.reads); i >= 3 {
+					if i := slices.Index(p.reads, onlineChanges); i >= 0 {
 						at = "between"
-						if i >= 6 {
+						if slices.Contains(p.reads[i+1:], onlineChanges) {
 							at = "after the last count"
 						}
 					}

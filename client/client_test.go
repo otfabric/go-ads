@@ -70,21 +70,6 @@ func (d *device) next() (ams.Header, []byte) {
 	}
 }
 
-// noProgram answers as next does until the connection ends, and expects no other
-// request.
-func (d *device) noProgram() {
-	for {
-		h, err := d.Next()
-		if err != nil {
-			return
-		}
-		if b, _ := d.Body(); !bytes.Contains(b, []byte("TwinCAT_SystemInfoVarList")) {
-			d.t.Errorf("device: request %d: %x", h.Command, b)
-		}
-		d.send(answerTo(h), number(uint32(adscodec.CodeSymbolNotFound)))
-	}
-}
-
 // nextOfAll returns the next request, whatever it is.
 func (d *device) nextOfAll() (ams.Header, []byte) {
 	d.t.Helper()

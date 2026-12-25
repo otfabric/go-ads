@@ -19,7 +19,7 @@
 - `WriteTyped` refuses what it could damage: pointers, `PVOID` and references, unions, function blocks and other types with methods, types without a description, and structures with bytes that no member explains. Write their members one by one.
 - A type table is that of the PLC program when it was read. After an online change or a download, read it again. `Types.Check` tells when.
 - **An online change can still go unnoticed.** Before `WriteTyped` writes, it compares the `Revision` of the device with that of the type table: the symbol version, and the counter of online changes and the compile time that TwinCAT 3 keeps ([docs/STANDARDS.md](docs/STANDARDS.md#data-types)). It then can still write a structure with its old layout, and so change other members than you meant, unless the device refuses the handle:
-  - when the change comes between that check and the write;
+  - when the change comes after the check read the counter, and before the write. The check is a series of requests and not a snapshot: after the counter, it releases the handle and reads the symbol version once more, and then the write goes out;
   - when the device does not have the counter, such as TwinCAT 2: `Types.Revision().HasOnlineChanges` is false then, and nothing else says so;
   - when a `Handle` was opened before the change and the table was read after it: open the symbol again after you read a new table, or use `Device.WriteTyped`.
 - `ReadTyped` does not ask for the revision. After a change of the program, a value can end up under the name of another member until the table is read again. Call `Types.Check` where that matters.

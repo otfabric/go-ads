@@ -74,7 +74,7 @@ func clone(list []adscodec.DataType) []adscodec.DataType {
 func (d *Device) Types(ctx context.Context) (*Types, error) {
 	revision, err := d.Revision(ctx)
 	if err != nil {
-		return nil, err
+		return nil, stale(err)
 	}
 	table, err := d.typeTable(ctx)
 	if err != nil {
@@ -101,20 +101,29 @@ func (t *Types) Revision() Revision {
 // is not the one the table was read with.
 //
 // An error means that the table is outdated, or that the revision is not known.
-// No error means that nothing changed until the device was asked. A device
-// without [Revision.HasOnlineChanges] does not tell about online changes.
+// No error means that no change was seen: one during the check or after it can go
+// unnoticed, see [Device.Revision]. A device without
+// [Revision.HasOnlineChanges] does not tell about online changes.
 func (t *Types) Check(ctx context.Context) error {
 	if t.codec() == nil {
 		return fmt.Errorf("%w: no table", ErrStaleTypes)
 	}
 	now, err := t.d.Revision(ctx)
 	if err != nil {
-		return err
+		return stale(err)
 	}
 	if now != t.revision {
 		return fmt.Errorf("types of %s: %w: %v, now %v", t.d.addr, ErrStaleTypes, t.revision, now)
 	}
 	return nil
+}
+
+// stale adds ErrStaleTypes to an error about a program that changed.
+func stale(err error) error {
+	if errors.Is(err, ErrProgramChanged) {
+		return fmt.Errorf("%w: %w", ErrStaleTypes, err)
+	}
+	return err
 }
 
 func (d *Device) typeTable(ctx context.Context) (*adscodec.Types, error) {
@@ -173,8 +182,8 @@ func (h *Handle) ReadTyped(ctx context.Context, types *Types) (any, error) {
 // Before it writes, it runs [Types.Check], and writes nothing when that fails:
 // the error matches [ErrNotSent] and the cause, such as [ErrStaleTypes].
 //
-// Three things that check cannot know. An online change between the check and
-// the write. Any online change of a device without [Revision.HasOnlineChanges].
+// Three things that check cannot know. An online change after the check read the
+// counter, and before the write. Any online change of a device without [Revision.HasOnlineChanges].
 // And whether the program changed after Open and before the table was read: open
 // the symbol again after you read a new table, or use [Device.WriteTyped]. In
 // each case the device may refuse the handle with

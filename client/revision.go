@@ -53,32 +53,51 @@ func (r Revision) String() string {
 // Revision asks the device for its symbol version (0xF008) and for the two
 // variables of TwinCAT 3 that tell about its program,
 // TwinCAT_SystemInfoVarList._AppInfo.OnlineChangeCnt and .AppTimestamp. It gets
-// a handle for each and releases it: up to seven requests, one after the other.
+// a handle for each and releases it, and then asks for the symbol version
+// again: up to eight requests, one after the other.
+//
+// So a revision is a series of observations and not a snapshot. When the symbol
+// version is another one at the end, Revision fails with [ErrProgramChanged].
+// Any other change during the requests can go unnoticed, if it comes after the
+// request that would have shown it.
 //
 // A device without a variable is no error: see [Revision.HasOnlineChanges]. It
 // counts as such only when it refuses the handle with
 // [adscodec.CodeSymbolNotFound], [adscodec.CodeServiceNotSupported] or
-// [adscodec.CodeInvalidIndexGroup]. After any other answer, and after none, the
-// revision is not known and Revision fails. It also fails for a device without
-// a symbol version.
+// [adscodec.CodeInvalidIndexGroup]. After any other error, also when a handle is
+// released, the revision is not known and Revision fails. It also fails for a
+// device without a symbol version.
 func (d *Device) Revision(ctx context.Context) (r Revision, err error) {
-	b, err := d.Read(ctx, adscodec.GroupSymbolVersion, 0, 1)
-	if err != nil {
+	if r.SymbolVersion, err = d.symbolVersion(ctx); err != nil {
 		return Revision{}, err
 	}
-	if len(b) != 1 {
-		return Revision{}, d.invalid("read symbol version", fmt.Errorf("%w: %d bytes, want 1", adscodec.ErrMalformed, len(b)))
-	}
-	r.SymbolVersion = b[0]
 	if r.Timestamp, r.HasTimestamp, err = d.appInfo(ctx, appTimestamp); err != nil {
 		return Revision{}, err
 	}
-	// The counter comes last, so that a write after it has the least time for a
-	// change in between.
+	// The counter comes late, so that a write after it has less time for an
+	// online change in between.
 	if r.OnlineChanges, r.HasOnlineChanges, err = d.appInfo(ctx, onlineChanges); err != nil {
 		return Revision{}, err
 	}
+	last, err := d.symbolVersion(ctx)
+	if err != nil {
+		return Revision{}, err
+	}
+	if last != r.SymbolVersion {
+		return Revision{}, fmt.Errorf("revision of %s: %w: symbol version %d, then %d", d.addr, ErrProgramChanged, r.SymbolVersion, last)
+	}
 	return r, nil
+}
+
+func (d *Device) symbolVersion(ctx context.Context) (uint8, error) {
+	b, err := d.Read(ctx, adscodec.GroupSymbolVersion, 0, 1)
+	if err != nil {
+		return 0, err
+	}
+	if len(b) != 1 {
+		return 0, d.invalid("read symbol version", fmt.Errorf("%w: %d bytes, want 1", adscodec.ErrMalformed, len(b)))
+	}
+	return b[0], nil
 }
 
 // appInfo reads a variable of four bytes; ok is false when the device does not
@@ -93,13 +112,18 @@ func (d *Device) appInfo(ctx context.Context, name string) (v uint32, ok bool, e
 		}
 		return 0, false, err
 	}
-	defer h.release(ctx)
 	b, err := d.Read(ctx, adscodec.GroupValueByHandle, h.handle, 4)
+	if err == nil && len(b) != 4 {
+		err = d.invalid("read", fmt.Errorf("%w: %d bytes, want 4", adscodec.ErrMalformed, len(b)))
+	}
 	if err != nil {
+		h.release(ctx)
 		return 0, false, fmt.Errorf("symbol %q: %w", name, err)
 	}
-	if len(b) != 4 {
-		return 0, false, d.invalid("read "+name, fmt.Errorf("%w: %d bytes, want 4", adscodec.ErrMalformed, len(b)))
+	// An error here counts: the device can refuse the handle because the program
+	// has changed since the read.
+	if err := h.Close(context.WithoutCancel(ctx)); err != nil {
+		return 0, false, fmt.Errorf("symbol %q: release the handle: %w", name, err)
 	}
 	return binary.LittleEndian.Uint32(b), true, nil
 }

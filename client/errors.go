@@ -52,6 +52,10 @@ var (
 	// [Device.Types]. Not every device tells about an online change: see
 	// [Revision.HasOnlineChanges].
 	ErrStaleTypes = errors.New("ads: stale type table")
+	// ErrProgramChanged reports that the program of the device changed while
+	// [Device.Revision] read its revision. [Types.Check] and [Device.Types] return
+	// it with [ErrStaleTypes].
+	ErrProgramChanged = errors.New("ads: program changed")
 )
 
 func contextError(ctx context.Context) error {
