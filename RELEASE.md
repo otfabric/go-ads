@@ -2,6 +2,29 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.3.1
+
+**Status:** draft
+
+**Previous release:** v0.3.0
+
+A fix for a resource exhaustion: a device could keep a client busy for minutes with a small type table. Update if you use `Types` with devices or networks that you do not trust. The API is the same.
+
+### Security
+
+- **Names of enumerations.** `EnumName`, and `Encode` with a name, searched an enumeration from the front: up to 65,535 names for each value, and an array can have a million values. At 150 µs for a search through all names, that adds up to more than two minutes. Both lookups now use an index.
+- **Names of types.** `Decode` and `Encode` examined the name of a type again for every element of an array. With a name of 65,000 bytes, 100,000 elements took 85 seconds, and the default limits allow ten times as many. The names are now examined once, when the table is made. What is left is about a microsecond for each element with such a name.
+
+### Unchanged
+
+- When several names of an enumeration have the same value, `EnumName` returns the first in the table. `Encode` takes the first name that is written the same way, or else the first that differs only in upper and lower case. The documentation says so now, and tests check it.
+
+### Behaviour to know about
+
+- `NewTypes`, and so `Device.Types`, does this work in advance: about 6 ms and 4 MB, part of it only for a moment, for an enumeration of 65,535 names.
+
+---
+
 ## v0.3.0
 
 **Date:** 2026-12-25
