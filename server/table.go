@@ -41,6 +41,7 @@ type table struct {
 
 	types      *adscodec.Types
 	typeUpload []byte
+	methods    map[methodKey]method // with a handler
 }
 
 type entry struct {
@@ -51,7 +52,12 @@ type entry struct {
 // region is a range of the memory that one name stands for.
 type region struct{ offset, size uint32 }
 
-// AddSymbol adds a symbol. It may be called while the server runs.
+// reserved are the characters that no name may have: one ends a name on the
+// wire, the other separates a method from its instance.
+const reserved = "#\x00"
+
+// AddSymbol adds a symbol. It may be called while the server runs. A name with
+// "#" is refused: that is for methods.
 func (s *Server) AddSymbol(sym Symbol) error {
 	fail := func(format string, args ...any) error {
 		return fmt.Errorf("%w %q: %s", ErrSymbol, sym.Name, fmt.Sprintf(format, args...))
@@ -59,9 +65,9 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	t := &s.table
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	size, err := t.types.SizeOf(sym.Type)
+	size, id, flags, err := describe(t.types, sym.Type)
 	switch {
-	case sym.Name == "" || strings.ContainsRune(sym.Name, 0):
+	case sym.Name == "" || strings.ContainsAny(sym.Name, reserved):
 		return fail("invalid name")
 	case err == nil && sym.Size != 0 && sym.Size != size:
 		return fail("size %d, but %s has %d", sym.Size, sym.Type, size)
@@ -74,13 +80,6 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	if sym.Data != nil && len(sym.Data) != size {
 		return fail("%d bytes of data, want %d", len(sym.Data), size)
 	}
-	id, _ := adscodec.DataTypeID(sym.Type)
-	if e, ok := t.types.Lookup(sym.Type); ok && id == 0 && len(e.Dimensions) == 0 {
-		id = e.DataType
-	}
-	if id == 0 {
-		id = 65 // a type without an ID of its own
-	}
 
 	key := strings.ToLower(sym.Name)
 	if _, ok := t.byName[key]; ok {
@@ -90,6 +89,7 @@ func (s *Server) AddSymbol(sym Symbol) error {
 		return fail("the symbols are too large")
 	}
 	e := entry{adscodec.Symbol{Name: sym.Name, Type: sym.Type, Comment: sym.Comment, Group: SymbolGroup, Offset: uint32(len(t.mem)), Size: uint32(size), DataType: id}, sym.Writable}
+	e.Flags = flags
 	if !sym.Writable {
 		e.Flags |= adscodec.SymbolFlagReadOnly
 	}
@@ -103,9 +103,14 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	if t.byName == nil {
 		t.byName = map[string]int{}
 	}
-	t.upload = upload
 	t.byName[key] = len(t.entries)
 	t.entries = append(t.entries, e)
+	if err := t.methodsHoldLocked(); err != nil {
+		delete(t.byName, key)
+		t.entries = t.entries[:len(t.entries)-1]
+		return fail("%v", err)
+	}
+	t.upload = upload
 	if sym.Data != nil {
 		t.mem = append(t.mem, sym.Data...)
 	} else {
@@ -115,10 +120,45 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	return nil
 }
 
+// describe returns what a symbol says about its type. Clients that do not read
+// the type table have nothing else to go by.
+func describe(types *adscodec.Types, typ string) (size int, id, flags uint32, err error) {
+	size, err = types.SizeOf(typ)
+	id, _ = adscodec.DataTypeID(typ)
+	if e, ok := types.Lookup(typ); ok && id == 0 && len(e.Dimensions) == 0 {
+		id = e.DataType
+	}
+	if id == 0 {
+		id = 65 // a type without an ID of its own
+	}
+	return size, id, types.AddressFlags(adscodec.DataType{Type: typ}), err
+}
+
+// symbolsHoldLocked reports a symbol that says something else about its type than
+// the type table does.
+func (t *table) symbolsHoldLocked() error {
+	for _, e := range t.entries {
+		size, id, flags, err := describe(t.types, e.Type)
+		if err != nil {
+			size = int(e.Size) // the table does not describe the type
+		}
+		if uint64(size) != uint64(e.Size) || id != e.DataType || flags != e.Flags&^adscodec.SymbolFlagReadOnly {
+			return fmt.Errorf("it changes the type %s of the symbol %s: add types before their symbols", e.Type, e.Name)
+		}
+	}
+	return nil
+}
+
 // AddTypes adds entries to the type table, for symbols with structures, arrays
 // and enumerations. Offsets and sizes are the caller's: the server checks only
-// that members are in their type, and that no type contains itself. It may be
-// called while the server runs; a type cannot be changed.
+// that members are in their type, that no type contains itself, that an elementary
+// type is not described as another one, and that no two methods of a type have the
+// same name. It may be called while the server runs; a type cannot be changed.
+//
+// Add the types before their symbols. A type is refused when a symbol that exists
+// already would get another size, data type or flag with it: clients may have read
+// that symbol. The same holds for a type that would change or contradict the
+// values of a method with a handler.
 func (s *Server) AddTypes(types ...adscodec.DataType) error {
 	t := &s.table
 	t.mu.Lock()
@@ -131,7 +171,21 @@ func (s *Server) AddTypes(types ...adscodec.DataType) error {
 		if e.Name == "" || strings.ContainsRune(e.Name, 0) {
 			return fail("invalid name")
 		}
+		methods := map[string]bool{}
+		for _, m := range e.Methods {
+			if _, err := adscodec.MethodAddress("instance", m.Name); err != nil {
+				return fail("%v", err)
+			}
+			if key := strings.ToUpper(m.Name); methods[key] {
+				return fail("two methods %s", m.Name)
+			} else {
+				methods[key] = true
+			}
+		}
 		for _, m := range e.Members {
+			if strings.ContainsAny(m.Name, reserved) {
+				return fail("the member %q has an invalid name", m.Name)
+			}
 			size := uint64(e.Size)
 			if m.Flags&adscodec.TypeFlagBitValues != 0 {
 				size *= 8
@@ -142,7 +196,7 @@ func (s *Server) AddTypes(types ...adscodec.DataType) error {
 		}
 		var err error
 		if upload, err = e.Append(upload); err != nil {
-			return fail("%v", err)
+			return fmt.Errorf("%w %q: %w", ErrType, e.Name, err)
 		}
 	}
 	if len(upload) > s.cfg.limits.FrameData/2 {
@@ -164,7 +218,20 @@ func (s *Server) AddTypes(types ...adscodec.DataType) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrType, err)
 	}
-	t.types, t.typeUpload = all, upload
+	if err := all.CheckElementary(); err != nil {
+		return fmt.Errorf("%w: %w", ErrType, err)
+	}
+	before := t.types
+	t.types = all
+	err = t.symbolsHoldLocked()
+	if err == nil {
+		err = t.methodsHoldLocked()
+	}
+	if err != nil {
+		t.types = before
+		return fmt.Errorf("%w: %w", ErrType, err)
+	}
+	t.typeUpload = upload
 	t.version++
 	return nil
 }
@@ -198,6 +265,10 @@ func (s *Server) SetValue(name string, data []byte) error {
 func (t *table) find(name string) (entry, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
+	return t.findLocked(name)
+}
+
+func (t *table) findLocked(name string) (entry, bool) {
 	if i, ok := t.byName[strings.ToLower(name)]; ok {
 		return t.entries[i], true
 	}

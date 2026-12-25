@@ -69,6 +69,15 @@ func clone(list []adscodec.DataType) []adscodec.DataType {
 	for i := range list {
 		e := &list[i]
 		e.Dimensions, e.Members, e.Enum = slices.Clone(e.Dimensions), clone(e.Members), slices.Clone(e.Enum)
+		e.Methods = cloneMethods(e.Methods)
+	}
+	return list
+}
+
+func cloneMethods(list []adscodec.Method) []adscodec.Method {
+	list = slices.Clone(list)
+	for i := range list {
+		list[i].Parameters = slices.Clone(list[i].Parameters)
 	}
 	return list
 }
@@ -258,7 +267,7 @@ func (d *Device) ReadTyped(ctx context.Context, types *Types, name string) (any,
 func (d *Device) WriteTyped(ctx context.Context, types *Types, name string, v any) error {
 	t, err := d.openTyped(ctx, types, name)
 	if err != nil {
-		return &notWritten{name, "open the symbol", err}
+		return &notDone{writes(name), "open the symbol", err}
 	}
 	defer t.release(ctx)
 	return t.Write(ctx, v)
@@ -281,7 +290,7 @@ func (d *Device) ReadValue(ctx context.Context, name string) (any, error) {
 func (d *Device) WriteValue(ctx context.Context, name string, v any) error {
 	t, err := d.openElementary(ctx, name)
 	if err != nil {
-		return &notWritten{name, "open the symbol", err}
+		return &notDone{writes(name), "open the symbol", err}
 	}
 	defer t.release(ctx)
 	return t.Write(ctx, v)

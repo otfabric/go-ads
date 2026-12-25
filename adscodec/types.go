@@ -431,7 +431,8 @@ func (c *conversion) decodeArray(typ string, id uint32, dimensions []Dimension, 
 	}
 	var level func(dimensions []Dimension) ([]any, error)
 	level = func(dimensions []Dimension) ([]any, error) {
-		var out []any
+		// There are at most as many as bytes, and as parts that may follow.
+		out := make([]any, 0, min(uint64(dimensions[0].Length), uint64(max(c.left, 0))))
 		for i := range dimensions[0].Length {
 			var v any
 			var err error
@@ -535,9 +536,10 @@ func (c *conversion) decodeStruct(e *DataType, b []byte) (any, error) {
 // otherwise. Bytes between members that the alignment explains are zero.
 //
 // It refuses with [ErrUnsupportedType] what it cannot write safely, on its own
-// or inside another type: pointers, PVOID and references, unions, function
-// blocks and other types with methods, types the table does not describe, and structures with bytes that belong to
-// no member. Zeros there could stop a PLC. Write the members one by one.
+// or inside another type: pointers, PVOID, references and what a flag says to be
+// an address, unions, function blocks and other types with methods, types the
+// table does not describe, and structures with bytes that belong to no member.
+// Zeros there could stop a PLC. Write the members one by one.
 func (t *Types) Encode(typ string, v any) ([]byte, error) {
 	size, err := t.SizeOf(typ)
 	if err != nil {
@@ -546,6 +548,9 @@ func (t *Types) Encode(typ string, v any) ([]byte, error) {
 	c := t.conversion()
 	if size > c.bytes {
 		return nil, fmt.Errorf("%w: %s has %d bytes, the limit is %d", ErrTypeLimit, typ, size, c.bytes)
+	}
+	if _, err := t.signature(false).value(typ, 0, uint64(size), 0); err != nil {
+		return nil, err
 	}
 	out := make([]byte, size)
 	if err := c.encode(typ, 0, v, out); err != nil {

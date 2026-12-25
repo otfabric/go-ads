@@ -41,7 +41,7 @@ func (c *conn) subscribe(h ams.Header, r adscodec.AddNotificationRequest) {
 	case SymbolGroup:
 		reg, code = c.s.table.at(r.Offset, r.Length)
 	case adscodec.GroupValueByHandle:
-		full, ok := c.handles[r.Offset]
+		full, ok := c.byHandle(r.Offset)
 		reg = region{full.offset, r.Length}
 		if !ok {
 			code = adscodec.CodeSymbolNotFound

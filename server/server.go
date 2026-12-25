@@ -227,7 +227,7 @@ func (s *Server) accept(nc net.Conn) {
 		return
 	}
 	c := &conn{s: s, id: id, remote: remote, t: transport.NewTCP(nc, uint32(s.cfg.limits.FrameData), s.cfg.ioTimeout),
-		out: make(chan outFrame, 32), changed: make(chan struct{}, 1), handles: map[uint32]region{}, subs: map[uint32]*subscription{}}
+		out: make(chan outFrame, 32), changed: make(chan struct{}, 1), handles: map[uint32]target{}, subs: map[uint32]*subscription{}}
 	c.ctx, c.cancel = context.WithCancel(s.ctx)
 	s.conns[c] = struct{}{}
 	s.stats.accepted.Add(1)

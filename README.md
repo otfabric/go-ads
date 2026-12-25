@@ -1,17 +1,24 @@
 # go-ads
 
+[![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![Go Reference](https://pkg.go.dev/badge/github.com/otfabric/go-ads.svg)](https://pkg.go.dev/github.com/otfabric/go-ads)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI Status](https://github.com/otfabric/go-ads/actions/workflows/ci.yml/badge.svg)](https://github.com/otfabric/go-ads/actions/workflows/ci.yml)
+[![Interop](https://github.com/otfabric/go-ads/actions/workflows/interop.yml/badge.svg)](https://github.com/otfabric/go-ads/actions/workflows/interop.yml)
+[![Code Coverage](https://codecov.io/gh/otfabric/go-ads/graph/badge.svg)](https://codecov.io/gh/otfabric/go-ads)
+[![Latest Release](https://img.shields.io/github/v/release/otfabric/go-ads?label=release)](https://github.com/otfabric/go-ads/releases)
 
 A Go implementation of ADS (Automation Device Specification) and AMS, the protocol of Beckhoff TwinCAT devices. No cgo, no dependencies outside the standard library.
 
 **Status: v0, the API may change.** The client and the server work over TCP. They are tested against five other implementations, Beckhoff's own among them, but not against a TwinCAT runtime or a real device: see [INTEROPERABILITY.md](INTEROPERABILITY.md). [LIMITATIONS.md](LIMITATIONS.md) lists what is missing.
 
-- `client`: device information and state, reads and writes by address or symbol name, several of them in one command, symbol table, structures and arrays, notifications, the route table
+- `client`: device information and state, reads and writes by address or symbol name, several of them in one command, symbol table, structures and arrays, notifications, the route table, and calls of PLC methods (experimental)
 - `discovery`: finds devices over UDP and adds routes to them
-- `server`: a device with symbols, handlers for index groups, notifications, and an allow list of clients
+- `server`: a device with symbols, handlers for index groups and methods, notifications, and an allow list of clients
 - `tmc`: reads the types and symbols of a TwinCAT project from its `.tmc` file
 - `adscodec` and `ams`: the wire format, without I/O
+
+New to ADS? Start with [PROTOCOL.md](PROTOCOL.md).
 
 ADS has no encryption and no authentication. Use it on a protected network, and read [SECURITY.md](SECURITY.md).
 
@@ -44,6 +51,13 @@ defer motor.Close(ctx)
 value, err := motor.Read(ctx) // map[string]any
 ```
 
+A method of a function block with the attribute `TcRpcEnable` can be called. This is experimental, and the error says what is known about the call: see [ERRORS.md](ERRORS.md#method-calls).
+
+```go
+result, err := plc.CallMethod(ctx, types, "Main.pump", "Start", map[string]any{"speed": 1200})
+// result.Return, result.Outputs["accepted"]
+```
+
 [e2e/example_test.go](e2e/example_test.go) is a complete program with a server, a client and a notification.
 
 ## Related repositories
@@ -55,6 +69,7 @@ value, err := motor.Read(ctx) // map[string]any
 
 | Document | Content |
 |---|---|
+| [PROTOCOL.md](PROTOCOL.md) | ADS for newcomers |
 | [API.md](API.md) | What the packages offer |
 | [ERRORS.md](ERRORS.md) | Errors and how to test for them |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Packages, goroutines and locks |

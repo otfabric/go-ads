@@ -31,13 +31,19 @@ type conn struct {
 	out    chan outFrame
 
 	handleMu   sync.Mutex
-	handles    map[uint32]region
+	handles    map[uint32]target
 	nextHandle uint32
 
 	changed chan struct{} // capacity 1: wakes notify
 	subMu   sync.Mutex
 	subs    map[uint32]*subscription
 	nextSub uint32
+}
+
+// target is what a handle stands for: the bytes of a symbol, or a method.
+type target struct {
+	region
+	method *callee // nil for bytes
 }
 
 type outFrame struct {
@@ -393,11 +399,12 @@ func (c *conn) readOwn(r adscodec.ReadRequest) (outcome, bool) {
 	return outcome{}, false
 }
 
+// byHandle returns the bytes that a handle stands for. That of a method has none.
 func (c *conn) byHandle(handle uint32) (region, bool) {
 	c.handleMu.Lock()
 	defer c.handleMu.Unlock()
 	r, ok := c.handles[handle]
-	return r, ok
+	return r.region, ok && r.method == nil
 }
 
 func (c *conn) writeRequest(h ams.Header, r adscodec.WriteRequest) bool {
@@ -450,6 +457,13 @@ func (c *conn) readWriteRequest(h ams.Header, r adscodec.ReadWriteRequest) bool 
 	switch r.Group {
 	case adscodec.GroupSumRead, adscodec.GroupSumWrite, adscodec.GroupSumReadWrite:
 		return c.sumRequest(h, r)
+	case adscodec.GroupValueByHandle:
+		c.handleMu.Lock()
+		to := c.handles[r.Offset].method
+		c.handleMu.Unlock()
+		if to != nil {
+			return c.call(h, r, to)
+		}
 	}
 	if o, ok := c.readWriteOwn(r); ok {
 		c.reply(h, o, r.ReadLength)
@@ -473,7 +487,14 @@ func (c *conn) readWriteOwn(r adscodec.ReadWriteRequest) (outcome, bool) {
 	default:
 		return outcome{}, false
 	}
-	e, ok := c.s.table.find(decodeName(r.Data))
+	name := decodeName(r.Data)
+	var method *callee
+	e, ok := c.s.table.find(name)
+	if !ok && r.Group == adscodec.GroupHandleByName {
+		if to, found := c.s.table.callee(name); found {
+			method, ok = to, true
+		}
+	}
 	if !ok {
 		return failed(adscodec.CodeSymbolNotFound), true
 	}
@@ -501,7 +522,7 @@ func (c *conn) readWriteOwn(r adscodec.ReadWriteRequest) (outcome, bool) {
 			break
 		}
 	}
-	c.handles[c.nextHandle] = region{e.Offset, e.Size}
+	c.handles[c.nextHandle] = target{region{e.Offset, e.Size}, method}
 	return bytesOutcome(adscodec.AppendHandle(nil, c.nextHandle)), true
 }
 

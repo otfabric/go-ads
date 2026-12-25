@@ -940,6 +940,7 @@ func FuzzServer(f *testing.F) {
 	write := append(adscodec.ReadRequest{Group: 0xF081, Offset: 1, Length: 4}.Append(nil), 13, 0, 0, 0)
 	f.Add(uint16(9), append(adscodec.ReadRequest{Group: server.SymbolGroup, Length: 1}.Append(write), 1))
 	f.Add(uint16(9), adscodec.ReadRequest{Group: 0xF005, Offset: 1, Length: 9}.Append(append(adscodec.ReadRequest{Group: 0xF080, Offset: 1, Length: 13}.Append(nil), 12, 0, 0, 0)))
+	f.Add(uint16(9), append(binary.LittleEndian.AppendUint32(nil, 0xF003), 0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 'a', '#', 'b', 0))
 	f.Fuzz(func(t *testing.T, cmd uint16, data []byte) {
 		if len(data) > 1<<16 {
 			return

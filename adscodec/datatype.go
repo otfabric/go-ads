@@ -3,6 +3,7 @@
 package adscodec
 
 import (
+	"fmt"
 	"math"
 	"strings"
 )
@@ -22,7 +23,7 @@ const (
 )
 
 // typeFlagsData are the flags that announce data behind the members. [DataType]
-// keeps only the enumeration of it.
+// keeps only the methods and the enumeration of it.
 const typeFlagsData = TypeFlagGUID | TypeFlagCopyMask | TypeFlagMethods | TypeFlagAttributes | TypeFlagEnum |
 	1<<18 | 1<<24 | 1<<28 | 1<<29 | 1<<31
 
@@ -43,6 +44,10 @@ type DataType struct {
 	Flags      uint32 // TypeFlag bits
 	Dimensions []Dimension
 	Members    []DataType
+	// Methods of a function block that can be called through ADS. It is nil when
+	// a device sends them in a form that this package cannot read, although
+	// TypeFlagMethods is set.
+	Methods []Method
 	// Enum has the names of an enumeration. It is nil when a device sends them
 	// in a form that this package cannot read, although TypeFlagEnum is set.
 	Enum []EnumValue
@@ -83,18 +88,32 @@ func (t DataType) enumType() (string, bool) {
 }
 
 // Append appends the encoded entry to b. Of the data that flags can announce
-// behind the members, it writes only the enumeration, and clears the flags of
-// the rest. It sets TypeFlagDataType, and TypeFlagDataItem in the members.
+// behind the members, it writes only the methods and the enumeration, and clears
+// the flags of the rest: a GUID, attributes and the like, which do not matter for
+// a value. It fails with [ErrUnsupportedType] for data that does matter and that
+// a DataType does not keep, such as a copy mask, and for methods that could not
+// be read: without the flag, the entry would look safe. It sets TypeFlagDataType,
+// and TypeFlagDataItem in the members.
 func (t DataType) Append(b []byte) ([]byte, error) { return t.append(b, 0, 0) }
 
 func (t DataType) append(b []byte, index, nesting int) ([]byte, error) {
 	if nesting > maxTypeNesting {
 		return nil, malformed("members of %q nest more than %d levels", t.Name, maxTypeNesting)
 	}
-	if len(t.Dimensions) > math.MaxUint16 || len(t.Members) > math.MaxUint16 || len(t.Enum) > math.MaxUint16 {
-		return nil, malformed("type %q has more than 65535 dimensions, members or names", t.Name)
+	if len(t.Dimensions) > math.MaxUint16 || len(t.Members) > math.MaxUint16 || len(t.Methods) > math.MaxUint16 || len(t.Enum) > math.MaxUint16 {
+		return nil, malformed("type %q has more than 65535 dimensions, members, methods or names", t.Name)
 	}
+	if lost := t.Flags & typeFlagsLost; lost != 0 {
+		return nil, fmt.Errorf("%s: %w", t.Name, unsupported("the data of the flags %#x is not known", lost))
+	}
+	if t.Flags&TypeFlagMethods != 0 && t.Methods == nil {
+		return nil, fmt.Errorf("%s: %w", t.Name, unsupported("its methods could not be read"))
+	}
+	methods := t.Flags&TypeFlagMethods != 0 || len(t.Methods) > 0
 	flags := t.Flags &^ typeFlagsData
+	if methods {
+		flags |= TypeFlagMethods
+	}
 	if len(t.Enum) > 0 {
 		flags |= TypeFlagEnum
 	}
@@ -131,17 +150,17 @@ func (t DataType) append(b []byte, index, nesting int) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if methods {
+		if b, err = appendMethods(b, t.Methods); err != nil {
+			return nil, err
+		}
+	}
 	if len(t.Enum) > 0 {
 		if b, err = t.appendEnum(b); err != nil {
 			return nil, err
 		}
 	}
-	n := uint64(len(b) - start)
-	if n > math.MaxUint32 {
-		return nil, malformed("type entry of %d bytes", n)
-	}
-	le.PutUint32(b[start:], uint32(n))
-	return b, nil
+	return withSize(b, start, uint64(len(b)-start))
 }
 
 func (t DataType) appendEnum(b []byte) ([]byte, error) {
@@ -213,8 +232,18 @@ func parseDataType(b []byte, nesting int) (DataType, []byte, error) {
 		}
 		t.Members, b = append(t.Members, m), after
 	}
+	c := &cursor{b: b}
+	if t.Flags&TypeFlagGUID != 0 {
+		c.take(16)
+	}
+	if t.Flags&TypeFlagCopyMask != 0 {
+		c.take(uint64(t.Size))
+	}
+	if t.Flags&TypeFlagMethods != 0 {
+		t.Methods = parseMethods(c)
+	}
 	if t.Flags&TypeFlagEnum != 0 {
-		t.Enum = t.parseEnum(b)
+		t.Enum = t.parseEnum(c)
 	}
 	return t, rest, nil
 }
@@ -251,30 +280,14 @@ func (c *cursor) text(n int) string {
 	return fromLatin1(b[:n])
 }
 
-// parseEnum reads the names of an enumeration from what follows the members.
+// parseEnum reads the names of an enumeration from what follows the methods.
 // It returns nil when something is not as expected: the type can be used
 // without them. TwinCAT is reported to send attributes that are longer than
 // the byte for their length can say.
-func (t DataType) parseEnum(b []byte) []EnumValue {
+func (t DataType) parseEnum(c *cursor) []EnumValue {
 	typ, ok := t.enumType()
 	if !ok {
 		return nil
-	}
-	c := &cursor{b: b}
-	if t.Flags&TypeFlagGUID != 0 {
-		c.take(16)
-	}
-	if t.Flags&TypeFlagCopyMask != 0 {
-		c.take(uint64(t.Size))
-	}
-	if t.Flags&TypeFlagMethods != 0 {
-		for n := c.uint(2); n > 0 && !c.bad; n-- {
-			size := c.uint(4)
-			if size < 4 {
-				return nil
-			}
-			c.take(uint64(size) - 4)
-		}
 	}
 	if t.Flags&TypeFlagAttributes != 0 {
 		for n := c.uint(2); n > 0 && !c.bad; n-- {
@@ -333,4 +346,13 @@ func isPointer(name string) bool {
 	name = strings.ToUpper(strings.TrimSpace(name)) // as lookup does
 	return strings.HasPrefix(name, "POINTER TO ") || strings.HasPrefix(name, "REFERENCE TO ") ||
 		name[strings.LastIndexByte(name, '.')+1:] == "PVOID"
+}
+
+// withSize sets the length of an entry of n bytes, which is in front of it.
+func withSize(b []byte, start int, n uint64) ([]byte, error) {
+	if n > math.MaxUint32 {
+		return nil, malformed("an entry of %d bytes", n)
+	}
+	le.PutUint32(b[start:], uint32(n))
+	return b, nil
 }

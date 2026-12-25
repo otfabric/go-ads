@@ -135,8 +135,9 @@ func (t *TypedHandle) Read(ctx context.Context) (any, error) {
 	return v, nil
 }
 
-// Write converts v with [adscodec.Types.Encode] and writes the whole symbol with
-// one request. An error of the conversion comes with [ErrNotSent].
+// Write converts v with [adscodec.Types.EncodeSymbol] and writes the whole symbol
+// with one request. It refuses an address, also when only a flag of the symbol
+// tells. An error of the conversion comes with [ErrNotSent].
 //
 // Right before each write it runs [TypedHandle.Check], and writes nothing when
 // that fails: the error matches [ErrNotSent] and the cause, such as
@@ -156,12 +157,12 @@ func (t *TypedHandle) Write(ctx context.Context, v any) error {
 		return err
 	}
 	defer done()
-	b, err := t.types.Encode(t.h.symbol.Type, v)
+	b, err := t.types.codec().EncodeSymbol(t.h.symbol, v)
 	if err != nil {
 		return fmt.Errorf("symbol %q: %w: %w", t.h.symbol.Name, ErrNotSent, limit(err))
 	}
 	if err := t.Check(ctx); err != nil {
-		return &notWritten{t.h.symbol.Name, "check the types", err}
+		return &notDone{writes(t.h.symbol.Name), "check the types", err}
 	}
 	return t.types.seen(t.h.d.Write(ctx, adscodec.GroupValueByHandle, t.h.handle, b))
 }

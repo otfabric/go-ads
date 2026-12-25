@@ -1,6 +1,6 @@
 # ADR 0006: Remote method calls
 
-- Status: Accepted (maintainer, 2026-12-25), with the amendments of the review
+- Status: Accepted (maintainer, 2026-12-25), with the amendments of the review. Decisions 1, 6, 12 and 13 were made more precise after the review of the implementation
 - Date: 2026-12-25
 
 ## Context
@@ -48,6 +48,8 @@ Three observations with the .NET server shape the decision:
 
    There is no separate API for bytes: `Device.ReadWrite` can already do that.
 
+   `#` is reserved for the address, `instance#method`. An instance or a method whose name is empty, or has a `#` or a zero byte in it, is refused before anything is sent, and so is a method when the type lists another one that differs in upper and lower case only. Client and server use the same functions for this.
+
 2. Every input must be given, by its name. A missing one, an unknown one or a value that does not fit is an error with `ErrNotSent`. Nothing gets a default.
 
 3. The order of a call:
@@ -87,9 +89,12 @@ Three observations with the .NET server shape the decision:
    - parameters whose length is in another one (`TcRpcLengthIs`)
    - an array as a parameter or return value, not inside a structure. The author of ads-client advises against them, and no source shows their bytes
    - a type that `Types.Encode` refuses, for an output too
+   - a type that the table does not describe down to its elementary types. An ADS data type ID alone is not enough: an interface can have that of an integer
+   - a flag of a type or of a member that says that there is an address, such as 0x400 for an interface pointer, and every flag that is not known to be harmless
+   - a description that contradicts itself, such as a data type ID of `LREAL` for a `ULINT`. That holds for every reference to a type, through aliases too. TwinCAT describes a `BOOL` as a `BYTE`, and that is accepted
    - a parameter whose size differs from that of its type in the table
 
-   More types follow when there is enough evidence for them.
+   The descriptions are checked themselves, on every level. That a value of zeros can be converted there and back does not show that it is safe. More types follow when there is enough evidence for them.
 7. A call is not an item of a sum command.
 8. On a device without a counter of online changes, a call needs an explicit opt-in: `OpenMethod` and `CallMethod` fail with `ErrNoOnlineChangeDetection` and `ErrNotSent`, unless the application passes `AllowUndetectedOnlineChange()`. Typed reads and writes have no such rule. A call does, because an outdated description runs code with wrong inputs.
 9. A `MethodHandle` follows the rules of a `TypedHandle`: it holds a `Handle`, `Close` waits for calls that are running, and what it learns about a change counts for everything with the same `Types`.
@@ -107,7 +112,9 @@ Three observations with the .NET server shape the decision:
     err := s.HandleMethod("Main.pump", "Start", func(ctx context.Context, c server.Call) (server.Result, error) { … })
     ```
 
-13. The server is stricter than the .NET one. Before the handler runs, it checks that the input has exactly the declared size and that the client asked for at least the declared size of the result. Otherwise the answer is 0x705, and the handler does not run.
+    A method can only be registered when everything about its values is in the type table. As long as it has a handler, the server refuses a type or a symbol that would change its address or its values. Converting with new types instead would give an application values that it does not expect. A handle belongs to one instance: when its name stands for another one later, a call answers 0x711.
+
+13. The server is stricter than the .NET one. Before the handler runs, it checks that the input has exactly the declared size and that the client asked for at least the declared size of the result. Otherwise the answer is 0x705, and the handler does not run. It converts the inputs in the handler slot, and the memory for that counts against `Limits.Memory`: a busy server refuses a call before it does any work for it.
 14. What the handler returns can only be checked after it ran. When that does not fit the declaration, the answer is 0x700, device error, and the server reports an event. The client gets `ErrOutcomeUnknown`, which is right: the handler did run.
 15. A handler runs outside locks and counts against `Limits.Handlers` (ADR 0004). It changes symbols with the methods of `Server`, as the rest of the application does, so `table.write` stays the only way for a client to change one.
 
@@ -120,7 +127,7 @@ Three observations with the .NET server shape the decision:
     | go-ads | Beckhoff.TwinCAT.Ads |
     | Beckhoff.TwinCAT.Ads, ads-client | go-ads |
 
-    ads-client cannot test against the .NET server: it asks for 0xFFFFFFFF bytes where that server wants the exact number, and gets 0x705.
+    ads-client asks for 0xFFFFFFFF bytes where the .NET server wants the exact number, and gets 0x705. The adapter of ads-interop gets the handle itself, so that these two test each other too.
 
 17. Method calls are **experimental** until they are validated with TwinCAT. The documentation of v0.8.0 says so, names the implementations they were tested with, and lists the layout as observed. A test with a device should come before v1.0.0.
 

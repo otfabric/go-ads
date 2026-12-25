@@ -32,13 +32,13 @@ const subnet = "10.214.0."
 
 var clients = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client"}
 
-// The images of ads-interop v0.3.0, from the manifest.json of its release.
+// The images of ads-interop v0.4.0, from the manifest.json of its release.
 var images = map[string]string{
-	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:913f85e36896e7d221c0adb4059b8f5455677791d0cd876e4dd083ee08b7d730",
-	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:8ef2ea01b15173a35b4f92ab082aa03e09a00b12195070b3c418e154d3b5dd32",
-	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:4b1302bb93d030e49be38943a7e8a433a1711f46df25ed03aabcafecf3b89395",
-	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:daf192e53cbce63aa2795172c6313bdb84ea70f18d9120a360ed3af10b9dfb46",
-	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:c4441ab5c5356b56d5f620057fd22455b7b212798bd96b138cbceaa02fcbe155",
+	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:6b8b25ffb129f680fdfb12606314846bedec813f66c90fe08f4a7723d48fd1d7",
+	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:1cfd76cfd9964dd9b14f667a8c8ca9ad7d6f96a743c1dc84e2b39299eed36c5b",
+	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:f72faec621a8a725ebd1643708a2f9d6cf9044edcdadead6cebb3df8279c4aaa",
+	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:e2ff107db36872682dcb40277c69b383260945542cf3b561228964f03d9ac16a",
+	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:4c62d66409c10be6a9baab89562c8a0773d1720daab66d15b7bb3aac820ec7d3",
 }
 
 // image returns the image of an adapter: the pinned one, unless
@@ -107,9 +107,9 @@ func container(t *testing.T, args ...string) string {
 	return id
 }
 
-func fixture(t *testing.T) (Fixture, []byte) {
+func fixture(t *testing.T, name string) (Fixture, []byte) {
 	t.Helper()
-	b := []byte(docker(t, "run", "--rm", image("beckhoff-dotnet"), "print-fixture"))
+	b := []byte(docker(t, "run", "--rm", image("beckhoff-dotnet"), "print-fixture", name))
 	f, err := ParseFixture(b)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,10 @@ func eventually(t *testing.T, what string, ok func() bool) {
 func TestInterop(t *testing.T) {
 	require(t)
 	net := network(t)
-	f, raw := fixture(t)
+	f, raw := fixture(t, "baseline")
+	if len(f.Symbols) < 16 || len(f.Types) < 3 {
+		t.Fatalf("the fixture has %d symbols and %d types", len(f.Symbols), len(f.Types))
+	}
 	target, err := f.Addr()
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +144,7 @@ func TestInterop(t *testing.T) {
 	t.Run("server", func(t *testing.T) { t.Parallel(); testServer(t, net, f, raw) })
 	t.Run("sum", func(t *testing.T) { t.Parallel(); testSum(t, net, f, target) })
 	t.Run("udp", func(t *testing.T) { t.Parallel(); testUDP(t, net, f, target, raw) })
+	t.Run("methods", func(t *testing.T) { t.Parallel(); testMethods(t, net) })
 }
 
 type capabilities struct {
@@ -568,6 +572,121 @@ func testSum(t *testing.T, net string, f Fixture, target ams.Addr) {
 			t.Error("the server has a sum read now, test it:", err)
 		}
 		valid(t, c)
+	})
+}
+
+// testMethods calls the methods of the fixture "methods": package client those
+// of Beckhoff's .NET server, and two reference clients those of package server.
+func testMethods(t *testing.T, net string) {
+	f, raw := fixture(t, "methods")
+	target, err := f.Addr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// calls runs fn for each call as a subtest, and returns how many there are.
+	calls := func(t *testing.T, fn func(t *testing.T, m Method, c Call)) int {
+		t.Helper()
+		n := 0
+		for _, typ := range f.Types {
+			for _, m := range typ.Methods {
+				for _, c := range m.Calls {
+					t.Run(m.Name, func(t *testing.T) { fn(t, m, c) })
+					n++
+				}
+			}
+		}
+		if n < 5 {
+			t.Errorf("the fixture has %d calls", n)
+		}
+		return n
+	}
+	block := f.Symbols[0].Name
+	t.Run("client", func(t *testing.T) {
+		t.Parallel()
+		local := ams.Addr{NetID: ams.NetID{192, 0, 2, 33, 1, 1}, Port: 33000}
+		id := container(t, "--network", net, "--ip", subnet+"14", "-p", "127.0.0.1::48898", image("beckhoff-dotnet"),
+			"server", "--fixture", "methods", "--route", local.NetID.String()+"="+subnet+"1")
+		eventually(t, "the server is healthy", func() bool { return docker(t, "inspect", "-f", "{{.State.Health.Status}}", id) == "healthy" })
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		c, err := client.Dial(ctx, docker(t, "port", id, "48898/tcp"), client.WithLocalAddr(local))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		d := c.Device(target)
+		types, err := d.Types(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The reference has no counter of online changes.
+		if _, err := d.OpenMethod(ctx, types, block, "Mixed"); !errors.Is(err, client.ErrNoOnlineChangeDetection) || !errors.Is(err, client.ErrNotSent) {
+			t.Error(err)
+		}
+		allow := client.AllowUndetectedOnlineChange()
+		calls(t, func(t *testing.T, m Method, call Call) {
+			h, err := d.OpenMethod(ctx, types, block, strings.ToUpper(m.Name), allow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := h.Call(ctx, call.Arguments)
+			if want := (client.MethodResult{Return: call.ReturnValue, Outputs: call.Outputs}); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: %v, %v; want %v", m.Name, got, err, want)
+			}
+			if err := h.Close(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+		// The server answers 1 for any failure, also after a method ran.
+		_, err = d.CallMethod(ctx, types, block, "Mixed", map[string]any{"a": false, "b": 1.5, "c": -2}, allow)
+		if !errors.Is(err, client.ErrOutcomeUnknown) || !errors.Is(err, adscodec.ReturnCode(1)) || errors.Is(err, client.ErrNotSent) {
+			t.Error(err)
+		}
+		if s := c.Stats(); s.Malformed+s.Unmatched != 0 || s.Handles != 0 {
+			t.Errorf("%+v", s)
+		}
+	})
+	t.Run("server", func(t *testing.T) {
+		t.Parallel()
+		args := serverArgs(t, net, raw)
+		for i, adapter := range []string{"beckhoff-dotnet", "ads-client"} {
+			t.Run(adapter, func(t *testing.T) {
+				t.Parallel()
+				host, local := fmt.Sprintf("%s%d", subnet, 80+i), fmt.Sprintf("192.0.2.%d.1.1", 90+i)
+				id := container(t, append(append([]string{"--ip", host}, args...), "-dotnet", "-route", fmt.Sprintf("%s=%s%d", local, subnet, 90+i))...)
+				eventually(t, "the server runs", func() bool { return docker(t, "inspect", "-f", "{{.State.Running}}", id) == "true" })
+				run := func(method, arguments string) answer {
+					cmd := exec.Command("docker", "run", "--rm", "--network", net, "--ip", fmt.Sprintf("%s%d", subnet, 90+i), image(adapter), "client", "call",
+						"--host", host, "--target-netid", f.NetID, "--target-port", fmt.Sprint(f.Port), "--local-netid", local,
+						"--symbol", strings.ToUpper(block), "--method", method, "--arguments", arguments)
+					out, _ := cmd.Output()
+					var a answer
+					if err := json.Unmarshal(out, &a); err != nil {
+						t.Fatalf("%s: %q, %v", method, out, err)
+					}
+					return a
+				}
+				n := calls(t, func(t *testing.T, m Method, call Call) {
+					a := run(m.Name, call.ArgumentsJSON)
+					var got, want any
+					_ = json.Unmarshal(a.Result, &got)
+					if err := json.Unmarshal([]byte(call.ResultJSON), &want); err != nil {
+						t.Fatal(err)
+					}
+					if !a.OK || !reflect.DeepEqual(got, want) {
+						t.Errorf("%s: %s, %+v; want %s", m.Name, a.Result, a.Error, call.ResultJSON)
+					}
+				})
+				if a := run("Mixed", `{"a":false,"b":1.5,"c":-2}`); a.OK || a.Error.ADSError == nil || *a.Error.ADSError != int(adscodec.CodeInvalidData) {
+					t.Errorf("other arguments: %s, %+v", a.Result, a.Error)
+				}
+				// One event for each call: every client sent it once.
+				eventually(t, fmt.Sprintf("the server ran %d calls and refused one", n), func() bool {
+					log := docker(t, "logs", id)
+					return strings.Count(log, "Kind:ChangeDone") == n && strings.Count(log, "Kind:ChangeRefused") == 1
+				})
+			})
+		}
 	})
 }
 

@@ -37,6 +37,7 @@ type Fixture struct {
 	// DataTypes describes the types of the symbols, and Table converts them.
 	DataTypes []adscodec.DataType `json:"-"`
 	Table     *adscodec.Types     `json:"-"`
+	values    *adscodec.Types     // the same without methods, which encodes function blocks too
 }
 
 // Symbol is a symbol of a [Fixture]. The value is what
@@ -57,7 +58,31 @@ type Type struct {
 		Name string `json:"name"`
 		Type string `json:"type"`
 	} `json:"members"`
-	Values map[string]json.Number `json:"values"`
+	Values  map[string]json.Number `json:"values"`
+	Methods []Method               `json:"methods"`
+}
+
+// Method is a method of a function block of the fixture.
+type Method struct {
+	Name       string `json:"name"`
+	Returns    string `json:"returns"`
+	Parameters []struct {
+		Name      string `json:"name"`
+		Type      string `json:"type"`
+		Direction string `json:"direction"`
+	} `json:"parameters"`
+	Calls []Call `json:"calls"`
+}
+
+// Call is a call of a [Method] with the answer to it. The values are what
+// [adscodec.MethodCodec] gives for them.
+type Call struct {
+	Arguments   map[string]any `json:"arguments"`
+	ReturnValue any            `json:"returnValue"`
+	Outputs     map[string]any `json:"outputs"`
+
+	ArgumentsJSON, ResultJSON string `json:"-"`
+	Input                     []byte `json:"-"` // the encoded arguments
 }
 
 // ParseFixture reads a fixture.
@@ -67,9 +92,6 @@ func ParseFixture(b []byte) (Fixture, error) {
 	d.UseNumber()
 	if err := d.Decode(&f); err != nil {
 		return f, err
-	}
-	if len(f.Symbols) < 16 || len(f.Types) < 3 {
-		return f, fmt.Errorf("the fixture has %d symbols and %d types", len(f.Symbols), len(f.Types))
 	}
 	if err := f.describe(); err != nil {
 		return f, err
@@ -81,7 +103,7 @@ func ParseFixture(b []byte) (Fixture, error) {
 			return f, err
 		}
 		s.JSON = string(text)
-		data, err := f.Table.Encode(s.Type, plain(s.Value))
+		data, err := f.values.Encode(s.Type, plain(s.Value))
 		if err != nil {
 			return f, fmt.Errorf("%s: %w", s.Name, err)
 		}
@@ -89,7 +111,50 @@ func ParseFixture(b []byte) (Fixture, error) {
 			return f, fmt.Errorf("%s: %w", s.Name, err)
 		}
 	}
+	for _, t := range f.Types {
+		for _, m := range t.Methods {
+			codec, err := f.Codec(t.Name, m.Name)
+			if err != nil {
+				return f, err
+			}
+			for i := range m.Calls {
+				if err := m.Calls[i].convert(codec); err != nil {
+					return f, fmt.Errorf("%s: %w", m.Name, err)
+				}
+			}
+		}
+	}
 	return f, nil
+}
+
+// Codec returns the conversion of a method of the fixture.
+func (f Fixture) Codec(typ, method string) (*adscodec.MethodCodec, error) {
+	m, err := f.Table.Method(typ, method)
+	if err != nil {
+		return nil, err
+	}
+	return f.Table.MethodCodec(m)
+}
+
+func (c *Call) convert(codec *adscodec.MethodCodec) error {
+	arguments, err1 := json.Marshal(c.Arguments)
+	result, err2 := json.Marshal(map[string]any{"returnValue": c.ReturnValue, "outputs": c.Outputs})
+	if err := errors.Join(err1, err2); err != nil {
+		return err
+	}
+	c.ArgumentsJSON, c.ResultJSON = string(arguments), string(result)
+	plain(c.Arguments)
+	plain(c.Outputs)
+	var err error
+	if c.Input, err = codec.EncodeInputs(c.Arguments); err != nil {
+		return err
+	}
+	b, err := codec.EncodeResult(plain(c.ReturnValue), c.Outputs)
+	if err != nil {
+		return err
+	}
+	c.ReturnValue, c.Outputs, err = codec.DecodeResult(b)
+	return err
 }
 
 var arrayName = regexp.MustCompile(`^ARRAY \[(-?\d+)\.\.(-?\d+)\] OF (.+)$`)
@@ -112,7 +177,7 @@ func (f *Fixture) describe() error {
 	for _, t := range f.Types {
 		d := adscodec.DataType{Name: t.Name, Type: t.Base, DataType: 65}
 		var err error
-		if t.Kind != "struct" {
+		if t.Kind != "struct" && t.Kind != "function-block" {
 			if d.Size, d.DataType, err = size(t.Base); err != nil {
 				return err
 			}
@@ -140,6 +205,27 @@ func (f *Fixture) describe() error {
 			align = max(align, n)
 		}
 		d.Size = (d.Size + align - 1) / align * align
+		for i, m := range t.Methods {
+			method := adscodec.Method{Name: m.Name, ReturnType: m.Returns, VTableIndex: uint32(i), Flags: adscodec.MethodFlagPLCCall}
+			if m.Returns != "" {
+				if method.ReturnSize, method.ReturnDataType, err = size(m.Returns); err != nil {
+					return err
+				}
+				method.ReturnAlign = min(method.ReturnSize, 8)
+			}
+			for _, p := range m.Parameters {
+				n, id, err := size(p.Type)
+				if err != nil {
+					return err
+				}
+				flags := adscodec.ParameterFlagIn
+				if p.Direction == "out" {
+					flags = adscodec.ParameterFlagOut
+				}
+				method.Parameters = append(method.Parameters, adscodec.Parameter{Name: p.Name, Type: p.Type, Size: n, Align: min(n, 8), DataType: id, Flags: flags})
+			}
+			d.Methods = append(d.Methods, method)
+		}
 		f.DataTypes = append(f.DataTypes, d)
 	}
 	for _, s := range f.Symbols {
@@ -157,7 +243,19 @@ func (f *Fixture) describe() error {
 		f.DataTypes = append(f.DataTypes, adscodec.DataType{Name: s.Type, Type: m[3], DataType: id, Size: n * length, Dimensions: []adscodec.Dimension{{Lower: int32(low), Length: length}}})
 	}
 	var err error
-	f.Table, err = adscodec.NewTypes(f.DataTypes, adscodec.TypeLimits{})
+	for i := range f.DataTypes {
+		if len(f.DataTypes[i].Methods) > 0 {
+			f.DataTypes[i].Flags |= adscodec.TypeFlagMethods
+		}
+	}
+	if f.Table, err = adscodec.NewTypes(f.DataTypes, adscodec.TypeLimits{}); err != nil {
+		return err
+	}
+	values := slices.Clone(f.DataTypes)
+	for i := range values {
+		values[i].Methods, values[i].Flags = nil, values[i].Flags&^adscodec.TypeFlagMethods
+	}
+	f.values, err = adscodec.NewTypes(values, adscodec.TypeLimits{})
 	return err
 }
 
@@ -188,4 +286,4 @@ func (f Fixture) Addr() (ams.Addr, error) {
 }
 
 // Data returns the bytes of the initial value of a symbol.
-func (f Fixture) Data(s Symbol) ([]byte, error) { return f.Table.Encode(s.Type, s.Value) }
+func (f Fixture) Data(s Symbol) ([]byte, error) { return f.values.Encode(s.Type, s.Value) }

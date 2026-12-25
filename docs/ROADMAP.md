@@ -18,4 +18,9 @@ Planned, not promised. The version numbers show the order.
 
 The client and the server are tested against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop). Reconnection has no release yet: a client ends with its connection.
 
+Before v1.0.0:
+
+- Evidence of a program change found with one `Types` counts for the whole device, also for tables that were read separately.
+- A typed write to a member looks at the description of the structure it is in, so an address flag that a device gives only there is noticed.
+
 Out of scope: EtherCAT, TwinCAT engineering, and changes to licences or boot projects.

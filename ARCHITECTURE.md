@@ -35,7 +35,7 @@ A slot for a handler has two holders: the handler, until it returns, and the ans
 
 All writes of clients to symbols go through one function, which checks every symbol that the range touches before it changes a byte.
 
-The type table is built and checked when `AddTypes` is called. A name that is no symbol is looked up as a part of one, so `Main.motor.speed` gets a handle to its bytes inside `Main.motor`, with the access rights of that symbol.
+The type table is built and checked when `AddTypes` is called. It refuses a type that would change the size, the data type or the flags of a symbol that exists: a client may have read that symbol, and one that does not read the table goes by it alone. A name that is no symbol is looked up as a part of one, so `Main.motor.speed` gets a handle to its bytes inside `Main.motor`, with the access rights of that symbol.
 
 ## Types
 
@@ -53,6 +53,14 @@ The application keeps the table. `Device.OpenTyped` binds it to a symbol in a `T
 | `Device` | One access at a time, with the same code |
 
 A `client.Types` knows its device, its client and the `Revision` of the program that held before and after it was read. `OpenTyped` reads the revision again before it opens the symbol and after it has its entry, `TypedHandle.Write` before each write, and `TypedHandle.Read` after each read and before it converts the bytes. Whatever finds a change marks the `Types` as stale, for all handles with them and for good: the revision can become the old one again while the layout does not. An answer with 0x711 counts as a change wherever it comes. `Device.ElementaryTypes` reads the revision and no table. Each check costs eight requests with TwinCAT 3, and four on a device without its counters: a handle, a read and a release for each of the two variables, between two reads of the symbol version. An error of any of them fails the check, also of a release: the device may refuse the handle because the program changed. The variables are read by handle and not by address, because an online change can move them too ([docs/STANDARDS.md](docs/STANDARDS.md#data-types)).
+
+## Method calls
+
+A `MethodHandle` is a `TypedHandle` on `instance#method` with an `adscodec.MethodCodec`, which client and server share. The codec checks inputs, outputs and return value when it is made, so nothing runs whose result could not be read. `Call` compares the revision, sends one request, and compares the revision again before it converts the result. Once the device has answered with a success, every later error becomes `ErrMethodResultUnavailable`, which hides what that error says about its own request ([ADR 0006](docs/adr/0006-remote-method-calls.md)).
+
+In the server a handle stands for the bytes of a symbol or for a method. A call goes to the handler of the application, in a handler slot and outside the locks, as a change does. The inputs are converted in that slot too, after the memory for them was counted against `Limits.Memory`.
+
+`adscodec/signature.go` is the one place that decides from the descriptions whether a value may be made, on every level. `Types.Encode` and `EncodeSymbol` use it to refuse addresses. `Types.MethodCodec` uses its strict form: each type is in the table, nothing contradicts itself, and there is no flag that is not known to be harmless. `DataType.Append` fails for what it cannot pass on, so an entry does not look safer after it than before. The server gives a member the address flags of everything on its path. So types that are added later cannot change what a registered method takes. `AddTypes` and `AddSymbol` check every method with a handler again before they change anything.
 
 ## Discovery
 

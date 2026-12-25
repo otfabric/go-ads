@@ -17,6 +17,7 @@ import (
 const (
 	twincat = "testdata/types/plc4x_twincat-3.1.4026_type-upload.bin"
 	dotnet  = "testdata/types/beckhoff-dotnet_symbolic-server-8.0.123_type-upload.bin"
+	methods = "testdata/types/beckhoff-dotnet_symbolic-server-8.0.123_methods_type-upload.bin"
 )
 
 func recorded(t testing.TB, file string, count uint32) *Types {
@@ -683,7 +684,7 @@ func TestEnumBehindOtherData(t *testing.T) {
 		}
 	}
 	base.DataType = 65
-	if e := (DataType{DataType: 65, Size: 2}).parseEnum(unhex(t, names)); e != nil {
+	if e := (DataType{DataType: 65, Size: 2}).parseEnum(&cursor{b: unhex(t, names)}); e != nil {
 		t.Error(e)
 	}
 }
@@ -691,7 +692,7 @@ func TestEnumBehindOtherData(t *testing.T) {
 // Whatever a device sends, a table that is accepted can decode and encode
 // without a panic, and what is written comes back the same.
 func FuzzDataTypes(f *testing.F) {
-	for file, n := range map[string]uint32{twincat: 33, dotnet: 16} {
+	for file, n := range map[string]uint32{twincat: 33, dotnet: 16, methods: 11} {
 		b, err := os.ReadFile(file)
 		if err != nil {
 			f.Fatal(err)
@@ -716,6 +717,9 @@ func FuzzDataTypes(f *testing.F) {
 				if twice, err := first.Append(nil); err != nil || !bytes.Equal(twice, again) {
 					t.Fatalf("%x\n%x, %v", again, twice, err)
 				}
+			}
+			for _, m := range e.Methods {
+				fuzzMethod(t, types, m, data)
 			}
 			if e.Size > 4096 {
 				continue

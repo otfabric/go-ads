@@ -6,11 +6,12 @@ import "bytes"
 
 // Symbol flags; a device may set others.
 const (
-	SymbolFlagPersistent uint32 = 1 << 0
-	SymbolFlagBitValue   uint32 = 1 << 1
-	SymbolFlagReference  uint32 = 1 << 2
-	SymbolFlagTypeGUID   uint32 = 1 << 3
-	SymbolFlagReadOnly   uint32 = 1 << 5
+	SymbolFlagPersistent       uint32 = 1 << 0
+	SymbolFlagBitValue         uint32 = 1 << 1
+	SymbolFlagReference        uint32 = 1 << 2
+	SymbolFlagTypeGUID         uint32 = 1 << 3
+	SymbolFlagInterfacePointer uint32 = 1 << 4 // the address of a TcCOM interface
+	SymbolFlagReadOnly         uint32 = 1 << 5
 )
 
 // Symbol is an entry of the symbol table of a device.
