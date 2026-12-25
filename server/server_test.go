@@ -412,7 +412,6 @@ func TestHandlers(t *testing.T) {
 		}
 
 		// C1, C5, C6: blocked handlers keep their slots after the time limit.
-		synctest.Wait() // a slot is free a moment after the answer
 		var wg sync.WaitGroup
 		for range 2 {
 			wg.Go(func() { code(t, "blocked", read(6), adscodec.CodeDeviceTimeout) })

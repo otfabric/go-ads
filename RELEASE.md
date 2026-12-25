@@ -8,14 +8,18 @@ Each release gets a section here before it is made. The Release workflow publish
 
 **Previous release:** v0.3.2
 
-Sum commands by symbol handle. Nothing of v0.3.2 changes, so there is nothing to migrate.
+Sum commands by symbol handle, and a fix in the server. There is nothing to migrate.
 
 ### Added
 
 - `Device.SumOpen` gets handles for several symbols with two commands, and `Device.SumClose` releases them with one. The handles are ordinary `Handle` values, count against `Limits.Handles`, and each symbol has an error of its own.
 - `Device.SumReadHandles` and `Device.SumWriteHandles` read and write open symbols with one command.
 
-### Why
+### Fixed
+
+- The server could refuse a request with `CodeBusy` although the client had the answer to the one before: it freed the slot of a handler at about the time it sent the answer. The slot is now free before the answer is sent. An answer that waits for a slow client keeps its slot, so such a client can occupy as many as `server.Limits.Handlers` allows until the frame timeout ends its connection, as before.
+
+### Why handles
 
 `SumWrite` needs the index group and offset of a symbol. Those can belong to another symbol after an online change of the PLC program, and the write then changes the wrong one. A device can refuse a handle that became invalid, with `CodeSymbolVersionInvalid`. Use `SumWriteHandles` for symbols, and `SumWrite` for addresses that you mean as such.
 
