@@ -4,8 +4,7 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.5.0
 
-**Status:** draft
-
+**Date:** 2026-12-25
 **Previous release:** v0.4.0
 
 A fix for writes during an online change, and an error that tells why a symbol could not be opened. There is nothing to migrate.
@@ -17,7 +16,7 @@ A fix for writes during an online change, and an error that tells why a symbol c
 
 ### Added
 
-- `client.ErrNoHandle` tells an error of `Open` and `SumOpen` about the handle from one about the entry of the symbol. Only the first can mean that a device has no handles.
+- `client.ErrNoHandle` marks an error of `Open` and `SumOpen` that the device gave when it was asked for the handle, and not for the entry of the symbol. The return code says why. It is no proof that the device has no handles: [ERRORS.md](https://github.com/otfabric/go-ads/blob/v0.5.0/ERRORS.md) has the other reasons.
 
 ---
 

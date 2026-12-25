@@ -29,8 +29,8 @@ type HandleWrite struct {
 // one.
 //
 // A symbol that cannot be opened has an error of its own, for example
-// [adscodec.CodeSymbolNotFound]. [ErrNoHandle] tells whether the device refused
-// the handle or the entry. An error of SumOpen is for all: it then has
+// [adscodec.CodeSymbolNotFound]. [ErrNoHandle] tells an error of the request for
+// the handle from one of the request for the entry. An error of SumOpen is for all: it then has
 // released the handles it got. When it does not know what the device did
 // ([ErrOutcomeUnknown]), the device may keep some until the connection ends.
 //

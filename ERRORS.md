@@ -24,7 +24,7 @@ The reason comes with the first two:
 | `client.ErrConnectionLost` | The connection ended without `Close` |
 | `client.ErrInvalidAnswer` | The answer does not fit the request, or cannot be decoded |
 | `client.ErrLimit` | A limit of the client was reached |
-| `client.ErrNoHandle` | The device refused to give a handle for the symbol; the `adscodec.ReturnCode` says why. An error of `Open` or `SumOpen` with a code and without it is about the entry of the symbol, for which the device gave a handle |
+| `client.ErrNoHandle` | `Open` or `SumOpen` failed when it asked for the handle: the device answered with the `adscodec.ReturnCode` that comes with it. This is no proof that the device has no handles: the symbol can be unknown, access can be refused, or the device has no sum commands, when `SumOpen` fails as a whole. A code without this error is about the entry of the symbol, for which the device gave a handle. After a timeout, the device may have given a handle |
 | `client.ErrHandleClosed` | The symbol handle was closed |
 | `client.ErrStaleTypes` | The type table is from another device or client, or the symbol version of the device has changed: read it again. An online change does not cause this error. `WriteTyped` returns it with `client.ErrNotSent`; `Types` and `Types.Check` return it alone, as they change nothing |
 

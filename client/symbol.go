@@ -99,7 +99,7 @@ type Handle struct {
 
 // Open gets a handle for a symbol, and then reads its entry, so that the entry
 // is never older than the handle. When the entry cannot be read, it releases the
-// handle. An error with [ErrNoHandle] means that the device refused the handle.
+// handle. An error with [ErrNoHandle] is from the request for the handle.
 func (d *Device) Open(ctx context.Context, name string) (*Handle, error) {
 	request, err := nameData(name)
 	if err != nil {
