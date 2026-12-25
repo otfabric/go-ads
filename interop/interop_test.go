@@ -329,10 +329,10 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 					t.Error(err)
 				}
 				if _, err := adscodec.SizeOf(s.Type); err == nil {
-					if value, err := h.ReadValue(ctx); err != nil || value != s.Value {
+					if value, err := d.ReadValue(ctx, s.Name); err != nil || value != s.Value {
 						t.Errorf("value %v, %v", value, err)
 					}
-				} else if _, err := h.ReadValue(ctx); !errors.Is(err, adscodec.ErrUnsupportedType) {
+				} else if _, err := d.ReadValue(ctx, s.Name); !errors.Is(err, adscodec.ErrUnsupportedType) {
 					t.Error(err)
 				}
 				if got, err := d.Read(ctx, entry.Group, entry.Offset, len(want)); err != nil || !bytes.Equal(got, want) {

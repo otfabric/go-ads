@@ -193,7 +193,7 @@ func TestOpenTypedForeignTypes(t *testing.T) {
 			types *Types
 		}{
 			"another device": {cl.Device(other), types},
-			"another client": {cl.Device(plcAddr), &Types{types.table, Device{&Client{}, plcAddr}, types.revision}},
+			"another client": {cl.Device(plcAddr), newTypes(types.table, &Device{&Client{}, plcAddr}, types.revision)},
 			"no table":       {cl.Device(plcAddr), nil},
 			"the zero value": {cl.Device(plcAddr), &Types{}},
 		} {
@@ -335,4 +335,156 @@ func TestOnlineChangeWhileReading(t *testing.T) {
 			}
 		})
 	}
+}
+
+// swapped is the type table after S got its members in another order.
+func swapped(t *testing.T) *program {
+	return &program{types: typeTable(t, adscodec.DataType{Name: "S", DataType: 65, Size: 4, Members: []adscodec.DataType{
+		{Name: "b", Type: "INT", DataType: 2, Size: 2}, {Name: "a", Type: "INT", DataType: 2, Offset: 2, Size: 2}}})}
+}
+
+// What one handle finds holds for the type table, and so for all that use it,
+// also when the revision is the old one again and the layout is not.
+func TestStaleTypesAreShared(t *testing.T) {
+	opened(t, nil, func(t *testing.T, p *program, cl *Client, first *TypedHandle) {
+		dev, types := cl.Device(plcAddr), first.Types()
+		second, err := dev.OpenTyped(t.Context(), types, "x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.vars[onlineChanges], p.types = number(4), swapped(t).types
+		want(t, first.Write(t.Context(), motor), ErrNotSent, ErrStaleTypes)
+		p.vars[onlineChanges] = number(3)
+		asked := p.asked
+		_, read := second.Read(t.Context())
+		_, open := dev.OpenTyped(t.Context(), types, "x")
+		_, once := dev.ReadTyped(t.Context(), types, "x")
+		for what, err := range map[string]error{"write": second.Write(t.Context(), motor), "read": read, "check": second.Check(t.Context()), "types": types.Check(t.Context()),
+			"open": open, "read once": once, "write once": dev.WriteTyped(t.Context(), types, "x", motor)} {
+			if !errors.Is(err, ErrStaleTypes) || !errors.Is(err, ErrNotSent) {
+				t.Errorf("%s: %v", what, err)
+			}
+		}
+		if p.asked != asked || len(p.written) != 0 {
+			t.Errorf("%d requests, wrote %x", p.asked-asked, p.written)
+		}
+		// Types that are read again are of use.
+		if types, err = dev.Types(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := dev.WriteTyped(t.Context(), types, "x", motor); err != nil || len(p.written) != 1 || !bytes.Equal(p.written[0], []byte{6, 0, 5, 0}) {
+			t.Errorf("wrote %x, %v", p.written, err)
+		}
+	})
+}
+
+// The members of a structure change places: no value comes back under the wrong
+// names.
+func TestReadAfterOnlineChange(t *testing.T) {
+	opened(t, nil, func(t *testing.T, p *program, cl *Client, h *TypedHandle) {
+		p.vars[onlineChanges], p.types = number(4), swapped(t).types
+		v, err := h.Read(t.Context())
+		if want(t, err, ErrStaleTypes); v != nil {
+			t.Error(v)
+		}
+	})
+}
+
+// 0x711 at any request of opening means that the program changed.
+func TestOpenTypedInvalidVersion(t *testing.T) {
+	for n := range 18 {
+		run(t, nil, func(t *testing.T, cl *Client, d *device) {
+			p := newProgram(t)
+			go p.run(t, d, nil)
+			dev := cl.Device(plcAddr)
+			types, err := dev.Types(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := p.asked + n
+			p.invalid = func(request int) bool { return request == at }
+			_, err = dev.OpenTyped(t.Context(), types, "x")
+			if !errors.Is(err, ErrStaleTypes) || !errors.Is(err, adscodec.CodeSymbolVersionInvalid) || cl.Stats().Handles != 0 {
+				t.Errorf("request %d: %v, %d handles", n, err, cl.Stats().Handles)
+			}
+			asked := p.asked
+			if err := types.Check(t.Context()); !errors.Is(err, ErrStaleTypes) || p.asked != asked {
+				t.Errorf("request %d: then %v, %d requests", n, err, p.asked-asked)
+			}
+		})
+	}
+}
+
+// Elementary types need no type table, and are checked in the same way.
+func TestElementaryTypes(t *testing.T) {
+	for name, c := range map[string]struct {
+		typ   string // of x after the change; none for ""
+		value any
+		err   error
+	}{"unchanged": {"", int64(1), nil}, "DINT to REAL": {"REAL", nil, ErrStaleTypes}} {
+		run(t, nil, func(t *testing.T, cl *Client, d *device) {
+			p := newProgram(t)
+			p.entry.Type, p.vars["x"] = "DINT", number(1)
+			var at int
+			go p.run(t, d, func(int) {
+				// After the symbol was opened: eight requests, the handle and the
+				// entry.
+				if c.typ != "" && at > 0 && p.asked == at+10 {
+					p.vars[onlineChanges], p.entry.Type = number(4), c.typ
+				}
+			})
+			dev := cl.Device(plcAddr)
+			types, err := dev.ElementaryTypes(t.Context())
+			if err != nil || p.asked != 8 || len(types.List()) != 0 || !types.Revision().HasOnlineChanges {
+				t.Fatalf("%v, %d requests, %v", err, p.asked, types.List())
+			}
+			h, err := dev.OpenTyped(t.Context(), types, "x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			at = p.asked
+			got, err := dev.ReadValue(t.Context(), "x")
+			if got != c.value || !errors.Is(err, c.err) {
+				t.Errorf("%s: read once: %v, %v", name, got, err)
+			}
+			if c.typ != "" { // back to before, for the write
+				p.vars[onlineChanges], p.entry.Type = number(3), "DINT"
+			}
+			at = p.asked
+			err = dev.WriteValue(t.Context(), "x", 1)
+			if !errors.Is(err, c.err) || errors.Is(err, ErrNotSent) != (c.err != nil) {
+				t.Errorf("%s: written once: %v", name, err)
+			}
+			at = 0
+			_, err = h.Read(t.Context())
+			if !errors.Is(err, c.err) || !errors.Is(h.Write(t.Context(), 1), c.err) {
+				t.Errorf("%s: %v", name, err)
+			}
+			if c.err != nil && len(p.written) != 0 || c.err == nil && (len(p.written) != 2 || !bytes.Equal(p.written[1], number(1))) {
+				t.Errorf("%s: wrote %x", name, p.written)
+			}
+			_ = h.Close(t.Context())
+			if p.open != 0 || cl.Stats().Handles != 0 {
+				t.Errorf("%s: %d handles left", name, p.open)
+			}
+		})
+	}
+	// Neither a structure nor a program whose revision is not known.
+	run(t, nil, func(t *testing.T, cl *Client, d *device) {
+		p := newProgram(t)
+		go p.run(t, d, nil)
+		dev := cl.Device(plcAddr)
+		_, err := dev.ReadValue(t.Context(), "x")
+		want(t, err, ErrNotSent, adscodec.ErrUnsupportedType)
+		want(t, dev.WriteValue(t.Context(), "x", 1), ErrNotSent, adscodec.ErrUnsupportedType)
+		p.refused = map[string]adscodec.ReturnCode{onlineChanges: adscodec.CodeInvalidAccess}
+		p.entry.Type = "DINT"
+		_, err = dev.ElementaryTypes(t.Context())
+		want(t, err, adscodec.CodeInvalidAccess)
+		_, err = dev.ReadValue(t.Context(), "x")
+		want(t, err, adscodec.CodeInvalidAccess)
+		if want(t, dev.WriteValue(t.Context(), "x", 1), ErrNotSent, adscodec.CodeInvalidAccess); len(p.written) != 0 || p.open != 0 {
+			t.Errorf("wrote %x, %d handles left", p.written, p.open)
+		}
+	})
 }

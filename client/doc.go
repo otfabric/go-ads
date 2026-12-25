@@ -27,10 +27,12 @@
 //	defer motor.Close(ctx)
 //	v, err := motor.Read(ctx) // map[string]any
 //
-// The [TypedHandle] checks before each write that the PLC program is still the
-// one the types are from. When it changed, the error matches [ErrStaleTypes]:
+// The [TypedHandle] checks for each read and before each write that the PLC
+// program is still the one the types are from. When it changed, the error matches [ErrStaleTypes]:
 // read the types and open the symbol again. That is best effort and no
-// transaction, see [TypedHandle.Write].
+// transaction, see [TypedHandle.Write]. [Device.ReadValue] and
+// [Device.WriteValue] do the same for one access, and [Handle] gives the bytes
+// without any check.
 //
 // # One connection for each router
 //

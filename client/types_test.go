@@ -114,9 +114,7 @@ func TestTyped(t *testing.T) {
 				answers := [][]byte{counted(7), counted(7), counted(1, 0, 0, 0), counted(entry...)}
 				if c.sent && c.write == nil {
 					answers = append(answers, counted(append([]byte{1, 0, 0xFF, 0xFF}, make([]byte, c.size-4)...)...))
-					if c.err == nil {
-						answers = append(answers, counted(7), counted(7)) // the check after reading
-					}
+					answers = append(answers, counted(7), counted(7)) // the check after reading
 				} else if c.sent {
 					answers = append(answers, counted(7), counted(7), ok())
 				}
@@ -129,7 +127,7 @@ func TestTyped(t *testing.T) {
 				}
 			}()
 			dev := cl.Device(plcAddr)
-			types := &Types{table, *dev, Revision{SymbolVersion: 7}}
+			types := newTypes(table, dev, Revision{SymbolVersion: 7})
 			var got any
 			var err error
 			if c.write == nil {
@@ -153,7 +151,7 @@ func TestTyped(t *testing.T) {
 			}
 		}()
 		dev := cl.Device(plcAddr)
-		types := &Types{table, *dev, Revision{SymbolVersion: 7}}
+		types := newTypes(table, dev, Revision{SymbolVersion: 7})
 		_, err := dev.ReadTyped(t.Context(), types, "x")
 		want(t, err, adscodec.CodeBusy)
 		want(t, dev.WriteTyped(t.Context(), types, "x", value), adscodec.CodeBusy)
@@ -167,7 +165,7 @@ func TestTyped(t *testing.T) {
 			}
 		}()
 		dev := cl.Device(plcAddr)
-		_, err := dev.ReadTyped(t.Context(), &Types{table, *dev, Revision{SymbolVersion: 7}}, "x")
+		_, err := dev.ReadTyped(t.Context(), newTypes(table, dev, Revision{SymbolVersion: 7}), "x")
 		want(t, err, adscodec.CodeBusy)
 	})
 }
@@ -190,11 +188,11 @@ func TestStaleTypes(t *testing.T) {
 		err     error
 		notSent bool
 	}{
-		"changed":        {func(d *Device) *Types { return &Types{table, *d, Revision{SymbolVersion: 7}} }, counted(8), ErrStaleTypes, true},
-		"refused":        {func(d *Device) *Types { return &Types{table, *d, Revision{SymbolVersion: 7}} }, []byte{8, 7, 0, 0}, adscodec.CodeBusy, true},
-		"invalid":        {func(d *Device) *Types { return &Types{table, *d, Revision{SymbolVersion: 7}} }, counted(1, 2), ErrInvalidAnswer, true},
-		"another device": {func(d *Device) *Types { return &Types{table, *d.c.Device(other), Revision{SymbolVersion: 7}} }, nil, ErrStaleTypes, true},
-		"another client": {func(d *Device) *Types { return &Types{table, Device{&Client{}, d.addr}, Revision{SymbolVersion: 7}} }, nil, ErrStaleTypes, true},
+		"changed":        {func(d *Device) *Types { return newTypes(table, d, Revision{SymbolVersion: 7}) }, counted(8), ErrStaleTypes, true},
+		"refused":        {func(d *Device) *Types { return newTypes(table, d, Revision{SymbolVersion: 7}) }, []byte{8, 7, 0, 0}, adscodec.CodeBusy, true},
+		"invalid":        {func(d *Device) *Types { return newTypes(table, d, Revision{SymbolVersion: 7}) }, counted(1, 2), ErrInvalidAnswer, true},
+		"another device": {func(d *Device) *Types { return newTypes(table, d.c.Device(other), Revision{SymbolVersion: 7}) }, nil, ErrStaleTypes, true},
+		"another client": {func(d *Device) *Types { return newTypes(table, &Device{&Client{}, d.addr}, Revision{SymbolVersion: 7}) }, nil, ErrStaleTypes, true},
 		"no table":       {func(*Device) *Types { return nil }, nil, ErrStaleTypes, true},
 		"the zero value": {func(*Device) *Types { return &Types{} }, nil, ErrStaleTypes, true},
 	} {
@@ -227,7 +225,7 @@ func TestStaleTypes(t *testing.T) {
 		})
 	}
 	run(t, nil, func(t *testing.T, cl *Client, d *device) {
-		_, err := cl.Device(plcAddr).ReadTyped(t.Context(), &Types{table, *cl.Device(other), Revision{SymbolVersion: 7}}, "x")
+		_, err := cl.Device(plcAddr).ReadTyped(t.Context(), newTypes(table, cl.Device(other), Revision{SymbolVersion: 7}), "x")
 		want(t, err, ErrStaleTypes, ErrNotSent)
 	})
 }
@@ -243,9 +241,6 @@ func TestWriteFailsBeforeIt(t *testing.T) {
 	good := [][]byte{counted(1, 0, 0, 0), counted(entry...), counted(7)}
 	for stage, text := range []string{"open the symbol", "open the symbol", "check the types"} {
 		for _, typed := range []bool{true, false} {
-			if stage == 2 && !typed {
-				continue // WriteValue has no such request
-			}
 			for name, answer := range map[string][]byte{"timeout": nil, "refused": {8, 7, 0, 0}, "invalid": counted(1, 2, 3, 4, 5)} {
 				if stage == 1 && name == "invalid" || stage == 2 && name == "invalid" {
 					answer = counted()
@@ -255,10 +250,8 @@ func TestWriteFailsBeforeIt(t *testing.T) {
 					go func() {
 						defer close(done)
 						for range 2 {
-							if typed { // the check before opening
-								h, _ := d.next()
-								d.send(answerTo(h), counted(7))
-							}
+							h, _ := d.next() // the revision before opening
+							d.send(answerTo(h), counted(7))
 						}
 						for i := 0; i <= stage; i++ {
 							h, _ := d.next()
@@ -279,7 +272,7 @@ func TestWriteFailsBeforeIt(t *testing.T) {
 					dev := cl.Device(plcAddr)
 					var err error
 					if typed {
-						err = dev.WriteTyped(t.Context(), &Types{table, *dev, Revision{SymbolVersion: 7}}, "x", 1)
+						err = dev.WriteTyped(t.Context(), newTypes(table, dev, Revision{SymbolVersion: 7}), "x", 1)
 					} else {
 						err = dev.WriteValue(t.Context(), "x", 1)
 					}
@@ -307,7 +300,7 @@ func TestWriteFailsBeforeIt(t *testing.T) {
 			}
 		}()
 		dev := cl.Device(plcAddr)
-		err := dev.WriteTyped(t.Context(), &Types{table, *dev, Revision{SymbolVersion: 7}}, "x", 1)
+		err := dev.WriteTyped(t.Context(), newTypes(table, dev, Revision{SymbolVersion: 7}), "x", 1)
 		if want(t, err, ErrOutcomeUnknown, ErrTimeout); errors.Is(err, ErrNotSent) {
 			t.Error(err)
 		}

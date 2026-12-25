@@ -80,8 +80,8 @@ func nameData(name string) ([]byte, error) {
 	return b, nil
 }
 
-// Handle is a symbol opened for repeated access to its bytes, and to values of
-// elementary types. [TypedHandle] is the one for access with a type table. The device keeps it until
+// Handle is a symbol opened for repeated access to its bytes. It does not convert
+// values and does not check whether the PLC program changed: [TypedHandle] does. The device keeps it until
 // Close or, on most devices, the end of the connection. It belongs to the
 // connection of its client and cannot be used on another.
 //
@@ -200,31 +200,6 @@ func (h *Handle) Write(ctx context.Context, data []byte) error {
 	return h.d.Write(ctx, adscodec.GroupValueByHandle, h.handle, data)
 }
 
-// ReadValue reads the symbol and converts it with [adscodec.DecodeValue]. It
-// takes elementary types and strings, and no type table; [TypedHandle.Read] takes
-// the others too.
-func (h *Handle) ReadValue(ctx context.Context) (any, error) {
-	if _, err := adscodec.SizeOf(h.symbol.Type); err != nil {
-		return nil, fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, err)
-	}
-	b, err := h.Read(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return adscodec.DecodeValue(h.symbol.Type, b)
-}
-
-// WriteValue converts v with [adscodec.EncodeValue] and writes it. It takes
-// elementary types and strings, and no type table; [TypedHandle.Write] takes the
-// others too. It does not check whether the program changed.
-func (h *Handle) WriteValue(ctx context.Context, v any) error {
-	b, err := adscodec.EncodeValue(h.symbol.Type, v)
-	if err != nil {
-		return fmt.Errorf("symbol %q: %w: %w", h.symbol.Name, ErrNotSent, err)
-	}
-	return h.Write(ctx, b)
-}
-
 // Subscribe subscribes to the symbol; see [Device.Subscribe]. Group, Offset
 // and Length of the request are set by the handle. The subscription ends on
 // its own, not with Close of the handle.
@@ -274,28 +249,6 @@ func (h *Handle) end() (first bool, idle <-chan struct{}) {
 		return true, h.idle
 	}
 	return true, nil
-}
-
-// ReadValue reads a symbol once; see [Handle.ReadValue]. For repeated access
-// [Device.Open] is faster.
-func (d *Device) ReadValue(ctx context.Context, name string) (any, error) {
-	h, err := d.Open(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	defer h.release(ctx)
-	return h.ReadValue(ctx)
-}
-
-// WriteValue writes a symbol once; see [Handle.WriteValue]. When the symbol
-// cannot be opened, the error matches [ErrNotSent] and the cause.
-func (d *Device) WriteValue(ctx context.Context, name string, v any) error {
-	h, err := d.Open(ctx, name)
-	if err != nil {
-		return &notWritten{name, "open the symbol", err}
-	}
-	defer h.release(ctx)
-	return h.WriteValue(ctx, v)
 }
 
 // release closes the handle even when ctx ended. Its error does not change the

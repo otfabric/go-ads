@@ -54,16 +54,21 @@ func Example() {
 		fmt.Println(err)
 		return
 	}
-	level, err := plc.Open(ctx, "Main.level")
+	types, err := plc.ElementaryTypes(ctx) // plc.Types for structures, arrays and enumerations
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
-	v, err := level.ReadValue(ctx)
+	level, err := plc.OpenTyped(ctx, types, "Main.level")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	v, err := level.Read(ctx)
 	fmt.Println(v, err)
 
 	samples := make(chan client.Sample, 1)
-	sub, err := level.Subscribe(ctx, client.SubscribeRequest{}, func(s client.Sample) { samples <- s })
+	sub, err := level.Raw().Subscribe(ctx, client.SubscribeRequest{}, func(s client.Sample) { samples <- s })
 	if err != nil {
 		fmt.Println(err)
 		return

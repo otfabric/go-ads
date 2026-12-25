@@ -14,14 +14,15 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Device.SumRead`, `Device.SumWrite`, `Device.SumReadWrite` | Several of them in one command, with a result for each item |
 | `Device.Routes`, `Device.AddRoute`, `Device.RemoveRoute` | The route table of a TwinCAT device, through its system service (`adscodec.PortSystemService`) |
 | `Device.Symbols`, `Device.Symbol` | The symbol table, or one entry |
-| `Device.ReadValue`, `Device.WriteValue` | One access to a symbol by name, with conversion |
+| `Device.ReadValue`, `Device.WriteValue` | One access to a symbol of an elementary type or a string, with conversion and the checks of `TypedHandle` |
 | `Device.Types`, `Types` | The type table of a device, tied to the device, the client and the revision of the program |
+| `Device.ElementaryTypes` | `Types` with the elementary types and strings only, without reading the table of the device |
 | `Device.Revision`, `Types.Revision`, `Revision` | What tells one state of a PLC program from another: symbol version, count of online changes, compile time, and which of them the device has. A series of observations, not a snapshot |
 | `Types.List`, `Types.Lookup`, `Types.SizeOf`, `Types.EnumName`, `Types.Decode`, `Types.Encode` | Read it and convert with it, as with an `adscodec.Types` |
-| `Types.Check` | Whether the revision has changed since |
-| `Device.OpenTyped`, `TypedHandle` | Repeated access to a symbol with the type table: structures, arrays, enumerations and aliases too. The symbol, the table and its revision belong together. `Read`, `Write`, `Check`, `Symbol`, `Types`, `Revision`, `Close`; `Raw` is the `Handle` below |
+| `Types.Check` | Whether the revision has changed since. Once anything found a change, the table is stale for all that use it |
+| `Device.OpenTyped`, `TypedHandle` | Repeated access to a symbol with its types. The symbol, the types and their revision belong together. `Read` and `Write` check the revision each time; `Check`, `Symbol`, `Types`, `Revision`, `Close`; `Raw` is the `Handle` below |
 | `Device.ReadTyped`, `Device.WriteTyped` | The same for one access |
-| `Device.Open`, `Handle` | Repeated access to the bytes of a symbol, or to a value of an elementary type. It uses no type table and does not check the revision |
+| `Device.Open`, `Handle` | Repeated access to the bytes of a symbol, without conversion and without checks |
 | `Device.SumOpen`, `OpenResult`, `Device.SumClose` | Open and close several symbols with sum commands |
 | `Device.SumReadHandles`, `Device.SumWriteHandles`, `HandleWrite` | Read or write several open symbols in one command, by handle |
 | `Device.Subscribe`, `Handle.Subscribe`, `SubscribeRequest`, `Subscription`, `Sample` | Notifications, with a queue and an `OverflowPolicy` (`DropOldest`, `FailOnOverflow`) for each subscription |

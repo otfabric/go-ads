@@ -195,6 +195,10 @@ func TestOpenOrder(t *testing.T) {
 			typ := "DINT"
 			for {
 				h, b := d.next()
+				if h.Command == adscodec.CmdRead { // the symbol version, which does not show the change
+					d.send(answerTo(h), counted(7))
+					continue
+				}
 				if h.Command == adscodec.CmdWrite {
 					if bytes.HasPrefix(b, number(adscodec.GroupValueByHandle)) {
 						sent <- b[12:]
@@ -211,7 +215,7 @@ func TestOpenOrder(t *testing.T) {
 					e, _ := adscodec.Symbol{Name: "x", Type: typ, Size: 4}.Append(nil)
 					d.send(answerTo(h), counted(e...))
 				}
-				typ = "REAL" // the program changes after the first request
+				typ = "REAL" // the program changes after the request for the handle
 			}
 		}()
 		if err := c.Device(plcAddr).WriteValue(t.Context(), "x", 1); err != nil {
@@ -249,7 +253,7 @@ func TestErrNoHandle(t *testing.T) {
 		answers(refused)
 		_, err := dev.Open(ctx, "a")
 		check("handle", err, true)
-		answers(refused)
+		answers(counted(7), counted(7), refused)
 		check("handle for a write", dev.WriteValue(ctx, "a", 1), true)
 		answers(counted(1, 0, 0, 0), refused, ok())
 		_, err = dev.Open(ctx, "a")
