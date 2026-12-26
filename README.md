@@ -79,6 +79,7 @@ result, err := plc.CallMethod(ctx, types, "Main.pump", "Start", map[string]any{"
 | [docs/FEATURE-STATUS.md](docs/FEATURE-STATUS.md) | Every feature and its evidence |
 | [LIMITATIONS.md](LIMITATIONS.md) | What is missing or unverified |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Planned releases |
+| [docs/GAP-ANALYSIS.md](docs/GAP-ANALYSIS.md) | What is missing or unproven before v1.0.0, a proposal for review |
 | [docs/STANDARDS.md](docs/STANDARDS.md) | Sources of the wire format |
 | [docs/adr/](docs/adr/README.md) | Architecture decisions |
 | [TESTING.md](TESTING.md) | How to test |
