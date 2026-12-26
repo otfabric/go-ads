@@ -123,6 +123,23 @@ type Reply struct {
 	Record Record
 }
 
+// Valid tells whether a program that follows the contract can give the reply. A
+// client gets it from a device, so it can be anything.
+func (r Reply) Valid() bool {
+	switch r.Answer {
+	case AnswerRecord, RefusedOther:
+	default:
+		return r.Answer >= AnswerNoRecord && r.Answer <= RefusedFull && r.Record == Record{}
+	}
+	switch r.Record.State {
+	case StatePending:
+		return r.Record.Reason == 0
+	case StateRejected:
+		return r.Record.Reason >= ReasonRevision && r.Record.Reason <= ReasonRestart && !r.Record.CancelRequested
+	}
+	return r.Record.State.Final() && r.Record.Reason == 0 && !r.Record.CancelRequested
+}
+
 // Description is the answer to Describe.
 type Description struct {
 	Version       uint32

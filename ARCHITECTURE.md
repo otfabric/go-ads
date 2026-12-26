@@ -11,7 +11,9 @@ go-ads/
 ├── internal/
 │   ├── transport/        frames on a connection: limits and time limits
 │   ├── events/           bounded queue to application code that observes; log rate limit
-│   ├── transaction/      model of the transactions of ADR 0007; nothing uses it yet
+│   ├── transaction/      model of the transactions of ADR 0007
+│   │   ├── contract/     its methods and structures on the wire, version 0
+│   │   └── reference/    a function block for `server` that follows the model
 │   ├── pipe/             a network in memory, for tests
 │   └── leakcheck/        finds goroutines a test left behind
 ├── e2e/                  client against server on loopback TCP
@@ -65,10 +67,12 @@ In the server a handle stands for the bytes of a symbol or for a method. A call 
 
 ## Transactions
 
-`internal/transaction` is a model of [ADR 0007](docs/adr/0007-plc-side-transactions.md), without a wire format, and no other package uses it yet. It shows that the rules agree with each other in Go. **It says nothing about TwinCAT**: whether a PLC runtime can follow the rules is open until it was tried on a device.
+`internal/transaction` is a model of [ADR 0007](docs/adr/0007-plc-side-transactions.md), without a wire format. `contract` has the provisional wire form, and `reference` offers the model through ADS. No public package uses them yet. They show that the rules agree with each other in Go, and that they work over an ADS connection between go-ads and itself. **It says nothing about TwinCAT**: whether a PLC runtime can follow the rules is open until it was tried on a device.
 
 - `Program` is the part in the PLC. One lock covers admitting a request, deciding it and changing the generation, so a request is decided in the generation it was admitted for, or refused. The runtime of a PLC has to provide the same by its own means. Only `Cycle`, the task that owns the variables, gives a pending record its final state; `Cancel` marks a record that is pending.
 - `Tracker` is what a client may conclude. Only a record with the complete identity of the receipt settles a transaction. A refused request is no outcome, because the receipt can be submitted again. A `Submit` with an obsolete revision therefore gets a record that is rejected, so it stays rejected when the program returns to that revision.
+- `contract` refuses a reply that version 0 does not know, or that contradicts itself. A client takes that as no answer.
+- `reference.Block` adds the function block, the types, and the two variables with the revision to a `server.Server`. Its handlers only pass requests to the model. The values are assigned with one `Server.SetValue`, so a client never reads a part of them. A generation is 128 random bits of the operating system. That is enough for a process on a computer, and says nothing about where a PLC gets one.
 
 ## Discovery
 
