@@ -4,6 +4,7 @@ package contract_test
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"testing"
@@ -56,6 +57,24 @@ func TestLayout(t *testing.T) {
 	}
 }
 
+// arrayTypes describes each array of the identity as a type of its own, and
+// moves so many bytes from the schema to the generation.
+func arrayTypes(l map[string]*adscodec.DataType, moved uint32) {
+	id := l["ST_TransactionIdentity"]
+	id.Members[1].Size -= moved
+	id.Members[2].Size += moved
+	id.Members[2].Offset -= moved
+	for i := range id.Members {
+		m := &id.Members[i]
+		if len(m.Dimensions) == 0 {
+			continue
+		}
+		name := fmt.Sprintf("ARRAY [0..%d] OF BYTE", m.Size-1)
+		l[name] = &adscodec.DataType{Name: name, Type: "BYTE", DataType: 17, Size: m.Size, Dimensions: []adscodec.Dimension{{Length: m.Size}}}
+		m.Type, m.DataType, m.Dimensions = name, 0, nil
+	}
+}
+
 // strict is a table as that of the client.
 type strict struct{ *adscodec.Types }
 
@@ -104,23 +123,26 @@ func TestCheck(t *testing.T) {
 		"values are a number": {func(l map[string]*adscodec.DataType) {
 			in(submit(l), 1).Type, in(submit(l), 1).DataType = "DINT", 3
 		}, false},
-		"no block":       {func(l map[string]*adscodec.DataType) { delete(l, block) }, false},
-		"no method":      {func(l map[string]*adscodec.DataType) { l[block].Methods = l[block].Methods[:3] }, false},
-		"return type":    {func(l map[string]*adscodec.DataType) { submit(l).ReturnType = "ST_Other" }, false},
-		"return size":    {func(l map[string]*adscodec.DataType) { submit(l).ReturnSize++ }, false},
-		"inputs":         {func(l map[string]*adscodec.DataType) { submit(l).Parameters = submit(l).Parameters[:1] }, false},
-		"name of input":  {func(l map[string]*adscodec.DataType) { in(submit(l), 1).Name = "value" }, false},
-		"type of input":  {func(l map[string]*adscodec.DataType) { in(submit(l), 0).Type = "ST_Other" }, false},
-		"size of input":  {func(l map[string]*adscodec.DataType) { in(submit(l), 0).Size++ }, false},
-		"output":         {func(l map[string]*adscodec.DataType) { in(submit(l), 1).Flags = adscodec.ParameterFlagOut }, false},
-		"no structure":   {func(l map[string]*adscodec.DataType) { delete(l, "ST_TransactionReply") }, false},
-		"size":           {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Size++ }, false},
-		"member":         {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Name = "why" }, false},
-		"type of member": {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[4].Type = "DINT" }, false},
-		"offset":         {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Offset++ }, false},
-		"size of member": {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Size++ }, false},
-		"dimensions":     {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Dimensions = nil }, false},
-		"length":         {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Dimensions[0].Length++ }, false},
+		// Seen with the server of Beckhoff's .NET package.
+		"arrays as types":                 {func(l map[string]*adscodec.DataType) { arrayTypes(l, 0) }, true},
+		"arrays as types, another length": {func(l map[string]*adscodec.DataType) { arrayTypes(l, 1) }, false},
+		"no block":                        {func(l map[string]*adscodec.DataType) { delete(l, block) }, false},
+		"no method":                       {func(l map[string]*adscodec.DataType) { l[block].Methods = l[block].Methods[:3] }, false},
+		"return type":                     {func(l map[string]*adscodec.DataType) { submit(l).ReturnType = "ST_Other" }, false},
+		"return size":                     {func(l map[string]*adscodec.DataType) { submit(l).ReturnSize++ }, false},
+		"inputs":                          {func(l map[string]*adscodec.DataType) { submit(l).Parameters = submit(l).Parameters[:1] }, false},
+		"name of input":                   {func(l map[string]*adscodec.DataType) { in(submit(l), 1).Name = "value" }, false},
+		"type of input":                   {func(l map[string]*adscodec.DataType) { in(submit(l), 0).Type = "ST_Other" }, false},
+		"size of input":                   {func(l map[string]*adscodec.DataType) { in(submit(l), 0).Size++ }, false},
+		"output":                          {func(l map[string]*adscodec.DataType) { in(submit(l), 1).Flags = adscodec.ParameterFlagOut }, false},
+		"no structure":                    {func(l map[string]*adscodec.DataType) { delete(l, "ST_TransactionReply") }, false},
+		"size":                            {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Size++ }, false},
+		"member":                          {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Name = "why" }, false},
+		"type of member":                  {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[4].Type = "DINT" }, false},
+		"offset":                          {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Offset++ }, false},
+		"size of member":                  {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Size++ }, false},
+		"dimensions":                      {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Dimensions = nil }, false},
+		"length":                          {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Dimensions[0].Length++ }, false},
 	} {
 		types := map[string]*adscodec.DataType{}
 		for _, e := range append(contract.Types(), contract.BlockType(block, "ST_Values", 4), adscodec.DataType{Name: "ST_Values", DataType: 65, Size: 4,

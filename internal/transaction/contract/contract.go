@@ -143,6 +143,7 @@ func Check(types Table, block string) (values string, err error) {
 	for _, want := range Types() {
 		have, _ := types.Lookup(want.Name)
 		same := have.Size == want.Size && slices.EqualFunc(have.Members, want.Members, func(a, b adscodec.DataType) bool {
+			a = array(types, a)
 			return a.Name == b.Name && strings.EqualFold(a.Type, b.Type) && a.Size == b.Size && a.Offset == b.Offset &&
 				slices.EqualFunc(a.Dimensions, b.Dimensions, func(a, b adscodec.Dimension) bool { return a.Length == b.Length })
 		})
@@ -151,6 +152,15 @@ func Check(types Table, block string) (values string, err error) {
 		}
 	}
 	return values, nil
+}
+
+// array returns a member that is an array as one with dimensions. A device can
+// also describe it as a type of its own, such as "ARRAY [0..15] OF BYTE".
+func array(types Table, m adscodec.DataType) adscodec.DataType {
+	if e, ok := types.Lookup(m.Type); ok && len(m.Dimensions) == 0 && len(e.Dimensions) > 0 {
+		m.Type, m.Dimensions = e.Type, e.Dimensions
+	}
+	return m
 }
 
 const (
