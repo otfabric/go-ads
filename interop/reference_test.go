@@ -228,61 +228,132 @@ func (a answer) String() string {
 	return a.Error.Code
 }
 
-// differences are the answers of a reference client to package server that are
-// not the expected ones, and why. One that no longer appears fails the test.
-var differences = []struct{ adapter, what, outcome, why string }{
-	{"beckhoff-dotnet", `lword (first|last)`, `.*"[A-Za-z0-9+/]+="}`, "gives an LWORD as bytes when the type table has no entry for it, as here"},
-	{"beckhoff-dotnet", `lword write`, `protocol-error`, "the same, with a NullReferenceException"},
-	{"beckhoff-dotnet", `sum notify`, `unsupported`, "the package subscribes to handles only"},
-	{"adslib", `sint write`, `{}, stored 31`, "SymbolAccess::Write has no case for a SINT: it writes the text 127, cut to one byte, and reports success"},
-	{"adslib", `lint write`, `{}, stored 3932323333373230`, "the same for a LINT: the text 92233720"},
-	{"adslib", `(sint|lint|wstring|negative|grid|outer|inners) (first|last)`, `unsupported`, "the library does not convert the type"},
-	{"adslib", `(wstring|negative|grid|outer|inners) write`, `unsupported`, "the library does not convert the type"},
-	{"ads-client", `(ldate|ltod|ldt) (first|write|last)`, `protocol-error`, "the library does not know the type"},
-	{"ads-client", `grid write`, `{}, stored 06000500040003000200ffff, changed 12 bytes behind it`, "counts the size of an element once for each dimension, and sends 24 bytes for 12: the next variable is overwritten, and the caller gets a success"},
-	{"ads-client", `handles`, `protocol-error`, "asks for the size and the type behind each handle, which this server does not send"},
-	{"ads-async", `(lword|lint|ulint|ltime|ldate|ltod|ldt) (first|write|last)`, `protocol-error`, "takes these types for 4 bytes on Linux"},
-	{"ads-async", `(wstring|negative|grid|outer|inners) (first|write|last)`, `protocol-error`, "the library does not convert the type"},
-	{"ads-async", `string write`, `protocol-error`, "the library writes ASCII only"},
-	{"ads-async", `add-route-refused`, `timeout`, "knows another layout of a refusal"},
-	{"ads-async", `cyclic`, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
-	{"ads-rs", `cyclic`, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
-	{"ads-rs", `sum read`, `ads-error 1793`, "its sum read is 0xF083, which this server does not have"},
-	{"plc4x", `\w+ (first|write|last)`, `protocol-error`, "subscribes to 0xF008 when it connects, which this server refuses"},
-	{"plc4x", `sum read`, `protocol-error`, "gives no ADS error when an item fails"},
-	{"plc4x", `(symbols|types|on-change|cyclic|unknown)`, `protocol-error`, "the same"},
-	{"pyads", `string (write|last)`, `(ads-error 1797|protocol-error)`, "sends a STRING as UTF-8, which is too long"},
-	{"pyads", `(negative|grid|outer|inners) (first|write|last)`, `protocol-error`, "the library does not convert the type"},
-	{"pyads", `add-route-refused`, `protocol-error`, "knows another layout of a refusal"},
+// allTypes are the names in limits.
+const allTypes = "bool byte word dword lword sint usint int uint dint udint lint ulint real lreal string wstring time date tod dt ltime ldate ltod ldt enum negative grid outer inners"
+
+// differences are the cases for which a reference client does not give the
+// expected answer with package server, with the whole outcome (a regular
+// expression) and why. Each case has to run and to differ in just this way.
+var differences = []struct {
+	adapter      string
+	cases        []string
+	outcome, why string
+}{
+	{"beckhoff-dotnet", []string{"lword first"}, `\{"value":"AAAAAAAAAAA="\}`, "gives an LWORD as bytes when the type table has no entry for it, as here"},
+	{"beckhoff-dotnet", []string{"lword last"}, `\{"value":"//////////8="\}`, "gives an LWORD as bytes when the type table has no entry for it, as here"},
+	{"beckhoff-dotnet", []string{"lword write"}, `protocol-error, nothing changed`, "the same, with a NullReferenceException"},
+	{"beckhoff-dotnet", []string{"sum notify"}, `unsupported`, "the package subscribes to handles only"},
+	{"adslib", []string{"sint write"}, `\{\}, stored 31`, "SymbolAccess::Write has no case for a SINT: it writes the text 127, cut to one byte, and reports success"},
+	{"adslib", []string{"lint write"}, `\{\}, stored 3932323333373230`, "the same for a LINT: the text 92233720"},
+	{"adslib", each("sint lint wstring negative grid outer inners", "first last"), `unsupported`, "the library does not convert the type"},
+	{"adslib", each("wstring negative grid outer inners", "write"), `unsupported, nothing changed`, "the library does not convert the type"},
+	{"ads-client", each("ldate ltod ldt", "first last"), `protocol-error`, "the library does not know the type"},
+	{"ads-client", each("ldate ltod ldt", "write"), `protocol-error, nothing changed`, "the library does not know the type"},
+	{"ads-client", []string{"grid write"}, `\{\}, stored 06000500040003000200ffff, changed \+12 to 00, changed \+20 to 00`, "counts the size of an element once for each dimension, and sends 24 bytes for 12: zeros go over the next variable, which had two other bytes there, and the caller gets a success"},
+	{"ads-client", []string{"handles"}, `protocol-error`, "asks for the size and the type behind each handle, which this server does not send"},
+	{"ads-async", each("lword lint ulint ltime ldate ltod ldt", "first last"), `protocol-error`, "takes these types for 4 bytes on Linux"},
+	{"ads-async", each("lword lint ulint ltime ldate ltod ldt", "write"), `protocol-error, nothing changed`, "takes these types for 4 bytes on Linux"},
+	{"ads-async", each("wstring negative grid outer inners", "first last"), `protocol-error`, "the library does not convert the type"},
+	{"ads-async", each("wstring negative grid outer inners", "write"), `protocol-error, nothing changed`, "the library does not convert the type"},
+	{"ads-async", []string{"string write"}, `protocol-error, nothing changed`, "the library writes ASCII only"},
+	{"ads-async", []string{"add-route-refused"}, `timeout`, "knows another layout of a refusal"},
+	{"ads-async", []string{"cyclic"}, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
+	{"ads-rs", []string{"cyclic"}, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
+	{"ads-rs", []string{"sum read"}, `ads-error 1793`, "its sum read is 0xF083, which this server does not have"},
+	{"plc4x", each(allTypes, "first last"), `protocol-error`, "subscribes to 0xF008 when it connects, which this server refuses"},
+	{"plc4x", each(allTypes, "write"), `protocol-error, nothing changed`, "the same"},
+	{"plc4x", []string{"symbols", "on-change", "cyclic", "unknown"}, `protocol-error`, "the same"},
+	{"plc4x", []string{"sum read", "sum write"}, `protocol-error`, "gives no ADS error when an item fails"},
+	{"pyads", []string{"string write"}, `ads-error 1797, nothing changed`, "sends a STRING as UTF-8, which is too long"},
+	{"pyads", []string{"string last"}, `protocol-error`, "reads a STRING as UTF-8, and this one is not"},
+	{"pyads", each("negative grid outer inners", "first last"), `protocol-error`, "the library does not convert the type"},
+	{"pyads", each("negative grid outer inners", "write"), `protocol-error, nothing changed`, "the library does not convert the type"},
+	{"pyads", []string{"add-route-refused"}, `protocol-error`, "knows another layout of a refusal"},
 }
 
 // report collects what a reference client answered.
 type report struct {
 	adapter string
 	mu      sync.Mutex
-	seen    map[int]bool // the differences
+	seen    map[string]bool // the cases that ran and have a difference
 }
 
+// check takes the outcome of one case: the expected one, or the whole of the
+// difference listed for this very case.
 func (r *report) check(t *testing.T, what, outcome string, ok bool) {
 	t.Helper()
-	i := slices.IndexFunc(differences, func(d struct{ adapter, what, outcome, why string }) bool {
-		return d.adapter == r.adapter && regexp.MustCompile("^(?:"+d.what+")$").MatchString(what)
-	})
-	switch {
-	case ok:
-	case i >= 0 && regexp.MustCompile("^(?:"+differences[i].outcome+")").MatchString(outcome):
+	listed, matches := difference(r.adapter, what, outcome)
+	if listed {
 		r.mu.Lock()
-		r.seen[i] = true
+		r.seen[what] = true
 		r.mu.Unlock()
-	default:
+	}
+	switch {
+	case ok && listed:
+		t.Errorf("%s: no difference any more, remove it", what)
+	case !ok && !matches:
 		t.Errorf("%s: %s", what, outcome)
 	}
 }
 
+// difference reports whether a case is listed, and with this outcome.
+func difference(adapter, what, outcome string) (listed, matches bool) {
+	for _, d := range differences {
+		if d.adapter == adapter && slices.Contains(d.cases, what) {
+			return true, regexp.MustCompile(`^(?:` + d.outcome + `)$`).MatchString(outcome)
+		}
+	}
+	return false, false
+}
+
+// finish fails for every listed case that did not run.
 func (r *report) finish(t *testing.T) {
-	for i, d := range differences {
-		if d.adapter == r.adapter && !r.seen[i] {
-			t.Errorf("no difference any more, remove it: %s, %s", d.what, d.why)
+	for _, d := range differences {
+		for _, what := range d.cases {
+			if d.adapter == r.adapter && !r.seen[what] {
+				t.Errorf("%s: listed as a difference, and did not run", what)
+			}
+		}
+	}
+}
+
+// each is every one of the names with every one of the steps.
+func each(names, steps string) (cases []string) {
+	for _, name := range strings.Fields(names) {
+		for _, step := range strings.Fields(steps) {
+			cases = append(cases, name+" "+step)
+		}
+	}
+	return cases
+}
+
+func TestDifferences(t *testing.T) {
+	seen := map[string]bool{}
+	for _, d := range differences {
+		for _, what := range d.cases {
+			if key := d.adapter + " " + what; seen[key] {
+				t.Errorf("%s is there twice", key)
+			} else {
+				seen[key] = true
+			}
+		}
+	}
+	if _, matches := difference("adslib", "sint write", "{}, stored 31"); !matches {
+		t.Error("a listed outcome does not match")
+	}
+	for _, outcome := range []string{"{}, stored 31, changed +1 to ff", "{}, stored 3132", "x{}, stored 31"} {
+		if listed, matches := difference("adslib", "sint write", outcome); !listed || matches {
+			t.Errorf("%s passes for {}, stored 31", outcome)
+		}
+	}
+	before := []byte{1, 2, 3, 4, 5, 6}
+	for want, after := range map[string][]byte{
+		"nothing changed": before,
+		"stored 0909":     {1, 2, 9, 9, 5, 6},
+		"stored 0304, changed -2 to 08, changed +2 to 0907": {8, 2, 3, 4, 9, 7},
+	} {
+		if got := changes(before, after, 2, 4); got != want {
+			t.Errorf("%s, want %s", got, want)
 		}
 	}
 }
@@ -296,7 +367,7 @@ func testTypesServer(t *testing.T, net string, f Fixture, raw []byte, target ams
 	for i, adapter := range references {
 		t.Run(adapter, func(t *testing.T) {
 			t.Parallel()
-			r := &report{adapter: adapter, seen: map[int]bool{}}
+			r := &report{adapter: adapter, seen: map[string]bool{}}
 			can := capabilitiesOf(t, adapter)
 			t.Run("part", func(t *testing.T) {
 				for part := range parts {
@@ -322,6 +393,25 @@ func testTypesServer(t *testing.T, net string, f Fixture, raw []byte, target ams
 			r.finish(t)
 		})
 	}
+}
+
+// changes tells what a write did to the memory: what the variable at from has
+// now, and every other byte that is not as it was.
+func changes(before, after []byte, from, to int) string {
+	if bytes.Equal(before, after) {
+		return "nothing changed"
+	}
+	out := fmt.Sprintf("stored %x", after[from:to])
+	for i := 0; i < len(after); i++ {
+		at := i
+		for i < len(after) && (i < from || i >= to) && after[i] != before[i] {
+			i++
+		}
+		if i > at {
+			out += fmt.Sprintf(", changed %+d to %x", at-from, after[at:i])
+		}
+	}
+	return out
 }
 
 // parts is how many servers share the types: a start of a client takes most of
@@ -364,19 +454,13 @@ func testValues(t *testing.T, r *report, p peer, can capabilities, d *client.Dev
 			}
 		}
 		read("first", s.JSON)
-		want := memory()
-		before := bytes.Clone(want[from:to])
+		first := memory()
+		want, before := bytes.Clone(first), bytes.Clone(first[from:to])
 		copy(want[from:], after)
 		if slices.Contains(can.Client, "write-value") {
 			a := p.run(t, "write-value", "--symbol", s.Name, "--value", l.value)
 			got := memory()
-			outcome := fmt.Sprintf("%s, stored %x", a, got[from:to])
-			for n := size; n > to; n-- {
-				if got[n-1] != want[n-1] {
-					outcome += fmt.Sprintf(", changed %d bytes behind it", len(after))
-					break
-				}
-			}
+			outcome := a.String() + ", " + changes(first, got, from, to)
 			r.check(t, l.symbol+" write", outcome, a.OK && bytes.Equal(got, want))
 			if err := d.Write(t.Context(), e.Group, 0, want); err != nil {
 				t.Fatal(err)
