@@ -86,6 +86,9 @@ type TransMode uint32
 const (
 	TransCyclic   TransMode = 3 // every cycle
 	TransOnChange TransMode = 4 // when the value differs at the end of a cycle
+	// The same, looked at in the context of the task that the value belongs to.
+	TransCyclicInContext   TransMode = 5
+	TransOnChangeInContext TransMode = 6
 )
 
 // ReturnCode is an ADS or AMS return code. Every value but 0 is an error, and

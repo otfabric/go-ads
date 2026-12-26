@@ -227,7 +227,7 @@ func (s *Server) accept(nc net.Conn) {
 		return
 	}
 	c := &conn{s: s, id: id, remote: remote, t: transport.NewTCP(nc, uint32(s.cfg.limits.FrameData), s.cfg.ioTimeout),
-		out: make(chan outFrame, 32), changed: make(chan struct{}, 1), handles: map[uint32]target{}, subs: map[uint32]*subscription{}}
+		out: make(chan outFrame, 32), changed: make(chan struct{}, 1), handles: map[uint32]target{}, subs: map[uint32]*subscription{}, batches: map[ams.Addr]*batch{}}
 	c.ctx, c.cancel = context.WithCancel(s.ctx)
 	s.conns[c] = struct{}{}
 	s.stats.accepted.Add(1)
@@ -364,8 +364,8 @@ type Stats struct {
 	Refused       uint64 `json:"refused"`       // connections
 	Requests      uint64 `json:"requests"`      // answered or being answered
 	Malformed     uint64 `json:"malformed"`     // frames that were refused, dropped or ended a connection
-	Notifications uint64 `json:"notifications"` // sent
-	Delayed       uint64 `json:"delayed"`       // notifications put off because the client was slow or memory was short
+	Notifications uint64 `json:"notifications"` // frames that were sent, each with one sample or more
+	Delayed       uint64 `json:"delayed"`       // samples put off because the client was slow or memory was short
 	Compatibility uint64 `json:"compatibility"` // requests accepted because of [WithCompatibility]
 	HandlersBusy  uint64 `json:"handlersBusy"`  // requests refused because every handler slot was taken
 	HandlersLate  uint64 `json:"handlersLate"`  // handlers that returned after their request had ended

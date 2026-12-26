@@ -80,8 +80,10 @@ var headerNames = map[string]struct {
 	"StateIncompatible": {adscodec.StateIncompatible, "ADSSTATE_INCOMPATIBLE"},
 	"StateException":    {adscodec.StateException, "ADSSTATE_EXCEPTION"},
 
-	"TransCyclic":   {adscodec.TransCyclic, "ADSTRANS_SERVERCYCLE"},
-	"TransOnChange": {adscodec.TransOnChange, "ADSTRANS_SERVERONCHA"},
+	"TransCyclic":            {adscodec.TransCyclic, "ADSTRANS_SERVERCYCLE"},
+	"TransOnChange":          {adscodec.TransOnChange, "ADSTRANS_SERVERONCHA"},
+	"TransCyclicInContext":   {adscodec.TransCyclicInContext, "ADSTRANS_SERVERCYCLE2"},
+	"TransOnChangeInContext": {adscodec.TransOnChangeInContext, "ADSTRANS_SERVERONCHA2"},
 
 	"CodeOK":                     {adscodec.CodeOK, "ADSERR_NOERR"},
 	"CodeTargetPortNotFound":     {adscodec.CodeTargetPortNotFound, "GLOBALERR_TARGET_PORT"},

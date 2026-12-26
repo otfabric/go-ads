@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"slices"
 	"time"
 
 	"github.com/otfabric/go-ads/adscodec"
@@ -15,13 +16,34 @@ type subscription struct {
 	handle   uint32
 	client   ams.Addr
 	reg      region
+	version  bool // of the symbol table, in place of the bytes of reg
 	cyclic   bool
 	cycle    time.Duration
-	started  bool // the client was sent the handle
+	delay    time.Duration // how long a sample can wait for others
+	started  bool          // the client was sent the handle
 	due      time.Time
-	last     []byte // the value sent last; nil before the first
+	last     []byte // the value sampled last; nil before the first
 	reserved int64
 }
+
+// batch has the samples for one client that go into the next frame.
+type batch struct {
+	samples []held
+	size    int       // of the frame
+	due     time.Time // when the first one has waited long enough
+}
+
+// held is a sample that was not sent yet.
+type held struct {
+	sub      *subscription
+	time     time.Time
+	value    []byte
+	before   []byte // the value before it
+	reserved int64
+}
+
+// heldOverhead covers a sample that waits, and its headers in the frame.
+const heldOverhead = 128
 
 // subscriptionOverhead covers a subscription and the headers in front of its
 // last value.
@@ -48,6 +70,12 @@ func (c *conn) subscribe(h ams.Header, r adscodec.AddNotificationRequest) {
 		} else if r.Length == 0 || r.Length > full.size {
 			code = adscodec.CodeInvalidSize
 		}
+	case adscodec.GroupSymbolVersion:
+		if reg.size = 1; r.Offset != 0 {
+			code = adscodec.CodeInvalidIndexOffset
+		} else if r.Length != 1 {
+			code = adscodec.CodeInvalidSize
+		}
 	default:
 		code = adscodec.CodeInvalidIndexGroup
 	}
@@ -61,7 +89,7 @@ func (c *conn) subscribe(h ams.Header, r adscodec.AddNotificationRequest) {
 		c.answer(h, code, nil)
 		return
 	}
-	sub := &subscription{client: h.Source, reg: reg, cyclic: r.Mode == adscodec.TransCyclic, cycle: max(r.Cycle, c.s.cfg.minCycle),
+	sub := &subscription{client: h.Source, reg: reg, version: r.Group == adscodec.GroupSymbolVersion, cyclic: r.Mode == adscodec.TransCyclic, cycle: max(r.Cycle, c.s.cfg.minCycle), delay: r.MaxDelay,
 		reserved: subscriptionOverhead + int64(reg.size)}
 	if !c.s.reserve(sub.reserved) {
 		c.answer(h, adscodec.CodeNoMemory, nil)
@@ -115,7 +143,12 @@ func (c *conn) notify() {
 		for _, sub := range c.subs {
 			c.s.memory.Add(-sub.reserved)
 		}
-		c.subs = nil
+		for _, b := range c.batches {
+			for _, h := range b.samples {
+				c.s.memory.Add(-h.reserved)
+			}
+		}
+		c.subs, c.batches = nil, nil
 	}()
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
@@ -130,7 +163,8 @@ func (c *conn) notify() {
 	}
 }
 
-// sendDue sends what is due at now and returns the time until the next sample.
+// sendDue takes the samples that are due at now, sends the batches that are, and
+// returns the time until the next of either.
 func (c *conn) sendDue(now time.Time) time.Duration {
 	next := now.Add(time.Hour)
 	c.subMu.Lock()
@@ -147,37 +181,89 @@ func (c *conn) sendDue(now time.Time) time.Duration {
 			next = sub.due
 		}
 	}
+	for client, b := range c.batches {
+		if !b.due.After(now) {
+			c.flush(client)
+		} else if b.due.Before(next) {
+			next = b.due
+		}
+	}
 	return max(time.Until(next), 0)
 }
 
-// sample sends the value of sub, if it has to. It never waits: when the client
-// is slow, the sample is put off to the next cycle, which sends the value of
-// that time.
+// sample adds the value of sub to the batch of its client, if it has to. When
+// memory is short, the sample is put off to the next cycle, which takes the value
+// of that time.
 func (c *conn) sample(sub *subscription, now time.Time) {
-	const before = ams.HeaderLen + adscodec.NotificationOverhead
-	reserved := before + int64(sub.reg.size)
+	reserved := heldOverhead + int64(sub.reg.size)
 	if !c.s.reserve(reserved) {
 		c.s.stats.delayed.Add(1)
 		return
 	}
-	// The value is read into its place in the frame, and stays there as last.
-	frame := c.s.table.appendTo(make([]byte, before, reserved), sub.reg)
-	value := frame[before:]
+	var value []byte
+	if sub.version {
+		value = []byte{c.s.table.currentVersion()}
+	} else {
+		value = c.s.table.appendTo(make([]byte, 0, sub.reg.size), sub.reg)
+	}
 	if !sub.cyclic && sub.last != nil && bytes.Equal(value, sub.last) {
 		c.s.memory.Add(-reserved)
 		return
 	}
-	h := ams.Header{Target: sub.client, Source: c.s.addr, Command: adscodec.CmdNotification, StateFlags: adscodec.FlagCommand, Length: adscodec.NotificationOverhead + sub.reg.size}
-	// It cannot fail: subscribe has checked the size.
-	frame, _ = adscodec.AppendNotification(h.Append(frame[:0]), []adscodec.Sample{{Handle: sub.handle, Time: now, Data: value}})
-	select {
-	case c.out <- outFrame{b: frame, reserved: reserved, notification: true}:
-		sub.last = value
-		if c.ctx.Err() != nil {
-			c.drain()
+	// A sample needs less than this when it shares its time with the one before.
+	size := adscodec.NotificationOverhead + len(value)
+	b := c.batches[sub.client]
+	if b != nil && uint64(b.size+size) > uint64(c.s.cfg.limits.FrameData) {
+		c.flush(sub.client)
+		b = nil
+	}
+	due := now.Add(sub.delay)
+	if b == nil {
+		b = &batch{due: due}
+		c.batches[sub.client] = b
+	}
+	if due.Before(b.due) {
+		b.due = due
+	}
+	b.samples = append(b.samples, held{sub, now, value, sub.last, reserved})
+	b.size += size
+	sub.last = value
+}
+
+// flush sends the samples of a client in one frame. It never waits: when the
+// client is slow they are left out, and the next cycle of each subscription
+// compares with the value that was sent last.
+func (c *conn) flush(client ams.Addr) {
+	b := c.batches[client]
+	delete(c.batches, client)
+	var samples []adscodec.Sample
+	for _, h := range b.samples {
+		c.s.memory.Add(-h.reserved)
+		if c.subs[h.sub.handle] == h.sub { // the client may have ended it
+			samples = append(samples, adscodec.Sample{Handle: h.sub.handle, Time: h.time, Data: h.value})
 		}
-	default:
-		c.s.memory.Add(-reserved)
-		c.s.stats.delayed.Add(1)
+	}
+	if len(samples) == 0 {
+		return
+	}
+	reserved := ams.HeaderLen + int64(b.size)
+	if c.s.reserve(reserved) {
+		// It cannot fail: subscribe and sample have checked the size.
+		data, _ := adscodec.AppendNotification(make([]byte, ams.HeaderLen, reserved), samples)
+		h := ams.Header{Target: client, Source: c.s.addr, Command: adscodec.CmdNotification, StateFlags: adscodec.FlagCommand, Length: uint32(len(data) - ams.HeaderLen)}
+		h.Append(data[:0])
+		select {
+		case c.out <- outFrame{b: data, reserved: reserved, notification: true}:
+			if c.ctx.Err() != nil {
+				c.drain()
+			}
+			return
+		default:
+			c.s.memory.Add(-reserved)
+		}
+	}
+	c.s.stats.delayed.Add(uint64(len(samples)))
+	for _, h := range slices.Backward(b.samples) {
+		h.sub.last = h.before
 	}
 }

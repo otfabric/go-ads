@@ -37,6 +37,7 @@ type conn struct {
 	changed chan struct{} // capacity 1: wakes notify
 	subMu   sync.Mutex
 	subs    map[uint32]*subscription
+	batches map[ams.Addr]*batch // of samples to send, by client
 	nextSub uint32
 }
 
