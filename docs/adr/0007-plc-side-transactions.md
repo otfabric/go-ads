@@ -1,6 +1,6 @@
 # ADR 0007: Transactions that the PLC program applies
 
-- Status: Proposed. The maintainer accepted the architecture in principle on 2026-12-26 and asked for the amendments that are in this text
+- Status: Accepted (maintainer, 2026-12-26), with the amendments of two reviews. Experimental: contract version 0, not validated with TwinCAT
 - Date: 2026-12-26
 
 ## Context
@@ -27,7 +27,8 @@ So this record is about a contract between a client and code in the PLC program.
 | Transaction | One set of values that the program applies as a whole or not at all |
 | Identifier | 128 random bits that the caller makes for one transaction |
 | Generation | 128 bits that name one unbroken memory of the program for records. The program makes a new one each time it can have lost records, or is about to drop some, and never uses one again |
-| Record | What the program remembers about a transaction: its identifier, its state, the revision, and a copy or a digest of the values |
+| Digest | SHA-256 over the encoded values, as they are sent |
+| Record | What the program remembers about a transaction: its identifier, its state, the revision and the digest, and the values as long as it can apply them |
 | Receipt | What the caller keeps to find a transaction again: see decision 8 |
 
 ### Who does what
@@ -55,14 +56,18 @@ So this record is about a contract between a client and code in the PLC program.
 
    The names, the types and the version are fixed when an implementation has run on a device, not before.
 
-5. **`Submit` is a versioned contract of its own.** Its signature is fixed for a version of the contract, and is never edited: a change is a new version, with a method of another name next to the old one. Its first input is a header with the version, the identifier, the generation, the identity of the schema, and the revision of the program that the client converted the values with: the count of online changes and the time the program was compiled.
+5. **`Submit` is a versioned contract of its own.** Its signature is fixed for a version of the contract, and is never edited: a change is a new version, with a method of another name next to the old one. Its first input is a header with the version, the identifier, the generation, the identity of the schema, the digest of the values, and the revision of the program that the client converted the values with: the count of online changes and the time the program was compiled.
 
    - The identity of the schema is a constant that the program declares with the structure of the values, and that its author changes with it. The client compares it with the one it was made for, and the program with its own. It finds an author's change that the revision does not explain, not a forgotten constant, so it does not replace the revision.
    - A header in a fixed place does not prove that the TwinCAT runtime hands over the original bytes when an online change comes between the call and the method. **This is an assumption until a device shows it.** One alternative to try there: the method takes the values as bytes in a structure of fixed size with their length, so that its signature stays the same when the values change, and the program converts them after it has compared the header.
 
 6. **The program compares the revision with its own**, twice: when it receives the transaction, before it looks at the values, and in the cycle in which it applies them, before the first assignment. When it differs, nothing is applied. This closes the gap of ADR 0006 for the values, provided that the program sees its new counter whenever it runs with a new layout. That is the first question for a device.
 
-7. **An identifier is applied at most once.** When `Submit` comes with one that has a record, the program applies nothing because of it. With the same values and revision it answers with the record. With others it refuses the request, and the record stays what it was.
+7. **A transaction is applied at most once.** That is about its complete identity: the generation and the identifier in it, not the identifier alone over all generations. When `Submit` comes with an identity that has a record, the program applies nothing because of it. With the same digest and revision it answers with the record. With others it refuses the request, and the record stays what it was. `Cancel` with another digest or revision is refused in the same way: it is about another transaction.
+
+   The digest is made by the library from the bytes that it sends. The program keeps and compares it, and does not have to work it out itself.
+
+   **The library never gives an existing transaction another generation or identifier**, not after a refusal, a reconnect or a restart either. Trying again under a new identity is a new transaction, which only the caller can ask for.
 
 8. **A transaction has a complete identity, the receipt**, and the caller stores it before `Submit` is sent:
 
@@ -72,9 +77,12 @@ So this record is about a contract between a client and code in the PLC program.
    | Version of the contract, and identity of the schema | What the program was asked with |
    | Generation | Whose memory can answer |
    | Identifier | Which transaction |
-   | Revision of the program at `Submit` | What the values were converted with. `Status` returns it, so that a mix-up shows |
+   | Revision of the program that the values were converted with | `Status` returns it, so that a mix-up shows |
+   | Digest of the encoded values | That the values of `Submit` are those of `Prepare`. `Status` returns it too |
 
-   The library gives the receipt before it sends anything, in a form to store, and takes it back after a restart of the client. `Status` and `Cancel` need no more than a receipt. They read the methods of the program as it is now, and send the original identity: the revision in it is not compared with that of the program, because asking about an old transaction has to work after an online change. When the device no longer has a version of the contract that can answer, the outcome stays unknown.
+   The library gives the receipt before it sends anything, in a form to store, and takes it back after a restart of the client. `Submit` compares the digest of the values it is given with that in the receipt, and sends nothing when they differ. A record whose digest or revision is not that of the receipt is not taken as an answer about this transaction: the outcome is unknown.
+
+   `Status` and `Cancel` need no more than a receipt. They read the methods of the program as it is now, and send the original identity: the revision in it is not compared with that of the program, because asking about an old transaction has to work after an online change. When the device no longer has a version of the contract that can answer, the outcome stays unknown.
 
    A NetID can be given to another device. The generation is random, so the other device does not know it.
 
@@ -85,7 +93,9 @@ So this record is about a contract between a client and code in the PLC program.
    - The number of records is fixed. `Submit` and `Cancel` for an identifier without a record both need a free one.
    - **When none is free, the program refuses the request with "full"**, and changes nothing. It does not drop an old record to make room, also not a cancelled one: that record is what keeps a late `Submit` out.
    - A `Cancel` that is refused because of that settles nothing. To make this rare, the program keeps a part of the records for `Cancel` only, and `Describe` says how many are free.
-   - The program ends a generation when it decides to, for example when the records are nearly full. It does so only while none is `Pending`: it stops accepting new transactions, waits until those it has are final, and then makes a new generation. It keeps the records of the previous one as long as it can, for `Status` only.
+   - The program ends a generation when it decides to, for example when the records are nearly full. It stops accepting new transactions, which it refuses with "closing", waits until those it has are final, and then makes a new generation. A `Cancel` is still accepted in the meantime.
+   - **What was admitted belongs to the generation.** A generation does not end while a submission or a cancellation that the program accepted waits in a queue, or while a method is between comparing the generation and queueing the request. Admitting, draining and changing the generation are therefore synchronized with each other: a request is either decided in the generation it was admitted for, or refused.
+   - After a change the program keeps the records of the previous one as long as it can, for `Status` only.
    - `Submit` with a generation that ended is refused, also when its record is still there. That is about the request: see decision 11.
 
 10. **A generation must be new after everything that can lose records**: a cold start, a download, a reset of the variables, a restore of an older state of persistent variables, and an online change that initializes the function block again.
@@ -114,9 +124,9 @@ So this record is about a contract between a client and code in the PLC program.
     |---|---|---|
     | Record | All | Its state. The only answer that gives one |
     | No record | `Status` | That there is none in this generation. `Submit` can still be on its way |
-    | Refused: other values | `Submit` | The identifier has a record made with other values. The answer includes its state, which stays: `Applied` stays `Applied` |
+    | Refused: other values | `Submit`, `Cancel` | The identifier has a record made with another digest or revision. The answer includes its state, which stays: `Applied` stays `Applied` |
     | Refused: generation | All | **Nothing.** The transaction can have been applied in that generation |
-    | Refused: full, version, schema, revision, or no generation | `Submit`, `Cancel` | This request did nothing, and there is no record of the identifier in this generation |
+    | Refused: full, closing, version, schema, revision, or no generation | `Submit`, `Cancel` | This request did nothing, and there is no record of the identifier in this generation |
 
     So the program looks for a record first, and gives a refusal of the last row only when there is none.
 
@@ -136,7 +146,9 @@ So this record is about a contract between a client and code in the PLC program.
     | Pending | The program has it, and can still apply it | The record. The caller stopped waiting |
     | Unknown | Any of the above can be true | No valid answer, any ADS error after `Submit` was sent, a refusal because of the generation, or records that are gone |
 
-    - The library knows that a `Submit` was the only one just when it sent it itself, in the same call. For a receipt that was stored and read back, a refusal says nothing about earlier requests, and the outcome is unknown.
+    - **"Not accepted" needs proof that the refused `Submit` was the first and only one.** The library counts what it sent for a transaction that it prepared itself. Being in the same process is not enough: when `Submit` was called twice, a refusal of either is an unknown outcome, because the other can still arrive. After "not accepted" the library sends no other `Submit` for that receipt, so that the answer stays true.
+    - For a receipt that was stored and read back, or whose history is uncertain for another reason, a refusal alone never gives a definite negative outcome. It is unknown.
+    - The library sees only its own requests. A caller that submits a copy of the receipt from another process at the same time makes "not accepted" worthless, and the documentation has to say so.
     - **Lost evidence is never turned into "rejected".** That a request is refused now does not say what happened before.
     - "Rejected" is new: ADR 0006 has no such outcome, because an ADS error does not say that a method did not run. Here the program itself says it. An ADS error still does not.
     - "Applied" is about variables at one moment. It does not say that a machine did something, or that the variables still have these values.
@@ -176,19 +188,24 @@ So this record is about a contract between a client and code in the PLC program.
 
     | Step | What | Needs a TwinCAT device |
     |---|---|---|
-    | 1 | The states as a model in Go, with a reference server and the client, experimental and unreleased or marked as such | No |
-    | 2 | Fixtures for this contract in ads-interop | No |
-    | 3 | Experiments with the questions below | Yes |
-    | 4 | The contract is frozen: names, types and version 1 | After 3 |
-    | 5 | Reference code for the PLC in Structured Text is published | After it was compiled and tested there |
+    | 1 | The states as a model in Go, with tests of the properties in decision 20 | No |
+    | 2 | A reference server | No |
+    | 3 | The client and the life of a receipt | No |
+    | 4 | Fixtures for this contract in ads-interop | No |
+    | 5 | Experiments with all five questions below | Yes |
+    | 6 | Version 1 of the contract, with names and types, and reference code for the PLC in Structured Text that was compiled and tested there | Yes |
+    | 7 | The commands of adsctl | After the library is validated |
 
-    Until step 4 the version of the contract is 0. A client of a later version refuses it, and nothing is kept compatible with it. Until step 5 nothing says that transactions work with TwinCAT: a server made with go-ads shows that the client and the rules agree, and not what a PLC does.
+    Until step 6 the version of the contract is 0. A client of a later version refuses it, and nothing is kept compatible with it. What is published before is marked as experimental.
 
-20. The tests lose, delay, reorder and repeat every message, change the program between any two steps, restart it with and without its records, fill the records, and end generations. The properties to test:
+    **What is verified in the Go model is not verified on TwinCAT.** The model and a server made with go-ads show that the rules and the client agree. Every document and release note says which of the two a statement is about, and nothing says that transactions work with TwinCAT before step 6.
 
-    - Values are applied wholly or not at all, and at most once for an identifier, over all generations.
+20. The tests are model-based, next to ordinary regression tests. Generated sequences lose, delay, reorder and repeat every message, change the program between any two steps, restart it with and without its records, fill the records, and end generations. After every step these properties are checked:
+
+    - Values are applied wholly or not at all, and at most once for a complete identity.
     - A final state never changes, whatever arrives later.
     - Of `Cancel` and applying, exactly one wins.
+    - A generation is never used again, and does not end with admitted work.
     - What the client reports is true for what the server did, or it is unknown.
     - A receipt that was stored and read back gives the same answers.
 
@@ -234,3 +251,4 @@ On 2026-12-26:
 1. The program declares the values and their types (decision 2), and there is no general service.
 2. `Cancel` is part of the first version.
 3. Development does not wait for a TwinCAT device: the states, the reference server and the fixtures can be built once this record is accepted. Freezing the contract and publishing code for the PLC do wait (decision 19).
+4. The record is accepted with four requirements, which are in the text: at most once is about the complete identity (decision 7), the receipt is bound to the values by a digest (decision 8), "not accepted" needs a proven history (decision 13), and a generation does not end with admitted work (decision 9).
