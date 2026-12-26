@@ -129,7 +129,7 @@ Three observations with the .NET server shape the decision:
 
     ads-client asks for 0xFFFFFFFF bytes where the .NET server wants the exact number, and gets 0x705. The adapter of ads-interop gets the handle itself, so that these two test each other too.
 
-17. Method calls are **experimental** until they are validated with TwinCAT. The documentation of v0.8.0 says so, names the implementations they were tested with, and lists the layout as observed. A test with a device should come before v1.0.0.
+17. Method calls are **experimental** until they are validated with TwinCAT. The documentation of v0.8.0 says so, names the implementations they were tested with, and lists the layout as observed. Amended in December 2026: v1.0.0 does not wait for a test with a device ([roadmap](../ROADMAP.md#evidence)). Method calls stay experimental in it.
 
 ## Consequences
 

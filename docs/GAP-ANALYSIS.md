@@ -24,7 +24,7 @@ The seven references together provide 130 of 162 in a client and 94 in a server.
 1. **Correctness comes before features.** Five gaps can give a wrong value, miss a change of the program, or leave something behind on a device (G1 to G5). They are small.
 2. **The router is the feature that is missed most**: without it a program on a TwinCAT PC cannot share the port of the local router, and two programs on one host compete for one route.
 3. **Sum reads with variable lengths (0xF083, 0xF084) are the only missing sum commands with a layout that is clear enough.** The notification sum commands (0xF085, 0xF086) agree only between the client and the test server of one library.
-4. **Evidence from TwinCAT decides v1.0.0**, more than any feature: section 6 has the list.
+4. **Some questions only a TwinCAT device can answer**: section 6 has the list. They hold up no release ([decision 2](#decisions)).
 5. **Transactions must not block the releases behind them.** They wait for experiments, so their package was taken out of the public API. See [Decisions](#decisions).
 
 ## 1. In the specification, missing from go-ads
@@ -105,9 +105,9 @@ No reference server has it, so a test would only compare this module with itself
 | Counter of online changes | The .NET server has a constant one |
 | Secure ADS, MQTT | No open server |
 
-## 6. Needs a real TwinCAT device
+## 6. Only a TwinCAT device can tell
 
-Proposed as the condition for v1.0.0. The order is by the damage a wrong assumption can do.
+The project has no device, so these stay open and are documented as unverified. They are no condition for a release. Answers from others are welcome. The order is by the damage a wrong assumption can do.
 
 | # | Question | Decides |
 |---|---|---|
@@ -148,11 +148,11 @@ Version numbers give the order. Compatibility is no argument before v1.0.0.
 | v0.10.0 | **Complete sums and notifications**: G6, G8 to G10, G19, G23, T1 to T4. Also times as durations, and attributes: G20, G21 | G7 until D7 |
 | v0.11.0 | **Router and reconnection**: G17, G18 | |
 | v0.12.0 | Files and the system service: G11, G12 | |
-| v0.13.0 | Secure ADS: G13 | Modes that D11 does not confirm |
-| v1.0.0 | Validated with TwinCAT: D1 to D4, D6 to D9, and D11 for Secure ADS. What that shows to be wrong is corrected, T1 to T7 are closed, and the API is frozen | |
+| v0.13.0 | An experimental TLS transport for Secure ADS: G13 | The claim to support Secure ADS, until D11 |
+| v1.0.0 | T1 to T7 are closed, and the API is frozen, without what is experimental | D1 to D12, which stay documented as unverified |
 | Later | MQTT (G14), G15, G16, G22 | |
 
-**An independent milestone, tied to none of these:** the transaction contract is validated with TwinCAT (D5), then finalized, then published as an API.
+**An independent milestone, tied to none of these:** the transaction contract is validated with TwinCAT (D5) when somebody with a device does so, then finalized, then published as an API.
 
 The sequence matters more than the numbers. Changes to the roadmap before this: correctness comes first, sums and notifications get a release of their own, files move behind the router, and MQTT moves behind v1.0.0, because no reference has it and it does not change the API.
 
@@ -161,7 +161,7 @@ The sequence matters more than the numbers. Changes to the roadmap before this: 
 By the maintainer, December 2026.
 
 1. **Releases go on while transactions are held.** Skipping v0.9.0 would not be enough, as v0.10.0 would publish the package too. So `transaction` is an internal package until D5 ([TRANSACTIONS.md](TRANSACTIONS.md)). Nothing outside this repository imported it, its tests keep running, and there is no second module to version.
-2. **A TwinCAT device is a condition for v1.0.0**, for D1 to D4 and D6 to D9.
-3. **Secure ADS is part of v1.0.0**, provided that a runtime confirms it (D11).
+2. **No release needs a test with a TwinCAT device.** This replaces the decision that v1.0.0 needs one for D1 to D4 and D6 to D9. The project has none, and relies on [automated tests that anyone can repeat](ROADMAP.md#evidence). What was not verified is documented as such.
+3. **Secure ADS stays an experimental TLS transport**, also in v1.0.0, until a runtime confirms it (D11).
 4. **Correctness comes before features.**
 5. **Compatibility is not kept before v1.0.0**, where the API gets better without it.
