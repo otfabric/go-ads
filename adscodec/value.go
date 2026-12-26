@@ -9,6 +9,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -30,22 +31,33 @@ const (
 	kindFloat
 	kindString
 	kindWString
+	kindDuration // since something, or since midnight
+	kindTime     // since 1970
 )
 
 type valueType struct {
 	kind kind
-	size int    // in bytes, with the terminator of a string
-	id   uint32 // ADS data type ID
+	size int           // in bytes, with the terminator of a string
+	id   uint32        // ADS data type ID
+	unit time.Duration // of a date or a time
+	day  bool          // a time within a day, or a date without one
 }
 
 var elementary = map[string]valueType{
-	"BOOL": {kindBool, 1, 33},
-	"SINT": {kindInt, 1, 16}, "INT": {kindInt, 2, 2}, "DINT": {kindInt, 4, 3}, "LINT": {kindInt, 8, 20},
-	"BYTE": {kindUint, 1, 17}, "USINT": {kindUint, 1, 17},
-	"WORD": {kindUint, 2, 18}, "UINT": {kindUint, 2, 18},
-	"DWORD": {kindUint, 4, 19}, "UDINT": {kindUint, 4, 19},
-	"LWORD": {kindUint, 8, 21}, "ULINT": {kindUint, 8, 21},
-	"REAL": {kindFloat, 4, 4}, "LREAL": {kindFloat, 8, 5},
+	"BOOL": {kind: kindBool, size: 1, id: 33},
+	"SINT": {kind: kindInt, size: 1, id: 16}, "INT": {kind: kindInt, size: 2, id: 2}, "DINT": {kind: kindInt, size: 4, id: 3}, "LINT": {kind: kindInt, size: 8, id: 20},
+	"BYTE": {kind: kindUint, size: 1, id: 17}, "USINT": {kind: kindUint, size: 1, id: 17},
+	"WORD": {kind: kindUint, size: 2, id: 18}, "UINT": {kind: kindUint, size: 2, id: 18},
+	"DWORD": {kind: kindUint, size: 4, id: 19}, "UDINT": {kind: kindUint, size: 4, id: 19},
+	"LWORD": {kind: kindUint, size: 8, id: 21}, "ULINT": {kind: kindUint, size: 8, id: 21},
+	"REAL": {kind: kindFloat, size: 4, id: 4}, "LREAL": {kind: kindFloat, size: 8, id: 5},
+
+	"TIME": {kindDuration, 4, 19, time.Millisecond, false}, "LTIME": {kindDuration, 8, 21, time.Nanosecond, false},
+	"TOD": {kindDuration, 4, 19, time.Millisecond, true}, "TIME_OF_DAY": {kindDuration, 4, 19, time.Millisecond, true},
+	"LTOD": {kindDuration, 8, 21, time.Nanosecond, true}, "LTIME_OF_DAY": {kindDuration, 8, 21, time.Nanosecond, true},
+	"DATE": {kindTime, 4, 19, time.Second, true}, "LDATE": {kindTime, 8, 21, time.Nanosecond, true},
+	"DT": {kindTime, 4, 19, time.Second, false}, "DATE_AND_TIME": {kindTime, 4, 19, time.Second, false},
+	"LDT": {kindTime, 8, 21, time.Nanosecond, false}, "LDATE_AND_TIME": {kindTime, 8, 21, time.Nanosecond, false},
 }
 
 const maxStringLen = 1 << 20
@@ -67,9 +79,9 @@ func lookup(name string) (valueType, error) {
 	}
 	switch base {
 	case "STRING":
-		return valueType{kindString, n + 1, 30}, nil
+		return valueType{kind: kindString, size: n + 1, id: 30}, nil
 	case "WSTRING":
-		return valueType{kindWString, 2 * (n + 1), 31}, nil
+		return valueType{kind: kindWString, size: 2 * (n + 1), id: 31}, nil
 	}
 	return valueType{}, fmt.Errorf("%w: %q", ErrUnsupportedType, name)
 }
@@ -89,6 +101,11 @@ func DataTypeID(typ string) (uint32, error) {
 // DecodeValue converts the bytes of an elementary type or a string to a Go
 // value: bool, int64, uint64, float64 or string. A REAL is a float64 with the
 // same value. STRING is read as Latin-1; a PLC may use it for other encodings.
+//
+// TIME and TIME_OF_DAY, and their long forms, give a [time.Duration]. DATE and
+// DATE_AND_TIME give a [time.Time]. A PLC has no time zone for them: the time is in
+// UTC, and says what the clock of the device shows. An LTIME of more than 292 years
+// gives [ErrValue].
 func DecodeValue(typ string, b []byte) (any, error) {
 	t, err := lookup(typ)
 	if err != nil {
@@ -120,6 +137,8 @@ func (t valueType) decode(typ string, b []byte) (any, error) {
 	switch {
 	case t.kind == kindUint:
 		return u, nil
+	case t.kind == kindDuration || t.kind == kindTime:
+		return t.decodeTime(typ, u)
 	case t.kind == kindInt:
 		shift := 64 - 8*t.size
 		return int64(u<<shift) >> shift, nil
@@ -133,6 +152,12 @@ func (t valueType) decode(typ string, b []byte) (any, error) {
 // string. It takes bool, string, every integer type, float32 and float64, and
 // returns [ErrValue] for a value the type cannot hold: one out of range, a
 // fraction for an integer, or a string that is too long.
+//
+// A date or a time takes what [DecodeValue] gives, and the number that the device
+// keeps. Nothing is rounded: a TIME has whole milliseconds, a DATE_AND_TIME whole
+// seconds, and a DATE no time of the day, or the error is ErrValue. Of a
+// [time.Time], the date and the clock count, and not the time zone: time.Now()
+// writes the local time.
 func EncodeValue(typ string, v any) ([]byte, error) {
 	t, err := lookup(typ)
 	if err != nil {
@@ -172,8 +197,11 @@ func (t valueType) encode(typ string, v any) ([]byte, error) {
 	default:
 		bits := 8 * t.size
 		neg, abs, ok := toInteger(v)
+		if t.unit != 0 && !ok {
+			abs, ok = t.timeNumber(v)
+		}
 		switch {
-		case !ok, t.kind == kindUint && (neg || bits < 64 && abs >= 1<<bits),
+		case !ok, t.kind != kindInt && (neg || bits < 64 && abs >= 1<<bits),
 			t.kind == kindInt && !neg && abs >= 1<<(bits-1), t.kind == kindInt && neg && abs > 1<<(bits-1):
 			return nil, bad()
 		}

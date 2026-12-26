@@ -440,7 +440,7 @@ func (r *reader) undescribed(f *File) {
 			continue
 		}
 		described, there := r.types[k]
-		if _, err := adscodec.SizeOf(u.name); err == nil || described != nil && described.known {
+		if elementary(u.name) || described != nil && described.known {
 			continue
 		}
 		t := adscodec.DataType{Name: u.name, Size: u.size}
@@ -477,6 +477,14 @@ var system = map[string]struct {
 	"DT": {4, 19, ""}, "DATE_AND_TIME": {4, 19, ""}, "LTIME": {8, 21, ""}, "LDATE": {8, 21, ""},
 	"LTOD": {8, 21, ""}, "LTIME_OF_DAY": {8, 21, ""}, "LDT": {8, 21, ""}, "LDATE_AND_TIME": {8, 21, ""},
 	"OTCID": {4, 19, "UDINT"}, "HRESULT": {4, idOther, "DINT"},
+}
+
+// elementary tells whether a type needs no entry in the table: package adscodec
+// knows it, and it is not one of system.
+func elementary(name string) bool {
+	_, err := adscodec.SizeOf(name)
+	_, listed := system[key(name)]
+	return err == nil && !listed
 }
 
 // use notes that something with this size has the type.
@@ -545,7 +553,7 @@ func (r *reader) id(name string) uint32 {
 // standsFor returns the type that a name is another name or an array for, or
 // else its data type ID.
 func (r *reader) standsFor(name string) (string, uint32) {
-	if id, err := adscodec.DataTypeID(name); err == nil {
+	if id, err := adscodec.DataTypeID(name); err == nil && elementary(name) {
 		return "", id
 	}
 	k := key(name)
@@ -815,7 +823,7 @@ const unclear = "<unclear: "
 // reserved tells whether no type may be declared with a name: it means
 // something else already.
 func reserved(name string) bool {
-	if _, err := adscodec.SizeOf(name); err == nil {
+	if elementary(name) {
 		return true
 	}
 	first, _, _ := strings.Cut(strings.Join(strings.Fields(key(name)), " "), "[")

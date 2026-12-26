@@ -159,8 +159,7 @@ func (c *Call) convert(codec *adscodec.MethodCodec) error {
 
 var arrayName = regexp.MustCompile(`^ARRAY \[(-?\d+\.\.-?\d+(?:,-?\d+\.\.-?\d+)*)\] OF (.+)$`)
 
-// times are the numbers that TwinCAT keeps, which package adscodec knows only
-// from a description.
+// times are the numbers that TwinCAT keeps. Its type table has entries for them.
 var times = map[string]string{
 	"TIME": "UDINT", "TIME_OF_DAY": "UDINT", "DATE": "UDINT", "DATE_AND_TIME": "UDINT",
 	"LTIME": "ULINT", "LTIME_OF_DAY": "ULINT", "LDATE": "ULINT", "LDATE_AND_TIME": "ULINT",
@@ -174,7 +173,8 @@ func (f *Fixture) describe() error {
 	aligns := map[string]uint32{}
 	var layout func(name string) (n, align, id uint32, err error)
 	layout = func(name string) (n, align, id uint32, err error) {
-		if v, err := adscodec.SizeOf(name); err == nil {
+		_, isTime := times[name]
+		if v, err := adscodec.SizeOf(name); err == nil && !isTime {
 			align = uint32(v)
 			switch {
 			case strings.HasPrefix(name, "STRING"):
