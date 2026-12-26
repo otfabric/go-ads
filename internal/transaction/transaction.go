@@ -24,7 +24,9 @@ type (
 	ID [16]byte
 	// Schema identifies the structure of the values.
 	Schema [16]byte
-	// Digest is SHA-256 over the encoded values.
+	// Digest is SHA-256 over the encoded values, made by the client. It ties a
+	// receipt to its values. The program stores and compares it, and does not
+	// check that the values it got have this digest.
 	Digest [sha256.Size]byte
 )
 
@@ -66,25 +68,19 @@ func (s State) Final() bool { return s > StatePending && s <= StateCancelled }
 type Reason uint8
 
 const (
-	ReasonRevision Reason = iota + 1 // the program changed before it was applied
+	ReasonRevision Reason = iota + 1 // the program has another revision, on receipt or when it was to be applied
 	ReasonValues                     // a value is not acceptable
 	ReasonRestart                    // the program restarted before it was applied
 )
 
-// Record is what the program remembers and tells about a transaction.
+// Record is what the program remembers and tells about a transaction. It is
+// found by generation and identifier. It is about the transaction of a receipt
+// only when the whole identity is equal.
 type Record struct {
-	Generation      Generation
-	ID              ID
-	Revision        Revision
-	Digest          Digest
+	Identity
 	State           State
 	Reason          Reason // of StateRejected
 	CancelRequested bool   // while StatePending: the task has not decided yet
-}
-
-// of tells whether the record is that of the transaction id.
-func (r Record) of(id Identity) bool {
-	return r.Generation == id.Generation && r.ID == id.ID && r.Revision == id.Revision && r.Digest == id.Digest
 }
 
 // Answer is that to one request. It is not the state of the transaction.
@@ -95,29 +91,26 @@ const (
 	AnswerRecord Answer = iota + 1
 	// AnswerNoRecord is for Status only. A Submit can still be on its way.
 	AnswerNoRecord
-	// RefusedOther: the identifier has a record with another digest or revision.
+	// RefusedOther: the identifier has a record with another identity, which
+	// comes with it.
 	RefusedOther
 	// RefusedGeneration says nothing about the transaction: it can have been
 	// applied in the generation that ended.
 	RefusedGeneration
 
-	// With those below the request did nothing, and there is no record.
+	// With those below this request did nothing, and there was no record. That
+	// is no outcome: it does not say what another request did or will do.
 
 	RefusedNoGeneration
 	RefusedVersion
 	RefusedSchema
-	RefusedRevision
 	RefusedClosing
 	RefusedFull
 )
 
-// noRecord tells whether the answer says that a Submit was refused without a
-// record of its identifier.
-func (a Answer) noRecord() bool { return a >= RefusedNoGeneration && a <= RefusedFull }
-
 func (a Answer) String() string {
-	names := [...]string{"no answer", "record", "no record", "refused: other values", "refused: generation",
-		"refused: no generation", "refused: version", "refused: schema", "refused: revision", "refused: closing", "refused: full"}
+	names := [...]string{"no answer", "record", "no record", "refused: other identity", "refused: generation",
+		"refused: no generation", "refused: version", "refused: schema", "refused: closing", "refused: full"}
 	if int(a) < len(names) {
 		return names[a]
 	}

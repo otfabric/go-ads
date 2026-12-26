@@ -105,84 +105,115 @@ func TestPrepare(t *testing.T) {
 	want(t, "generation", errors.Is(err, ErrNoTransactions), true)
 }
 
-// A refusal proves something only for the first and only Submit.
-func TestNotAccepted(t *testing.T) {
-	refusal := Reply{Answer: RefusedRevision}
-	id := prepare(t, newProgram(t, nil), 1).Identity()
-	first := func() *Tracker { return newTracker(id) }
+// The version and the schema belong to the receipt as much as the rest: found
+// in review, where a Cancel with another one cancelled the transaction.
+func TestCompleteReceipt(t *testing.T) {
+	for name, change := range map[string]func(*Identity){
+		"version":  func(id *Identity) { id.Version++ },
+		"schema":   func(id *Identity) { id.Schema[0]++ },
+		"revision": func(id *Identity) { id.Revision.OnlineChanges++ },
+		"digest":   func(id *Identity) { id.Digest[0]++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProgram(t, nil)
+			tr := prepare(t, p, 1)
+			submit(t, p, tr, 1)
+			other := tr.Identity()
+			change(&other)
+			r, _ := p.Cancel(other)
+			want(t, "cancel", r.Answer, RefusedOther)
+			want(t, "cancel requested", r.Record.CancelRequested, false)
+			want(t, "record", r.Record.Identity, tr.Identity())
+			r, _ = p.Status(other)
+			want(t, "status", r.Answer, RefusedOther)
+			r, _ = p.Submit(other, []byte{1})
+			want(t, "submit", r.Answer, RefusedOther)
+			p.Cycle()
+			r, _ = p.Status(tr.Identity())
+			want(t, "state", r.Record.State, StateApplied)
 
-	tr := first()
-	_ = tr.Submitting([]byte{1})
-	want(t, "on its way", tr.Outcome(), Unknown)
-	tr.Submitted(refusal)
-	want(t, "the only one", tr.Outcome(), NotAccepted)
-	want(t, "submit after it", errors.Is(tr.Submitting([]byte{1}), ErrNotAccepted), true)
-	tr.Lost()
-	tr.Asked(Reply{Answer: AnswerNoRecord})
-	want(t, "after a status", tr.Outcome(), NotAccepted)
-
-	tr = first()
-	_ = tr.Submitting([]byte{1})
-	_ = tr.Submitting([]byte{1})
-	tr.Submitted(refusal)
-	want(t, "the first of two", tr.Outcome(), Unknown)
-	tr.Submitted(refusal)
-	want(t, "both of two", tr.Outcome(), Unknown)
-
-	tr = first()
-	_ = tr.Submitting([]byte{1})
-	tr.Lost()
-	_ = tr.Submitting([]byte{1})
-	tr.Submitted(refusal)
-	want(t, "the first was lost", tr.Outcome(), Unknown)
-
-	tr = first()
-	_ = tr.Submitting([]byte{1})
-	tr.NotSent()
-	want(t, "not sent", tr.Outcome(), NotSent)
-	_ = tr.Submitting([]byte{1})
-	tr.Submitted(refusal)
-	want(t, "the first was not sent", tr.Outcome(), NotAccepted)
-
-	tr = Restore(id)
-	want(t, "restored", tr.Outcome(), Unknown)
-	_ = tr.Submitting([]byte{1})
-	tr.Submitted(refusal)
-	want(t, "restored and refused", tr.Outcome(), Unknown)
-	_ = tr.Submitting([]byte{1})
-	tr.NotSent()
-	want(t, "restored and not sent", tr.Outcome(), Unknown)
-
-	for _, a := range []Answer{RefusedGeneration, RefusedOther, AnswerNoRecord} {
-		tr = first()
-		_ = tr.Submitting([]byte{1})
-		tr.Submitted(Reply{Answer: a})
-		want(t, a.String(), tr.Outcome(), Unknown)
+			tr = Restore(other)
+			tr.Answered(r)
+			want(t, "outcome for the other receipt", tr.Outcome(), Unknown)
+		})
 	}
+}
 
-	tr = first()
-	tr.Asked(refusal)
-	want(t, "a refused Cancel", tr.Outcome(), NotSent)
+// A transaction with an obsolete revision stays rejected when the program
+// returns to that revision, also for a copy of the receipt. Found in review,
+// where the refusal left no record and the copy was applied.
+func TestObsoleteRevision(t *testing.T) {
+	applied := 0
+	p := newProgram(t, func(c *Config) { c.Assign = func([]byte) { applied++ } })
+	tr := prepare(t, p, 1)
+	stored := tr.Identity()
+	p.OnlineChange(Revision{OnlineChanges: 1}, true)
+	r := submit(t, p, tr, 1)
+	tr.Answered(r)
+	want(t, "outcome", tr.Outcome(), Rejected)
+	want(t, "reason", r.Record.Reason, ReasonRevision)
+
+	restored := Restore(stored)
+	p.OnlineChange(Revision{}, true)
+	restored.Answered(submit(t, p, restored, 1))
+	p.Cycle()
+	want(t, "outcome of the copy", restored.Outcome(), Rejected)
+	want(t, "assignments", applied, 0)
+}
+
+// A refused request is no outcome, also when it was the only one.
+func TestRefusalIsNoOutcome(t *testing.T) {
+	id := prepare(t, newProgram(t, nil), 1).Identity()
+	for a := AnswerNoRecord; a <= RefusedFull; a++ {
+		tr := newTracker(id)
+		tr.Answered(Reply{Answer: a})
+		want(t, a.String()+", nothing submitted", tr.Outcome(), NotSent)
+		_ = tr.Submitting([]byte{1})
+		tr.NotSent()
+		want(t, a.String()+", not sent", tr.Outcome(), NotSent)
+		_ = tr.Submitting([]byte{1})
+		tr.Answered(Reply{Answer: a})
+		want(t, a.String(), tr.Outcome(), Unknown)
+
+		tr = Restore(id)
+		tr.Answered(Reply{Answer: a})
+		want(t, a.String()+", restored", tr.Outcome(), Unknown)
+	}
+}
+
+// Without room for a record an obsolete revision is refused like any other
+// Submit. No place gets free in the generation, so it cannot be accepted later.
+func TestObsoleteRevisionFull(t *testing.T) {
+	p := newProgram(t, nil)
+	old := prepare(t, p, 1)
+	p.OnlineChange(Revision{OnlineChanges: 1}, true)
+	for range 2 {
+		tr := prepare(t, p, 1)
+		want(t, "submit", submit(t, p, tr, 1).Record.State, StateRejected)
+	}
+	want(t, "submit", submit(t, p, old, 1).Answer, RefusedFull)
+	p.OnlineChange(Revision{}, true)
+	want(t, "submit", submit(t, p, old, 1).Answer, RefusedFull)
 }
 
 func TestTrackerRecords(t *testing.T) {
 	id := prepare(t, newProgram(t, nil), 1).Identity()
 	reply := func(s State) Reply {
-		return Reply{Answer: AnswerRecord, Record: Record{Generation: id.Generation, ID: id.ID, Revision: id.Revision, Digest: id.Digest, State: s}}
+		return Reply{Answer: AnswerRecord, Record: Record{Identity: id, State: s}}
 	}
 
 	tr := Restore(id)
-	tr.Asked(reply(StatePending))
+	tr.Answered(reply(StatePending))
 	want(t, "pending", tr.Outcome(), Pending)
 	tr.Lost()
 	want(t, "pending and lost", tr.Outcome(), Unknown)
-	tr.Asked(reply(StateApplied))
-	tr.Asked(reply(StatePending)) // sent earlier, and slower
+	tr.Answered(reply(StateApplied))
+	tr.Answered(reply(StatePending)) // sent earlier, and slower
 	tr.Lost()
 	want(t, "applied", tr.Outcome(), Applied)
-	tr.Asked(reply(StateCancelled))
+	tr.Answered(reply(StateCancelled))
 	want(t, "a final state changed", tr.Outcome(), Unknown)
-	tr.Asked(reply(StateApplied))
+	tr.Answered(reply(StateApplied))
 	want(t, "and changed again", tr.Outcome(), Unknown)
 
 	for name, change := range map[string]func(*Record){
@@ -190,12 +221,14 @@ func TestTrackerRecords(t *testing.T) {
 		"identifier": func(r *Record) { r.ID[0]++ },
 		"revision":   func(r *Record) { r.Revision.Timestamp++ },
 		"digest":     func(r *Record) { r.Digest[0]++ },
+		"version":    func(r *Record) { r.Version++ },
+		"schema":     func(r *Record) { r.Schema[0]++ },
 		"state":      func(r *Record) { r.State = 9 },
 	} {
 		r := reply(StateRejected)
 		change(&r.Record)
 		tr := Restore(id)
-		tr.Asked(r)
+		tr.Answered(r)
 		want(t, "a record with another "+name, tr.Outcome(), Unknown)
 	}
 }
@@ -311,7 +344,7 @@ func TestSize(t *testing.T) {
 func TestNames(t *testing.T) {
 	want(t, "answer", RefusedFull.String(), "refused: full")
 	want(t, "answer", Answer(99).String(), "answer 99")
-	want(t, "outcome", NotAccepted.String(), "not accepted")
+	want(t, "outcome", NotSent.String(), "not sent")
 	want(t, "outcome", Outcome(99).String(), "outcome 99")
 }
 
@@ -369,11 +402,11 @@ func TestConcurrent(t *testing.T) {
 					_, _ = p.Cancel(tr.Identity())
 				}
 				both.Wait()
-				tr.Submitted(r)
-				tr.Submitted(again)
+				tr.Answered(r)
+				tr.Answered(again)
 				for r.Answer == AnswerRecord && !tr.Outcome().Final() || tr.Outcome() == Pending {
 					s, _ := p.Status(tr.Identity())
-					tr.Asked(s)
+					tr.Answered(s)
 					if s.Answer != AnswerRecord {
 						t.Errorf("an admitted transaction has no record: %v", s.Answer)
 						return

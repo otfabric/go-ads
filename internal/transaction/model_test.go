@@ -18,7 +18,8 @@ import (
 // is shortened by leaving bytes out.
 //
 // What the world knows about the truth comes from Assign and from the
-// requests, never from the records or the tracker that it checks.
+// requests, never from the records or the tracker that it checks. In owner it
+// keeps the receipt that each record was made for.
 
 type step struct {
 	name string
@@ -30,7 +31,7 @@ var steps = [...]step{
 	{"prepare", (*world).prepare},
 	{"prepare unacceptable values", (*world).prepareBad},
 	{"submit", (*world).submit},
-	{"submit again", (*world).submit},
+	{"copy the receipt", (*world).copyReceipt},
 	{"submit not sent", (*world).submitNotSent},
 	{"submit changed values", (*world).submitChanged},
 	{"submit other values with the same identifier", (*world).submitOther},
@@ -57,8 +58,8 @@ var steps = [...]step{
 	{"restart without records", (*world).restartEmpty},
 	{"end generation", func(w *world, _ int) { w.p.EndGeneration() }},
 	{"no new generation", func(w *world, _ int) { w.noGeneration = !w.noGeneration }},
-	{"submit another version", (*world).submitVersion},
-	{"submit another schema", (*world).submitSchema},
+	{"ask with another receipt", (*world).askOther},
+	{"submit another receipt", (*world).submitAnother},
 }
 
 func op(name string, arg int) byte {
@@ -86,14 +87,12 @@ type key struct {
 
 // tx is one set of values. Two of them can share an identifier.
 type tx struct {
-	id      Identity
-	values  []byte
-	tracker *Tracker // nil: a request of somebody else
-	started int      // how often an assignment began
-	done    int      // how often one completed
-	never   bool     // somebody was told that it is not and will not be applied
-	repeats bool     // the network repeated a Submit, which NotAccepted excludes
-	sent    bool
+	id       Identity
+	values   []byte
+	trackers []*Tracker // of everyone who has the receipt; none: a request of somebody else
+	started  int        // how often an assignment began
+	done     int        // how often one completed
+	never    bool       // somebody was told that it is not and will not be applied
 }
 
 type message struct {
@@ -109,7 +108,9 @@ type world struct {
 	txs          []*tx
 	requests     []*message
 	replies      []*message
-	tags         map[uint64]*tx
+	tags         int               // that made values distinct
+	owner        map[key]Identity  // of the request that a record was made for
+	sent         map[*Tracker]bool // that sent a Submit
 	final        map[key]State
 	revisions    []Revision
 	generations  map[Generation]bool // every one the program had
@@ -128,7 +129,7 @@ const (
 )
 
 func newWorld() *world {
-	w := &world{tags: map[uint64]*tx{}, final: map[key]State{}, generations: map[Generation]bool{},
+	w := &world{owner: map[key]Identity{}, sent: map[*Tracker]bool{}, final: map[key]State{}, generations: map[Generation]bool{},
 		revisions: []Revision{{Timestamp: 1}}, seen: map[string]int{}}
 	p, err := NewProgram(Config{Schema: Schema{1}, Revision: w.revisions[0], Size: 16,
 		Records: recordsOfWorld, Reserved: reservedOfWorld, Previous: 1,
@@ -165,12 +166,20 @@ func (w *world) generation() (Generation, bool) {
 
 // assign is what the variables see. The program must have checked everything.
 func (w *world) assign(values []byte) {
-	t := w.tags[binary.BigEndian.Uint64(values[8:])]
-	if t == nil || !slices.Equal(t.values, values) {
-		w.failf("values were applied that nobody sent")
+	// Different receipts can come with the same values. The one that the record
+	// was made for counts.
+	i := slices.IndexFunc(w.txs, func(t *tx) bool {
+		return slices.Equal(t.values, values) && w.owner[key{t.id.Generation, t.id.ID}] == t.id
+	})
+	if i < 0 {
+		w.failf("values were applied that nobody sent with the receipt of the record")
 		return
 	}
+	t := w.txs[i]
 	t.started++
+	if t.id.Version != Version || t.id.Schema != w.p.cfg.Schema {
+		w.failf("values of another version or schema were applied")
+	}
 	if t.id.Revision != w.p.revision {
 		w.failf("values of revision %v were applied in %v", t.id.Revision, w.p.revision)
 	}
@@ -187,8 +196,9 @@ func (w *world) assign(values []byte) {
 }
 
 func (w *world) newTx(id *Identity, bad bool) *tx {
+	w.tags++
 	values := make([]byte, 16)
-	binary.BigEndian.PutUint64(values[8:], uint64(len(w.tags)+1))
+	binary.BigEndian.PutUint64(values[8:], uint64(w.tags))
 	if bad {
 		values[0] = 0xFF
 	}
@@ -201,16 +211,15 @@ func (w *world) newTx(id *Identity, bad bool) *tx {
 		if err != nil {
 			return nil
 		}
-		t.tracker, err = Prepare(d, Schema{1}, w.p.revision, values)
+		tr, err := Prepare(d, Schema{1}, w.p.revision, values)
 		if (err != nil) != (d.Generation == Generation{}) {
 			w.failf("Prepare: %v", err)
 		}
 		if err != nil {
 			return nil
 		}
-		t.id = t.tracker.Identity()
+		t.id, t.trackers = tr.Identity(), []*Tracker{tr}
 	}
-	w.tags[uint64(len(w.tags)+1)] = t
 	w.txs = append(w.txs, t)
 	return t
 }
@@ -218,96 +227,146 @@ func (w *world) newTx(id *Identity, bad bool) *tx {
 func (w *world) prepare(int)    { w.newTx(nil, false) }
 func (w *world) prepareBad(int) { w.newTx(nil, true) }
 
-// pick returns a transaction with a tracker, counted from the latest.
-func (w *world) pick(arg int) *tx {
+// pick returns a transaction of a client, counted from the latest, and one of
+// those who have its receipt.
+func (w *world) pick(arg int) (*tx, *Tracker) {
 	var own []*tx
 	for _, t := range w.txs {
-		if t.tracker != nil {
+		if t.trackers != nil {
 			own = append(own, t)
 		}
 	}
 	if len(own) == 0 {
-		return nil
+		return nil, nil
 	}
-	return own[len(own)-1-arg%len(own)]
+	t := own[len(own)-1-arg/2%len(own)]
+	return t, t.trackers[arg%2%len(t.trackers)]
 }
 
-func (w *world) send(t *tx, kind string) {
-	w.requests = append(w.requests, &message{tx: t, kind: kind, to: t.tracker})
+func (w *world) send(t *tx, kind string, from *Tracker) {
+	w.requests = append(w.requests, &message{tx: t, kind: kind, to: from})
 }
 
 func (w *world) submit(arg int) {
-	t := w.pick(arg)
+	t, tr := w.pick(arg)
 	if t == nil {
 		return
 	}
-	refused := t.tracker.Outcome() == NotAccepted
-	switch err := t.tracker.Submitting(t.values); {
-	case refused != errors.Is(err, ErrNotAccepted):
-		w.failf("Submitting after %v: %v", t.tracker.Outcome(), err)
-	case err == nil:
-		t.sent = true
-		w.send(t, "submit")
+	if err := tr.Submitting(t.values); err != nil {
+		w.failf("Submitting: %v", err)
 	}
+	w.sent[tr] = true
+	w.send(t, "submit", tr)
 }
 
 func (w *world) submitNotSent(arg int) {
-	if t := w.pick(arg); t != nil && t.tracker.Submitting(t.values) == nil {
-		t.tracker.NotSent()
+	if t, tr := w.pick(arg); t != nil && tr.Submitting(t.values) == nil {
+		tr.NotSent()
 	}
 }
 
 func (w *world) submitChanged(arg int) {
-	if t := w.pick(arg); t != nil {
-		before := *t.tracker
+	if t, tr := w.pick(arg); t != nil {
+		before := *tr
 		values := slices.Clone(t.values)
 		values[3]++
-		if err := t.tracker.Submitting(values); !errors.Is(err, ErrValuesChanged) || *t.tracker != before {
+		if err := tr.Submitting(values); !errors.Is(err, ErrValuesChanged) || *tr != before {
 			w.failf("changed values: %v", err)
 		}
 	}
 }
 
+// copyReceipt gives a second process the stored receipt. Both go on.
+func (w *world) copyReceipt(arg int) {
+	if t, _ := w.pick(arg); t != nil {
+		t.trackers = append(t.trackers[:1:1], Restore(t.id))
+	}
+}
+
 func (w *world) submitOther(arg int) {
-	if t := w.pick(arg); t != nil {
-		w.send(w.newTx(&t.id, false), "submit")
+	if t, _ := w.pick(arg); t != nil {
+		w.send(w.newTx(&t.id, false), "submit", nil)
 	}
 }
 
-func (w *world) submitVersion(arg int) {
-	w.refused(arg, RefusedVersion, func(id *Identity) { id.Version++ })
-}
-func (w *world) submitSchema(arg int) {
-	w.refused(arg, RefusedSchema, func(id *Identity) { id.Schema[0]++ })
-}
-
-// refused sends a new transaction that the program cannot take.
-func (w *world) refused(arg int, want Answer, change func(*Identity)) {
-	t := w.newTx(nil, false)
+// another returns a transaction whose receipt differs from that of the latest
+// in one field that is not part of the key, with the same values.
+func (w *world) another(field int) *tx {
+	t, _ := w.pick(0)
 	if t == nil {
-		return
+		return nil
 	}
-	change(&t.id)
-	t.tracker = newTracker(t.id)
-	request := w.p.Submit
-	if arg&1 == 1 {
-		request = func(id Identity, _ []byte) (Reply, error) { return w.p.Cancel(id) }
+	id := t.id
+	switch field % 4 {
+	case 0:
+		id.Version++
+	case 1:
+		id.Schema[0]++
+	case 2:
+		id.Revision.Timestamp++
+	case 3:
+		id.Digest[0]++
 	}
-	if r, err := request(t.id, t.values); err != nil || r.Answer != want {
-		w.failf("got %v, %v; want %v", r.Answer, err, want)
+	for _, t := range w.txs {
+		if t.id == id {
+			return t
+		}
 	}
-	t.never = true
+	other := &tx{id: id, values: t.values}
+	w.txs = append(w.txs, other)
+	return other
+}
+
+func (w *world) askOther(arg int) {
+	if t := w.another(arg); t != nil {
+		w.send(t, []string{"cancel", "status"}[arg/4], nil)
+	}
+}
+
+func (w *world) submitAnother(arg int) {
+	if t := w.another(arg); t != nil {
+		w.send(t, "submit", nil)
+	}
+}
+
+// checkReceipt compares an answer with the receipt that the record was made
+// for. Only the requests tell that, so the comparison of the program itself is
+// not trusted.
+func (w *world) checkReceipt(m *message, r Reply) {
+	k := key{m.tx.id.Generation, m.tx.id.ID}
+	owner, ok := w.owner[k]
+	switch r.Answer {
+	case AnswerRecord:
+		switch {
+		case !ok && m.kind != "status":
+			w.owner[k] = m.tx.id
+		case owner != m.tx.id:
+			w.failf("%s was answered with the record of another receipt", m.kind)
+		}
+	case RefusedOther:
+		if !ok || owner == m.tx.id {
+			w.failf("%s with the right receipt was refused", m.kind)
+		}
+	case RefusedVersion:
+		if m.tx.id.Version == Version {
+			w.failf("the right version was refused")
+		}
+	case RefusedSchema:
+		if m.tx.id.Schema == w.p.cfg.Schema {
+			w.failf("the right schema was refused")
+		}
+	}
 }
 
 func (w *world) status(arg int) {
-	if t := w.pick(arg); t != nil {
-		w.send(t, "status")
+	if t, tr := w.pick(arg); t != nil {
+		w.send(t, "status", tr)
 	}
 }
 
 func (w *world) cancel(arg int) {
-	if t := w.pick(arg); t != nil {
-		w.send(t, "cancel")
+	if t, tr := w.pick(arg); t != nil {
+		w.send(t, "cancel", tr)
 	}
 }
 
@@ -345,6 +404,7 @@ func (w *world) arrive(m *message) {
 		return
 	}
 	w.seen[m.kind+": "+r.Answer.String()]++
+	w.checkReceipt(m, r)
 	if !m.silent {
 		m.reply = r
 		w.replies = append(w.replies, m)
@@ -358,9 +418,6 @@ func (w *world) repeat(arg int) {
 		return
 	}
 	m := w.requests[arg%len(w.requests)]
-	if m.kind == "submit" {
-		m.tx.repeats = true
-	}
 	again := *m
 	again.silent = true
 	w.requests = append(w.requests, &again)
@@ -369,7 +426,7 @@ func (w *world) repeat(arg int) {
 
 // lost tells the client that it gets no answer.
 func (w *world) lost(m *message) {
-	if m != nil && !m.silent && m.to != nil && m.to == m.tx.tracker {
+	if m != nil && !m.silent && slices.Contains(m.tx.trackers, m.to) {
 		m.to.Lost()
 	}
 }
@@ -379,12 +436,8 @@ func (w *world) loseAnswer(arg int)  { w.lost(take(&w.replies, arg)) }
 
 func (w *world) answer(arg int) {
 	m := take(&w.replies, arg)
-	switch {
-	case m == nil || m.to == nil || m.to != m.tx.tracker: // for a client that is gone
-	case m.kind == "submit":
-		m.to.Submitted(m.reply)
-	default:
-		m.to.Asked(m.reply)
+	if m != nil && slices.Contains(m.tx.trackers, m.to) { // else the client is gone
+		m.to.Answered(m.reply)
 	}
 }
 
@@ -399,8 +452,8 @@ func (w *world) timeOut(arg int) {
 
 func (w *world) restartClient(int) {
 	for _, t := range w.txs {
-		if t.tracker != nil {
-			t.tracker = Restore(t.id)
+		if t.trackers != nil {
+			t.trackers = []*Tracker{Restore(t.id)}
 		}
 	}
 }
@@ -438,10 +491,12 @@ func (w *world) check(before generation, wasRunning bool, stepName string) {
 		if started[k] > 1 {
 			w.failf("applied more than once")
 		}
+		for _, tr := range t.trackers {
+			w.checkOutcome(t, tr)
+		}
 		if t.never && t.started > 0 {
 			w.failf("applied, although it was said that it is not")
 		}
-		w.checkOutcome(t)
 	}
 
 	g := w.p.current
@@ -495,6 +550,9 @@ func (w *world) check(before generation, wasRunning bool, stepName string) {
 func (w *world) checkRecords(g generation) {
 	for id, e := range g.records {
 		k := key{g.name, id}
+		if e.Identity != w.owner[k] {
+			w.failf("a record has another identity than the receipt it was made for")
+		}
 		if was, ok := w.final[k]; ok && was != e.State {
 			w.failf("a final state changed from %d to %d", was, e.State)
 		}
@@ -514,7 +572,7 @@ func (w *world) checkRecords(g generation) {
 				continue
 			}
 			switch {
-			case e.State != StateApplied || !e.of(t.id):
+			case e.State != StateApplied || t.id != w.owner[k]:
 				t.never = true
 			case t.done != 1:
 				w.failf("a record says applied, and %d assignments completed", t.done)
@@ -523,35 +581,25 @@ func (w *world) checkRecords(g generation) {
 	}
 }
 
-// checkOutcome compares what the client says with what happened. What it says
-// about the future is kept in t.never.
-func (w *world) checkOutcome(t *tx) {
-	if t.tracker == nil {
-		return
-	}
-	if t.tracker.Identity() != t.id {
+// checkOutcome compares what one holder of the receipt says with what
+// happened. What it says about the future is kept in t.never.
+func (w *world) checkOutcome(t *tx, tr *Tracker) {
+	if tr.Identity() != t.id {
 		w.failf("the identity changed")
 	}
-	o := t.tracker.Outcome()
+	o := tr.Outcome()
 	w.seen["outcome "+o.String()]++
 	switch o {
 	case Applied:
 		if t.done != 1 {
-			w.failf("the client says applied, and %d assignments completed", t.done)
+			w.failf("a client says applied, and %d assignments completed", t.done)
 		}
 	case Rejected, Cancelled:
 		t.never = true
-	case NotAccepted:
-		if !t.repeats {
-			t.never = true
-		}
 	case NotSent:
-		if t.sent {
-			w.failf("the client says not sent")
+		if w.sent[tr] {
+			w.failf("a client that sent a Submit says not sent")
 		}
-	}
-	if t.never && t.started > 0 {
-		w.failf("the client says %v, and the values were applied", o)
 	}
 }
 
@@ -559,19 +607,26 @@ func (w *world) checkOutcome(t *tx) {
 // lives and has room, whatever happened before.
 func (w *world) settle() {
 	for _, t := range w.txs {
-		if t.tracker == nil || !w.p.running || w.p.closing || t.id.Generation != w.p.current.name ||
-			t.id.Version != Version || t.id.Schema != w.p.cfg.Schema {
+		if t.trackers == nil || !w.p.running || t.id.Generation != w.p.current.name {
 			continue
 		}
+		m := &message{tx: t, kind: "cancel"}
 		r, err := w.p.Cancel(t.id)
-		if err != nil || r.Answer == RefusedFull || r.Answer == RefusedOther {
+		if err != nil {
+			w.failf("cancel: %v", err)
+			return
+		}
+		w.checkReceipt(m, r)
+		if r.Answer == RefusedFull || r.Answer == RefusedOther {
 			continue
 		}
 		w.p.Cycle()
 		r, _ = w.p.Status(t.id)
-		t.tracker.Asked(r)
-		if !t.tracker.Outcome().Final() {
-			w.failf("cancelled, and the outcome is %v after %v", t.tracker.Outcome(), r.Answer)
+		for _, tr := range t.trackers {
+			tr.Answered(r)
+			if !tr.Outcome().Final() {
+				w.failf("cancelled, and the outcome is %v after %v", tr.Outcome(), r.Answer)
+			}
 		}
 	}
 }
@@ -674,12 +729,13 @@ func TestModelLong(t *testing.T) {
 		}
 	}
 	want := []string{"rollover",
-		"submit: record", "submit: refused: other values", "submit: refused: generation", "submit: refused: no generation",
-		"submit: refused: revision", "submit: refused: closing", "submit: refused: full",
-		"cancel: record", "cancel: refused: other values", "cancel: refused: generation", "cancel: refused: no generation", "cancel: refused: full",
+		"submit: record", "submit: refused: other identity", "submit: refused: generation", "submit: refused: no generation",
+		"submit: refused: version", "submit: refused: schema", "submit: refused: closing", "submit: refused: full",
+		"cancel: record", "cancel: refused: other identity", "cancel: refused: generation", "cancel: refused: no generation", "cancel: refused: full",
+		"cancel: refused: version", "cancel: refused: schema", "status: refused: other identity",
 		"status: record", "status: no record", "status: refused: generation", "status: refused: no generation",
 		"state 2, reason 0", "state 3, reason 1", "state 3, reason 2", "state 3, reason 3", "state 4, reason 0"}
-	for o := Unknown; o <= NotAccepted; o++ {
+	for o := Unknown; o <= NotSent; o++ {
 		want = append(want, "outcome "+o.String())
 	}
 	for _, s := range want {
@@ -708,8 +764,11 @@ func randomSequence(r *rand.Rand) []byte {
 func FuzzModel(f *testing.F) {
 	f.Add([]byte{op("prepare", 0), op("submit", 0), op("deliver", 0), op("cancel", 0), op("deliver", 0), op("cycle", 0)})
 	f.Add([]byte{op("prepare", 0), op("submit", 0), op("time out", 0), op("restart without records", 0), op("deliver", 0), op("cycle", 0)})
-	f.Add([]byte{op("prepare", 0), op("submit", 0), op("submit", 0), op("online change", 0), op("deliver", 0), op("answer", 0),
-		op("back to an earlier revision", 0), op("deliver", 0), op("cycle", 0)})
+	f.Add([]byte{op("prepare", 0), op("submit", 0), op("copy the receipt", 0), op("submit", 1), op("online change", 0), op("deliver", 0),
+		op("answer", 0), op("back to an earlier revision", 0), op("deliver", 0), op("cycle", 0)})
+	for field := range 4 {
+		f.Add([]byte{op("prepare", 0), op("submit", 0), op("deliver", 0), op("ask with another receipt", field), op("deliver", 0), op("cycle", 0)})
+	}
 	f.Fuzz(func(t *testing.T, seq []byte) {
 		requireSequence(t, seq[:min(len(seq), 200)], nil)
 	})

@@ -97,24 +97,27 @@ func (p *Program) Describe() (Description, error) {
 	return d, nil
 }
 
-// Submit hands over a transaction. It never applies anything itself.
+// Submit hands over a transaction. It never applies anything itself. One with
+// another revision gets a record that is rejected already, so that it stays
+// rejected when the program returns to that revision.
 func (p *Program) Submit(id Identity, values []byte) (Reply, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if reply, done, err := p.admit(id); done {
 		return reply, err
 	}
+	full := len(p.current.records) >= p.cfg.Records-p.cfg.Reserved
 	switch {
 	case len(values) != p.cfg.Size:
 		return Reply{Answer: RefusedSchema}, nil
-	case id.Revision != p.revision:
-		return Reply{Answer: RefusedRevision}, nil
+	case id.Revision != p.revision && !full:
+		return Reply{Answer: AnswerRecord, Record: p.add(id, StateRejected, ReasonRevision).Record}, nil
 	case p.closing:
 		return Reply{Answer: RefusedClosing}, nil
-	case len(p.current.records) >= p.cfg.Records-p.cfg.Reserved:
+	case full:
 		return Reply{Answer: RefusedFull}, nil
 	}
-	e := p.add(id, StatePending)
+	e := p.add(id, StatePending, 0)
 	e.values = slices.Clone(values)
 	p.current.queue = append(p.current.queue, e)
 	return Reply{Answer: AnswerRecord, Record: e.Record}, nil
@@ -139,7 +142,7 @@ func (p *Program) Cancel(id Identity) (Reply, error) {
 	if len(p.current.records) >= p.cfg.Records {
 		return Reply{Answer: RefusedFull}, nil
 	}
-	return Reply{Answer: AnswerRecord, Record: p.add(id, StateCancelled).Record}, nil
+	return Reply{Answer: AnswerRecord, Record: p.add(id, StateCancelled, 0).Record}, nil
 }
 
 // admit answers a request that is refused, or that has a record already. The
@@ -154,10 +157,7 @@ func (p *Program) admit(id Identity) (Reply, bool, error) {
 		return Reply{Answer: RefusedGeneration}, true, nil
 	}
 	if e, ok := p.current.records[id.ID]; ok {
-		if !e.of(id) {
-			return Reply{Answer: RefusedOther, Record: e.Record}, true, nil
-		}
-		return Reply{Answer: AnswerRecord, Record: e.Record}, true, nil
+		return e.answer(id), true, nil
 	}
 	switch {
 	case id.Version != Version:
@@ -168,8 +168,16 @@ func (p *Program) admit(id Identity) (Reply, bool, error) {
 	return Reply{}, false, nil
 }
 
-func (p *Program) add(id Identity, state State) *entry {
-	e := &entry{Record: Record{Generation: id.Generation, ID: id.ID, Revision: id.Revision, Digest: id.Digest, State: state}}
+// answer returns the record to whoever has the complete identity.
+func (e *entry) answer(id Identity) Reply {
+	if e.Identity != id {
+		return Reply{Answer: RefusedOther, Record: e.Record}
+	}
+	return Reply{Answer: AnswerRecord, Record: e.Record}
+}
+
+func (p *Program) add(id Identity, state State, reason Reason) *entry {
+	e := &entry{Record: Record{Identity: id, State: state, Reason: reason}}
 	p.current.records[id.ID] = e
 	return e
 }
@@ -187,7 +195,7 @@ func (p *Program) Status(id Identity) (Reply, error) {
 			continue
 		}
 		if e, ok := g.records[id.ID]; ok {
-			return Reply{Answer: AnswerRecord, Record: e.Record}, nil
+			return e.answer(id), nil
 		}
 	}
 	switch p.current.name {

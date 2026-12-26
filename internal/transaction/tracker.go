@@ -13,7 +13,6 @@ var (
 	ErrNoTransactions = errors.New("transaction: the program accepts no transactions")
 	ErrIncompatible   = errors.New("transaction: the program has another version or schema")
 	ErrValuesChanged  = errors.New("transaction: the values are not those the transaction was prepared with")
-	ErrNotAccepted    = errors.New("transaction: the program refused this transaction; prepare a new one")
 )
 
 // Outcome is what is known about a transaction. The zero value is unknown.
@@ -27,17 +26,16 @@ const (
 	Cancelled
 	// Pending: the program had it when it answered, and can still apply it.
 	Pending
-	// NotSent: no Submit was sent.
+	// NotSent: this tracker sent no Submit. One that has a copy of the receipt
+	// can have sent it, and this one still can.
 	NotSent
-	// NotAccepted: the first and only Submit was refused, and nothing was applied.
-	NotAccepted
 )
 
 // Final tells whether a record settled the transaction.
 func (o Outcome) Final() bool { return o >= Applied && o <= Cancelled }
 
 func (o Outcome) String() string {
-	names := [...]string{"unknown", "applied", "rejected", "cancelled", "pending", "not sent", "not accepted"}
+	names := [...]string{"unknown", "applied", "rejected", "cancelled", "pending", "not sent"}
 	if int(o) < len(names) {
 		return names[o]
 	}
@@ -47,9 +45,9 @@ func (o Outcome) String() string {
 // Tracker collects what a client learns about one transaction, and says no
 // more than that proves. It is not safe for concurrent use.
 //
-// It knows only the requests that it is told about. NotAccepted therefore
-// holds as long as nobody submits a copy of the identity from elsewhere, and
-// the transport delivers a request at most once.
+// Only a record of the program settles a transaction. That a request was
+// refused is the answer to that request, and no outcome: the receipt can be
+// submitted again, by anyone who has it.
 type Tracker struct {
 	id       Identity
 	restored bool // earlier requests are not known
@@ -90,9 +88,6 @@ func (t *Tracker) Submitting(values []byte) error {
 	if DigestOf(values) != t.id.Digest {
 		return ErrValuesChanged
 	}
-	if t.outcome == NotAccepted {
-		return ErrNotAccepted // another one could be accepted, and make that untrue
-	}
 	t.sent++
 	t.unsettled()
 	return nil
@@ -104,19 +99,9 @@ func (t *Tracker) NotSent() {
 	t.unsettled()
 }
 
-// Submitted takes the answer to a Submit.
-func (t *Tracker) Submitted(r Reply) {
-	if r.Answer.noRecord() && t.sent == 1 && !t.restored && !t.seen {
-		t.outcome = NotAccepted
-		return
-	}
-	t.Asked(r)
-}
-
-// Asked takes the answer to a Status or a Cancel. Answers can come in any
-// order. A refusal of these settles nothing.
-func (t *Tracker) Asked(r Reply) {
-	if r.Answer != AnswerRecord || !r.Record.of(t.id) {
+// Answered takes the answer to a request, in any order.
+func (t *Tracker) Answered(r Reply) {
+	if r.Answer != AnswerRecord || r.Record.Identity != t.id {
 		t.unsettled()
 		return
 	}
@@ -147,7 +132,7 @@ func (t *Tracker) Lost() { t.unsettled() }
 // unsettled falls back to what is certain without a new record.
 func (t *Tracker) unsettled() {
 	switch {
-	case t.outcome.Final() || t.outcome == NotAccepted:
+	case t.outcome.Final():
 	case t.sent == 0 && !t.restored && !t.seen:
 		t.outcome = NotSent
 	default:

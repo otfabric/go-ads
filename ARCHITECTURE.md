@@ -68,7 +68,7 @@ In the server a handle stands for the bytes of a symbol or for a method. A call 
 `internal/transaction` is a model of [ADR 0007](docs/adr/0007-plc-side-transactions.md), without a wire format, and no other package uses it yet. It shows that the rules agree with each other in Go. **It says nothing about TwinCAT**: whether a PLC runtime can follow the rules is open until it was tried on a device.
 
 - `Program` is the part in the PLC. One lock covers admitting a request, deciding it and changing the generation, so a request is decided in the generation it was admitted for, or refused. The runtime of a PLC has to provide the same by its own means. Only `Cycle`, the task that owns the variables, gives a pending record its final state; `Cancel` marks a record that is pending.
-- `Tracker` is what a client may conclude. It counts the `Submit` requests it is told about, and says "not accepted" only when the refused one was the first and only one. This assumes that the transport delivers a request at most once, as a TCP connection does. With a repeated `Submit`, a change back to an earlier revision could make a refused transaction acceptable.
+- `Tracker` is what a client may conclude. Only a record with the complete identity of the receipt settles a transaction. A refused request is no outcome, because the receipt can be submitted again. A `Submit` with an obsolete revision therefore gets a record that is rejected, so it stays rejected when the program returns to that revision.
 
 ## Discovery
 

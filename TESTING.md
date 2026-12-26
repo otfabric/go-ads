@@ -27,7 +27,7 @@ The files in [tmc/testdata](tmc/testdata/README.md) are `.tmc` files of public p
 `internal/transaction` has model-based tests, a pattern for other protocols with states. They test the model in Go, not a PLC:
 
 - A sequence of steps is a string of bytes, one byte for each step and its argument. Steps are requests, repeated and lost messages, late answers, cycles, online changes, crashes, restarts and changes of the generation.
-- After every step, all invariants are checked against a separate account of what was assigned. It never uses the records or conclusions under test.
+- After every step, all invariants are checked against a separate account of what was assigned, and of the receipt each record was made for. It never uses the records or conclusions under test.
 - `TestModelShort` runs every sequence of four steps, for 16 steps and four beginnings. `TestModelLong` runs 10,000 random ones with fixed seeds, each with its own choice of steps, and fails when an answer, a state or an outcome was never reached. `FuzzModel` uses the same bytes.
 - A sequence that fails is shortened and printed with the names of its steps. Add it to the seeds of `FuzzModel`.
 
