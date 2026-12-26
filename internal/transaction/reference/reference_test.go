@@ -482,8 +482,9 @@ func TestNewRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"name":   func(_ *server.Server, c *reference.Config) { c.Name = "Main.active" },
-		"values": func(_ *server.Server, c *reference.Config) { c.Values = "ST_None" },
+		"name":     func(_ *server.Server, c *reference.Config) { c.Name = "Main.active" },
+		"values":   func(_ *server.Server, c *reference.Config) { c.Values = "ST_None" },
+		"no input": func(_ *server.Server, c *reference.Config) { c.Values = "ARRAY [0..1] OF DINT" }, // for a method
 	} {
 		s, cfg := newServer(t), config
 		change(s, &cfg)
