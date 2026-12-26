@@ -43,6 +43,7 @@ const (
 	symbolSize    = int(unsafe.Sizeof(adscodec.Symbol{}))
 	moduleSize    = int(unsafe.Sizeof(Module{}))
 	enumSize      = int(unsafe.Sizeof(adscodec.EnumValue{})) + 8 // and the number
+	attributeSize = int(unsafe.Sizeof(adscodec.Attribute{}))
 	dimensionSize = int(unsafe.Sizeof(adscodec.Dimension{}))
 )
 
@@ -54,7 +55,7 @@ type File struct {
 	// Types are the types of the file, and the arrays, pointers and types of
 	// TwinCAT that its members and symbols have, for [adscodec.NewTypes]. A type
 	// that extends another one has the members of both. Elementary types are not
-	// among them.
+	// among them. Of the attributes, they have only TcEncoding.
 	Types []adscodec.DataType
 	// Incomplete has the names of types without a usable layout: the file uses
 	// one without describing it, gives no size or offsets, has two different
@@ -151,7 +152,7 @@ func limit(what string) error { return fmt.Errorf("%w: tmc: %s", adscodec.ErrTyp
 
 // parts are the elements that Parse makes something of.
 var parts = map[string]bool{
-	"DataType": true, "SubItem": true, "EnumInfo": true, "ArrayInfo": true, "ExtendsType": true, "Module": true, "DataArea": true, "Symbol": true,
+	"DataType": true, "SubItem": true, "EnumInfo": true, "ArrayInfo": true, "ExtendsType": true, "Module": true, "DataArea": true, "Symbol": true, "Property": true,
 }
 
 // checkSize runs before anything is allocated for the elements of the file. It
@@ -219,6 +220,17 @@ type xmlType struct {
 	Arrays  []xmlArray `xml:"ArrayInfo"`
 	Items   []xmlItem  `xml:"SubItem"`
 	Enum    []xmlEnum  `xml:"EnumInfo"`
+	xmlProperties
+}
+
+// xmlProperties has the attributes of a declaration, and more.
+type xmlProperties struct {
+	Properties []xmlProperty `xml:"Properties>Property"`
+}
+
+type xmlProperty struct {
+	Name  string `xml:"Name"`
+	Value string `xml:"Value"`
 }
 
 // xmlRef is the name of a type, where it is described or used.
@@ -254,6 +266,7 @@ type xmlItem struct {
 	Comment string     `xml:"Comment"`
 	Size    *xmlNumber `xml:"BitSize"`
 	Offset  *xmlNumber `xml:"BitOffs"`
+	xmlProperties
 }
 
 type xmlEnum struct {
@@ -282,6 +295,7 @@ type xmlSymbol struct {
 	Comment string     `xml:"Comment"`
 	Size    *xmlNumber `xml:"BitSize"`
 	Offset  *xmlNumber `xml:"BitOffs"`
+	xmlProperties
 }
 
 // typ is a type of the file while its parts are put together.
@@ -558,6 +572,10 @@ func (r *reader) dataType(name string, x *xmlType) (*typ, error) {
 	if err := r.entry(entrySize, t.Comment); err != nil {
 		return nil, err
 	}
+	var err error
+	if t.Attributes, err = r.attributes(x.Properties); err != nil {
+		return nil, err
+	}
 	bits, ok, err := r.bits(x.Size)
 	if err != nil {
 		return nil, err
@@ -615,6 +633,27 @@ func (r *reader) dataType(name string, x *xmlType) (*typ, error) {
 	return t, nil
 }
 
+// attributes returns the encoding of a STRING. The other properties are not needed
+// for a value, and some are no attributes.
+func (r *reader) attributes(list []xmlProperty) ([]adscodec.Attribute, error) {
+	var out []adscodec.Attribute
+	for _, p := range list {
+		a := adscodec.Attribute{Name: strings.TrimSpace(p.Name), Value: strings.TrimSpace(p.Value)}
+		if !strings.EqualFold(a.Name, "TcEncoding") {
+			continue
+		}
+		err := r.checkName(len(a.Value))
+		if err == nil {
+			err = r.charge(attributeSize + len(a.Name))
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
 // arrayType makes t an array of what its base type names.
 func (r *reader) arrayType(t *typ, arrays []xmlArray) error {
 	name, err := r.array(t.Type, arrays, t.Size, t.known)
@@ -635,6 +674,10 @@ func (r *reader) member(x *xmlItem) (adscodec.DataType, bool, error) {
 		return m, false, err
 	}
 	if err := r.entry(entrySize, m.Comment); err != nil {
+		return m, false, err
+	}
+	var err error
+	if m.Attributes, err = r.attributes(x.Properties); err != nil {
 		return m, false, err
 	}
 	size, sized, err := r.bits(x.Size)
@@ -703,6 +746,10 @@ func (r *reader) symbol(x *xmlSymbol) (adscodec.Symbol, error) {
 		return s, err
 	}
 	if err := r.entry(symbolSize, s.Comment); err != nil {
+		return s, err
+	}
+	var err error
+	if s.Attributes, err = r.attributes(x.Properties); err != nil {
 		return s, err
 	}
 	size, sized, err := r.bits(x.Size)

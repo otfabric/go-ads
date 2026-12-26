@@ -5,6 +5,8 @@ package server
 import (
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,6 +28,9 @@ type Symbol struct {
 	Size int
 	// Writable lets clients write the symbol, by name and by address.
 	Writable bool
+	// Attributes of the declaration, such as TcEncoding. Clients read them with the
+	// symbol; the server does nothing with them.
+	Attributes []adscodec.Attribute
 	// Data is the first value; zeros when nil.
 	Data []byte
 }
@@ -48,6 +53,8 @@ type entry struct {
 	adscodec.Symbol
 	writable bool
 }
+
+func (e entry) same(other entry) bool { return reflect.DeepEqual(e, other) }
 
 // region is a range of the memory that one name stands for.
 type region struct{ offset, size uint32 }
@@ -88,7 +95,7 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	if uint64(len(t.mem))+uint64(size) > math.MaxInt32 {
 		return fail("the symbols are too large")
 	}
-	e := entry{adscodec.Symbol{Name: sym.Name, Type: sym.Type, Comment: sym.Comment, Group: SymbolGroup, Offset: uint32(len(t.mem)), Size: uint32(size), DataType: id}, sym.Writable}
+	e := entry{adscodec.Symbol{Name: sym.Name, Type: sym.Type, Comment: sym.Comment, Group: SymbolGroup, Offset: uint32(len(t.mem)), Size: uint32(size), DataType: id, Attributes: slices.Clone(sym.Attributes)}, sym.Writable}
 	e.Flags = flags
 	if !sym.Writable {
 		e.Flags |= adscodec.SymbolFlagReadOnly

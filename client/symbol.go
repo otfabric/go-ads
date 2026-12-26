@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/otfabric/go-ads/adscodec"
@@ -160,7 +161,11 @@ func (c *Client) releaseHandles(n int) {
 }
 
 // Symbol returns the entry of the symbol, as it was when it was opened.
-func (h *Handle) Symbol() adscodec.Symbol { return h.symbol }
+func (h *Handle) Symbol() adscodec.Symbol {
+	s := h.symbol
+	s.Attributes = slices.Clone(s.Attributes)
+	return s
+}
 
 // use starts an operation with the handle. Close releases the handle after
 // done: the device may give a released number to another symbol.

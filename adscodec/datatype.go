@@ -23,7 +23,7 @@ const (
 )
 
 // typeFlagsData are the flags that announce data behind the members. [DataType]
-// keeps only the methods and the enumeration of it.
+// keeps only the methods, the attributes and the enumeration of it.
 const typeFlagsData = TypeFlagGUID | TypeFlagCopyMask | TypeFlagMethods | TypeFlagAttributes | TypeFlagEnum |
 	1<<18 | 1<<24 | 1<<28 | 1<<29 | 1<<31
 
@@ -48,6 +48,9 @@ type DataType struct {
 	// a device sends them in a form that this package cannot read, although
 	// TypeFlagMethods is set.
 	Methods []Method
+	// Attributes of the declaration. It is nil when a device sends them in a form
+	// that this package cannot read, although TypeFlagAttributes is set.
+	Attributes []Attribute
 	// Enum has the names of an enumeration. It is nil when a device sends them
 	// in a form that this package cannot read, although TypeFlagEnum is set.
 	Enum []EnumValue
@@ -88,11 +91,11 @@ func (t DataType) enumType() (string, bool) {
 }
 
 // Append appends the encoded entry to b. Of the data that flags can announce
-// behind the members, it writes only the methods and the enumeration, and clears
-// the flags of the rest: a GUID, attributes and the like, which do not matter for
-// a value. It fails with [ErrUnsupportedType] for data that does matter and that
-// a DataType does not keep, such as a copy mask, and for methods that could not
-// be read: without the flag, the entry would look safe. It sets TypeFlagDataType,
+// behind the members, it writes only the methods, the attributes and the
+// enumeration, and clears the flags of the rest: a GUID and the like, which do not
+// matter for a value. It fails with [ErrUnsupportedType] for data that does matter and that
+// a DataType does not keep, such as a copy mask, and for methods or attributes
+// that could not be read: without the flag, the entry would look safe. It sets TypeFlagDataType,
 // and TypeFlagDataItem in the members.
 func (t DataType) Append(b []byte) ([]byte, error) { return t.append(b, 0, 0) }
 
@@ -109,10 +112,16 @@ func (t DataType) append(b []byte, index, nesting int) ([]byte, error) {
 	if t.Flags&TypeFlagMethods != 0 && t.Methods == nil {
 		return nil, fmt.Errorf("%s: %w", t.Name, unsupported("its methods could not be read"))
 	}
+	if t.Flags&TypeFlagAttributes != 0 && t.Attributes == nil {
+		return nil, fmt.Errorf("%s: %w", t.Name, unsupported("its attributes could not be read"))
+	}
 	methods := t.Flags&TypeFlagMethods != 0 || len(t.Methods) > 0
 	flags := t.Flags &^ typeFlagsData
 	if methods {
 		flags |= TypeFlagMethods
+	}
+	if len(t.Attributes) > 0 {
+		flags |= TypeFlagAttributes
 	}
 	if len(t.Enum) > 0 {
 		flags |= TypeFlagEnum
@@ -152,6 +161,11 @@ func (t DataType) append(b []byte, index, nesting int) ([]byte, error) {
 	}
 	if methods {
 		if b, err = appendMethods(b, t.Methods); err != nil {
+			return nil, err
+		}
+	}
+	if len(t.Attributes) > 0 {
+		if b, err = appendAttributes(b, t.Attributes); err != nil {
 			return nil, err
 		}
 	}
@@ -242,6 +256,9 @@ func parseDataType(b []byte, nesting int) (DataType, []byte, error) {
 	if t.Flags&TypeFlagMethods != 0 {
 		t.Methods = parseMethods(c)
 	}
+	if t.Flags&TypeFlagAttributes != 0 {
+		t.Attributes = c.attributes()
+	}
 	if t.Flags&TypeFlagEnum != 0 {
 		t.Enum = t.parseEnum(c)
 	}
@@ -280,21 +297,14 @@ func (c *cursor) text(n int) string {
 	return fromLatin1(b[:n])
 }
 
-// parseEnum reads the names of an enumeration from what follows the methods.
+// parseEnum reads the names of an enumeration from what follows the attributes.
 // It returns nil when something is not as expected: the type can be used
 // without them. TwinCAT is reported to send attributes that are longer than
-// the byte for their length can say.
+// the byte for their length can say; nothing behind those can be read.
 func (t DataType) parseEnum(c *cursor) []EnumValue {
 	typ, ok := t.enumType()
 	if !ok {
 		return nil
-	}
-	if t.Flags&TypeFlagAttributes != 0 {
-		for n := c.uint(2); n > 0 && !c.bad; n-- {
-			name, value := c.uint(1), c.uint(1)
-			c.text(name)
-			c.text(value)
-		}
 	}
 	var out []EnumValue
 	for n := c.uint(2); n > 0 && !c.bad; n-- {

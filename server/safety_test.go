@@ -481,7 +481,7 @@ func TestLaterTypesKeepSymbols(t *testing.T) {
 					t.Errorf("%s: %v", name, err)
 				}
 				after, err := d.Symbol(t.Context(), "Main.n")
-				if err != nil || after != before {
+				if err != nil || !reflect.DeepEqual(after, before) {
 					t.Errorf("%s: %+v, was %+v, %v", name, after, before, err)
 				}
 				if all, err := d.Types(t.Context()); err != nil || len(all.List()) != 0 {

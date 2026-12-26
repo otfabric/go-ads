@@ -35,7 +35,7 @@ No TwinCAT runtime and no Beckhoff device was tested.
 
 ## Our client's transactions
 
-The package `internal/transaction`, which is [not released](docs/TRANSACTIONS.md), against a program in C# of [ads-interop](https://github.com/otfabric/ads-interop/blob/main/docs/TRANSACTIONS.md), behind the .NET server. It is a second implementation of the rules in [ADR 0007](docs/adr/0007-plc-side-transactions.md), written from that record without code of this module. It has the same maintainer. The contract is experimental and not from Beckhoff, and **this is no evidence that it works with TwinCAT**.
+The package `internal/transaction`, which is [not supported for use](docs/TRANSACTIONS.md), against a program in C# of [ads-interop](https://github.com/otfabric/ads-interop/blob/main/docs/TRANSACTIONS.md), behind the .NET server. It is a second implementation of the rules in [ADR 0007](docs/adr/0007-plc-side-transactions.md), written from that record without code of this module. It has the same maintainer. The contract is experimental and not from Beckhoff, and **this is no evidence that it works with TwinCAT**.
 
 | What | Result |
 |---|---|
@@ -123,6 +123,18 @@ Method calls, with the same methods as above and one that the handler refuses wi
 | Beckhoff .NET | Works |
 | ads-client | Works |
 | AdsLib, ads (Rust) | Not offered by the adapters |
+
+Values that depend on their declaration, with types and symbols of the test server of this module and not of the fixture:
+
+| Value | Beckhoff .NET | ads-client |
+|---|---|---|
+| A `STRING` with `TcEncoding`, as a symbol, as a member, and in an array that is a member | UTF-8, as here | the same |
+| An array of `STRING` that is a symbol | UTF-8, as here | Latin-1 |
+| A `STRING` with the attribute only in the entry of its type | Latin-1. Refused here, unless it is ASCII | the same |
+| A type that extends another one, whose entry has all members | All members, as here | the same |
+| The same, whose entry has only its own members | Only those: the adapter shows the member list of the library, which leaves the base out | All members, as here |
+
+This shows how clients read such entries, and not what a TwinCAT device sends.
 
 Every client also gets the right return code for an unknown symbol, and for a write to a read-only symbol by handle and by address.
 

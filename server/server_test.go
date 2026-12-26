@@ -139,10 +139,10 @@ func TestSymbols(t *testing.T) {
 			t.Fatal(symbols, err)
 		}
 		want := adscodec.Symbol{Name: "Main.rw", Type: "INT", Comment: "a comment", Group: server.SymbolGroup, Offset: 2, Size: 2, DataType: 2}
-		if symbols[1] != want || symbols[0].Flags&adscodec.SymbolFlagReadOnly == 0 {
+		if !reflect.DeepEqual(symbols[1], want) || symbols[0].Flags&adscodec.SymbolFlagReadOnly == 0 {
 			t.Errorf("%+v", symbols[:2])
 		}
-		if s, err := d.Symbol(ctx, "MAIN.RW"); err != nil || s != want {
+		if s, err := d.Symbol(ctx, "MAIN.RW"); err != nil || !reflect.DeepEqual(s, want) {
 			t.Errorf("%+v, %v", s, err)
 		}
 		_, err = d.Open(ctx, "Main.nope")

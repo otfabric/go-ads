@@ -21,6 +21,8 @@ type program struct {
 	broken  map[string]adscodec.ReturnCode // the answers to reads by handle
 	stuck   map[string]adscodec.ReturnCode // the answers to the release of a handle
 	entry   adscodec.Symbol                // of the variable x
+	around  map[string]adscodec.Symbol     // the entries of other names; the one of x for all when nil
+	entries map[string]adscodec.ReturnCode // the answers to requests for an entry
 	types   []byte
 	version byte
 
@@ -94,8 +96,17 @@ func (p *program) run(t *testing.T, d *device, before func(n int)) {
 			}
 			name := string(bytes.TrimSuffix(r.Data, []byte{0}))
 			if r.Group == adscodec.GroupInfoByNameEx {
-				e, _ := p.entry.Append(nil)
-				answer = counted(e...)
+				symbol, ok := p.around[name]
+				if p.around == nil {
+					symbol, ok = p.entry, true
+				}
+				e, _ := symbol.Append(nil)
+				if answer = counted(e...); !ok {
+					answer = codeOnly(adscodec.CodeSymbolNotFound)
+				}
+				if c := p.entries[name]; c != 0 {
+					answer = codeOnly(c)
+				}
 				break
 			}
 			code, refused := p.refused[name]

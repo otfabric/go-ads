@@ -20,6 +20,8 @@ type resolved struct {
 	platform   platform
 	value      valueType
 	entry      int // in the table, or -1
+	ranged     bool
+	bounds     subrange // of a subrange
 }
 
 // platform tells the names of integers that are as wide as an address.
@@ -44,6 +46,7 @@ func (t *Types) resolve(name string) resolved {
 	if i, ok := t.find(name); ok {
 		r.entry = i
 	}
+	r.bounds, r.ranged = subrangeOf(name)
 	switch strings.TrimLeft(strings.ToUpper(name), "_") {
 	case "UXINT", "XWORD":
 		r.platform = platformUnsigned
@@ -60,6 +63,7 @@ func (t *Types) under(i int) (string, bool) { return t.list[i].Type, t.alias[i] 
 // index fills names, alias and enums.
 func (t *Types) index() {
 	t.names, t.enums, t.alias = map[string]resolved{}, map[int]enumIndex{}, make([]bool, len(t.list))
+	t.encodings, t.memberEncodings = make([]encoding, len(t.list)), make([][]encoding, len(t.list))
 	add := func(name string) {
 		if _, ok := t.names[name]; !ok {
 			t.names[name] = t.resolve(name)
@@ -69,8 +73,10 @@ func (t *Types) index() {
 		e := &t.list[i]
 		add(e.Name)
 		add(e.Type)
+		t.encodings[i] = encodingOf(e.Attributes, e.Flags&TypeFlagAttributes != 0)
 		for _, m := range e.Members {
 			add(m.Type)
+			t.memberEncodings[i] = append(t.memberEncodings[i], encodingOf(m.Attributes, m.Flags&TypeFlagAttributes != 0))
 		}
 		for _, m := range e.Methods {
 			add(m.ReturnType)

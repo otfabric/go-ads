@@ -139,6 +139,11 @@ func TestNotifications(t *testing.T) {
 			t.Errorf("client %d did not see the last value", i)
 		}
 	}
+	for _, c := range clients {
+		if err := c.Shutdown(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}
 }
 
 // A client without a route finds the device, adds its route with a password,

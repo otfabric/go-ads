@@ -55,7 +55,8 @@ func (r Revision) String() string {
 // variables of TwinCAT 3 that tell about its program,
 // TwinCAT_SystemInfoVarList._AppInfo.OnlineChangeCnt and .AppTimestamp. It gets
 // a handle for each and releases it, and then asks for the symbol version
-// again: up to eight requests, one after the other.
+// again: up to eight requests, one after the other. When goroutines get different
+// revisions at the same time, each asks up to three times.
 //
 // So a revision is a series of observations and not a snapshot. When the symbol
 // version is another one at the end, Revision fails with [ErrProgramChanged].
@@ -68,7 +69,15 @@ func (r Revision) String() string {
 // [adscodec.CodeInvalidIndexGroup]. After any other error, also when a handle is
 // released, the revision is not known and Revision fails. It also fails for a
 // device without a symbol version.
-func (d *Device) Revision(ctx context.Context) (r Revision, err error) {
+//
+// The client remembers what it saw: when a revision is not the one before, every
+// [Types] of the device that was read earlier is stale.
+func (d *Device) Revision(ctx context.Context) (Revision, error) {
+	r, _, err := d.observe(ctx)
+	return r, err
+}
+
+func (d *Device) revision(ctx context.Context) (r Revision, err error) {
 	if r.SymbolVersion, err = d.symbolVersion(ctx); err != nil {
 		return Revision{}, err
 	}
