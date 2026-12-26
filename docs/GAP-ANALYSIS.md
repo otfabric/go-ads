@@ -122,6 +122,7 @@ Proposed as the condition for v1.0.0. The order is by the damage a wrong assumpt
 | D9 | WriteControl: states and data that a runtime takes | `adsctl control` |
 | D10 | Files, 0xF011, notifications of 0xF008, in context | G8 to G11 |
 | D11 | Secure ADS | G13 |
+| D12 | How a program registers with a local TwinCAT router. Beckhoff specifies no wire format for it ([ADR 0008](adr/0008-router-and-reconnection.md)) | The rest of G17 |
 
 ## 7. Only in OT Fabric
 
