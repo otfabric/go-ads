@@ -951,12 +951,7 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 				}
 				good, last := fmt.Sprintf(`{"adsError":0,"data":%q}`, now), fmt.Sprintf(`{"adsError":0,"data":"%02x"}`, first[0])
 				items := []string{fmt.Sprintf("%d:%d:4", group, scratch), "1:0:2", fmt.Sprintf("%d:0:1", group)}
-				switch adapter {
-				case "ads-rs": // its sum read is 0xF083, which the server does not have
-					refused("sum-read", adscodec.CodeServiceNotSupported, "--items", items[0])
-				default:
-					check("sum-read", fmt.Sprintf(`{"items":[%s,{"adsError":1794,"data":""},%s]}`, good, last), "--items", strings.Join(items, ","))
-				}
+				check("sum-read", fmt.Sprintf(`{"items":[%s,{"adsError":1794,"data":""},%s]}`, good, last), "--items", strings.Join(items, ","))
 				name := func(length int, symbol string) string {
 					return fmt.Sprintf("%d:0:%d:%x", adscodec.GroupValueByName, length, symbol+"\x00")
 				}

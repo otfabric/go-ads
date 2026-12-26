@@ -22,6 +22,8 @@ func TestTimes(t *testing.T) {
 		{[]string{"TIME", "time"}, 5400000, 90 * time.Minute},
 		{[]string{"TIME"}, math.MaxUint32, 49*day + 17*time.Hour + 2*time.Minute + 47295*time.Millisecond},
 		{[]string{"LTIME"}, math.MaxInt64, time.Duration(math.MaxInt64)},
+		{[]string{"LTIME", "LTOD"}, math.MaxUint64, uint64(math.MaxUint64)},
+		{[]string{"LTIME"}, math.MaxInt64 + 1, uint64(math.MaxInt64 + 1)},
 		{[]string{"TOD", "TIME_OF_DAY"}, 86399999, day - time.Millisecond},
 		{[]string{"LTOD", "LTIME_OF_DAY"}, 86399999999999, day - 1},
 		{[]string{"DATE", "DT", "DATE_AND_TIME"}, 0, date(1970, 1, 1, 0, 0, 0, 0)},
@@ -63,9 +65,6 @@ func TestTimes(t *testing.T) {
 				t.Errorf("%s of %v: %x, %v", typ, v, b, err)
 			}
 		}
-	}
-	if v, err := DecodeValue("LTIME", []byte{0, 0, 0, 0, 0, 0, 0, 0x80}); !errors.Is(err, ErrValue) {
-		t.Error("300 years:", v, err)
 	}
 }
 

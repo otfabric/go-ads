@@ -3,7 +3,6 @@
 package adscodec
 
 import (
-	"fmt"
 	"math"
 	"math/bits"
 	"time"
@@ -12,16 +11,17 @@ import (
 // The dates and times of TwinCAT are unsigned numbers of a unit. A date counts from
 // 1970, and has no time zone: it is what the clock of the device shows.
 
-// decodeTime converts the number of a date or a time.
-func (t valueType) decodeTime(typ string, n uint64) (any, error) {
+// decodeTime converts the number of a date or a time. A duration that does not fit
+// a time.Duration stays the number.
+func (t valueType) decodeTime(n uint64) any {
 	if t.kind == kindDuration {
 		if n > math.MaxInt64/uint64(t.unit) {
-			return nil, fmt.Errorf("%w: %s of %d is too long for a time.Duration", ErrValue, typ, n)
+			return n
 		}
-		return time.Duration(n) * t.unit, nil
+		return time.Duration(n) * t.unit
 	}
 	second := uint64(time.Second / t.unit)
-	return time.Unix(int64(n/second), int64(n%second)*int64(t.unit)).UTC(), nil
+	return time.Unix(int64(n/second), int64(n%second)*int64(t.unit)).UTC()
 }
 
 // timeNumber returns the number for a time.Duration or a time.Time. It returns

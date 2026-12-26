@@ -259,10 +259,6 @@ var differences = []struct {
 	{"ads-async", []string{"add-route-refused"}, `timeout`, "knows another layout of a refusal"},
 	{"ads-async", []string{"cyclic"}, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
 	{"ads-rs", []string{"cyclic"}, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
-	{"ads-rs", []string{"sum read"}, `ads-error 1793`, "its sum read is 0xF083, which this server does not have"},
-	{"plc4x", each(allTypes, "first last"), `protocol-error`, "subscribes to 0xF008 when it connects, which this server refuses"},
-	{"plc4x", each(allTypes, "write"), `protocol-error, nothing changed`, "the same"},
-	{"plc4x", []string{"symbols", "on-change", "cyclic", "unknown"}, `protocol-error`, "the same"},
 	{"plc4x", []string{"sum read", "sum write"}, `protocol-error`, "gives no ADS error when an item fails"},
 	{"pyads", []string{"string write"}, `ads-error 1797, nothing changed`, "sends a STRING as UTF-8, which is too long"},
 	{"pyads", []string{"string last"}, `protocol-error`, "reads a STRING as UTF-8, and this one is not"},
@@ -509,9 +505,9 @@ func testOperations(t *testing.T, r *report, p peer, can capabilities, d *client
 		{"handles", "sum-handles", `{"items":[{"adsError":0},{"adsError":1808}],"released":[{"adsError":0}]}`, []string{"--symbols", "Types.int,Types.nope"}},
 		{"sum write", "sum-write", `{"items":[{"adsError":0},{"adsError":1794}]}`, []string{"--items", at + ":0080,1:0:0000"}},
 		{"sum read", "sum-read", `{"items":[{"adsError":0,"data":"0080"},{"adsError":1794,"data":""}]}`, []string{"--items", at + ":2,1:0:2"}},
+		{"sum read ex", "sum-read-ex", `{"items":[{"adsError":0,"data":"0080"},{"adsError":1794,"data":""}]}`, []string{"--items", at + ":2,1:0:2"}},
+		{"sum read ex 2", "sum-read-ex2", `{"items":[{"adsError":0,"data":"0080"},{"adsError":1794,"data":""}]}`, []string{"--items", at + ":2,1:0:2"}},
 		// What this server does not have, see LIMITATIONS.md.
-		{"sum read ex", "sum-read-ex", unsupported, []string{"--items", at + ":2,1:0:2"}},
-		{"sum read ex 2", "sum-read-ex2", unsupported, []string{"--items", at + ":2,1:0:2"}},
 		{"sum notify", "sum-notify", unsupported, []string{"--items", at + ":2,1:0:2"}},
 		{"unknown", "subscribe", unknown, []string{"--symbol", "Types.nope", "--mode", "cyclic", "--cycle-ms", "50", "--max-delay-ms", "0", "--count", "1"}},
 	} {
