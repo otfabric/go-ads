@@ -1,6 +1,6 @@
 # ADR 0008: Several devices behind one address, and a session that reconnects
 
-- Status: Proposed
+- Status: Accepted (maintainer, 2026-12-26)
 - Date: 2026-12-26
 
 ## Context

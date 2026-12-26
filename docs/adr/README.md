@@ -11,4 +11,4 @@ One file per decision that is hard to reverse, numbered in order. The maintainer
 | [0005](0005-secure-ads-tls.md) | Secure ADS: modern TLS first, support claimed only with evidence | Accepted |
 | [0006](0006-remote-method-calls.md) | Remote method calls: opened with the types, never repeated, and what each error says about the method | Accepted |
 | [0007](0007-plc-side-transactions.md) | Transactions that the PLC program applies, with an outcome for each and no fallback to a sum write | Accepted |
-| [0008](0008-router-and-reconnection.md) | Several devices behind one address, and a session that reconnects and reports every gap | Proposed |
+| [0008](0008-router-and-reconnection.md) | Several devices behind one address, and a session that reconnects and reports every gap | Accepted |
