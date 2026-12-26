@@ -12,10 +12,6 @@ import (
 	"github.com/otfabric/go-ads/adscodec"
 )
 
-// bigType is the data type ID of everything that has no ID of its own, such as a
-// structure (ADST_BIGTYPE).
-const bigType = 65
-
 // definition is what the bytes of a symbol mean: its entry, and every type in it.
 // Two that are equal describe the same bytes, whatever the revisions of the
 // programs say.
@@ -59,7 +55,7 @@ func (d *Device) define(ctx context.Context, s adscodec.Symbol) (definition, err
 	}
 	def.types = map[string]adscodec.DataType{}
 	lookup := d.Type
-	for todo := []adscodec.DataType{{Type: s.Type, DataType: s.DataType}}; len(todo) > 0 && def.gap == ""; {
+	for todo := []adscodec.DataType{{Type: s.Type}}; len(todo) > 0 && def.gap == ""; {
 		use := todo[0]
 		todo = todo[1:]
 		key := strings.ToUpper(use.Type)
@@ -86,11 +82,9 @@ func (d *Device) define(ctx context.Context, s adscodec.Symbol) (definition, err
 				todo = append(todo, use)
 				continue
 			case adscodec.CodeSymbolNotFound:
-				// A number under a name of its own is described by its ID.
-				if use.DataType == bigType || use.DataType == 0 {
-					def.gap = "type " + use.Type
-				}
-				def.types[key] = adscodec.DataType{Name: use.Type, DataType: use.DataType}
+				// The data type ID says how a value is stored, not what it means: the
+				// names of an enumeration can have changed.
+				def.gap = "type " + use.Type
 				continue
 			}
 		}
@@ -125,7 +119,8 @@ func undescribed(e adscodec.DataType) string {
 	unread := func(e *adscodec.DataType) bool {
 		return e.Flags&adscodec.TypeFlagAttributes != 0 && e.Attributes == nil || e.Flags&adscodec.TypeFlagEnum != 0 && e.Enum == nil
 	}
-	opaque := e.DataType == bigType && e.Size > 0 && e.Type == "" && len(e.Members) == 0
+	// Only a size and a data type ID: no other type, no members and no names of values.
+	opaque := e.Size > 0 && (e.Type == "" || strings.EqualFold(e.Type, e.Name)) && len(e.Members) == 0 && len(e.Enum) == 0
 	missing := opaque || unread(&e)
 	for i := range e.Members {
 		missing = missing || unread(&e.Members[i])

@@ -399,6 +399,9 @@ func TestSessionStale(t *testing.T) {
 			return newPLC(t, "ST_X", nil, append(extra, in, object(4, member("in", "ST_IN", 65, 0, 4)))...)
 		}
 	}
+	hidden := func(t *testing.T) *server.Server {
+		return newPLC(t, "ST_X", nil, object(4, member("state", "E_State", 3, 0, 4)))
+	}
 	unrelated := adscodec.DataType{Name: "T_Y", Type: "INT", DataType: 2, Size: 2}
 	for name, c := range map[string]struct {
 		before, after func(t *testing.T) *server.Server
@@ -413,6 +416,8 @@ func TestSessionStale(t *testing.T) {
 		"other, deeper":   {nested("DINT"), nested("REAL"), client.ErrStaleTypes},
 		// Another program, with other revisions, and with the same structure.
 		"other program": {nested("DINT"), nested("DINT", unrelated), nil},
+		// The names of its values can have changed, and the device does not say so.
+		"enumeration without an entry": {hidden, hidden, client.ErrStaleTypes},
 		"gone": {counter, func(t *testing.T) *server.Server {
 			s, err := server.New(plcAddr)
 			if err != nil {

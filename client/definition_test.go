@@ -89,6 +89,8 @@ func defined(t *testing.T, p typed, s adscodec.Symbol, opts ...Option) (def defi
 	return def, err
 }
 
+const bigType = 65 // the data type ID of a structure (ADST_BIGTYPE)
+
 var structured = adscodec.Symbol{Name: "Main.x", Type: "ST_X", DataType: bigType, Size: 4}
 
 func outer(members ...adscodec.DataType) []adscodec.DataType {
@@ -105,6 +107,9 @@ func TestDefinition(t *testing.T) {
 		e.Enum = values
 		return typed{types: append(outer(number), e)}
 	}
+	baseless := typeEntry("T_Number", "", 3, 4)
+	baseless.Enum = []adscodec.EnumValue{{Name: "on", Value: int64(1)}}
+	named := typed{types: append(outer(number), baseless)}
 	list := func(length uint32) typed {
 		a := typeEntry("ARRAY", "INT", 2, 4)
 		a.Dimensions = []adscodec.Dimension{{Length: length}}
@@ -116,20 +121,23 @@ func TestDefinition(t *testing.T) {
 		was, now typed
 		same     bool
 	}{
-		"the same":                     {base, base, true},
-		"another comment":              {base, typed{types: append(outer(number), commented)}, true},
-		"read as a whole table":        {base, typed{types: base.types, noSingle: adscodec.CodeServiceNotSupported}, true},
-		"another table":                {base, typed{types: append(outer(number), typeEntry("T_Number", "REAL", 4, 4)), noSingle: adscodec.CodeInvalidIndexGroup}, false},
-		"what an alias stands for":     {base, typed{types: append(outer(number), typeEntry("T_Number", "UDINT", 19, 4))}, false},
-		"the names of an enumeration":  {enum(adscodec.EnumValue{Name: "on", Value: int64(1)}), enum(adscodec.EnumValue{Name: "off", Value: int64(1)}), false},
-		"the bounds of an array":       {list(2), list(1), false},
-		"a number that has no entry":   {typed{types: outer(number)}, typed{types: outer(number)}, true},
-		"it has an entry now":          {typed{types: outer(number)}, base, false},
-		"a structure without an entry": {typed{types: outer(typeEntry("a", "ST_Y", bigType, 4))}, typed{types: outer(typeEntry("a", "ST_Y", bigType, 4))}, false},
-		"the same, from a whole table": {typed{types: outer(typeEntry("a", "ST_Y", bigType, 4)), noSingle: adscodec.CodeServiceNotSupported}, base, false},
-		"a structure without members":  {typed{types: outer()}, typed{types: outer()}, false},
-		"what a pointer points to":     {typed{types: outer(typeEntry("a", "POINTER TO ST_Y", bigType, 4))}, typed{types: outer(typeEntry("a", "POINTER TO ST_Y", bigType, 4))}, true},
-		"a pointer to something else":  {typed{types: outer(typeEntry("a", "POINTER TO ST_Y", bigType, 4))}, typed{types: outer(typeEntry("a", "POINTER TO ST_Z", bigType, 4))}, false},
+		"the same":                                 {base, base, true},
+		"another comment":                          {base, typed{types: append(outer(number), commented)}, true},
+		"read as a whole table":                    {base, typed{types: base.types, noSingle: adscodec.CodeServiceNotSupported}, true},
+		"another table":                            {base, typed{types: append(outer(number), typeEntry("T_Number", "REAL", 4, 4)), noSingle: adscodec.CodeInvalidIndexGroup}, false},
+		"what an alias stands for":                 {base, typed{types: append(outer(number), typeEntry("T_Number", "UDINT", 19, 4))}, false},
+		"the names of an enumeration":              {enum(adscodec.EnumValue{Name: "on", Value: int64(1)}), enum(adscodec.EnumValue{Name: "off", Value: int64(1)}), false},
+		"the bounds of an array":                   {list(2), list(1), false},
+		"a number or enumeration without an entry": {typed{types: outer(number)}, typed{types: outer(number)}, false},
+		"an entry with an ID only":                 {typed{types: append(outer(number), typeEntry("T_Number", "", 3, 4))}, typed{types: append(outer(number), typeEntry("T_Number", "", 3, 4))}, false},
+		"an entry of itself":                       {typed{types: append(outer(number), typeEntry("T_Number", "T_Number", 3, 4))}, typed{types: append(outer(number), typeEntry("T_Number", "T_Number", 3, 4))}, false},
+		"an enumeration without a base type":       {named, named, true},
+		"it has an entry now":                      {typed{types: outer(number)}, base, false},
+		"a structure without an entry":             {typed{types: outer(typeEntry("a", "ST_Y", bigType, 4))}, typed{types: outer(typeEntry("a", "ST_Y", bigType, 4))}, false},
+		"the same, from a whole table":             {typed{types: outer(typeEntry("a", "ST_Y", bigType, 4)), noSingle: adscodec.CodeServiceNotSupported}, base, false},
+		"a structure without members":              {typed{types: outer()}, typed{types: outer()}, false},
+		"what a pointer points to":                 {typed{types: outer(typeEntry("a", "POINTER TO ST_Y", bigType, 4))}, typed{types: outer(typeEntry("a", "POINTER TO ST_Y", bigType, 4))}, true},
+		"a pointer to something else":              {typed{types: outer(typeEntry("a", "POINTER TO ST_Y", bigType, 4))}, typed{types: outer(typeEntry("a", "POINTER TO ST_Z", bigType, 4))}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			was, err := defined(t, c.was, structured)

@@ -4,7 +4,7 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.11.0
 
-**Status:** draft
+**Date:** 2026-12-26
 **Previous release:** v0.10.0
 
 Several devices behind one address, and a session that reconnects ([ADR 0008](docs/adr/0008-router-and-reconnection.md)). No TwinCAT device was tested.
@@ -12,10 +12,10 @@ Several devices behind one address, and a session that reconnects ([ADR 0008](do
 ### Added
 
 - `client.DialSession` and `client.Session`. A session makes one client after the other for one address, and waits longer after each attempt that fails. **It repeats nothing**: a request that was in flight ends with `ErrOutcomeUnknown`, and handles and types belong to one connection.
-- `Session.Subscribe` subscribes to a symbol by name and does it again after each loss. The handler gets a `Gap` first, with the time and the reason: samples may be missing. When the symbol has another type or size by then, or anything inside its type has changed, the subscription ends with `ErrStaleTypes`. It ends as well when the device does not describe the type completely: the revision of the program alone is no proof.
+- `Session.Subscribe` subscribes to a symbol by name and does it again after each loss. The handler gets a `Gap` first, with the time and the reason: samples may be missing. When the symbol has another type or size by then, or anything inside its type has changed, the subscription ends with `ErrStaleTypes`. It ends as well when the device does not describe the type completely, such as an enumeration without an entry: neither the revision of the program nor a data type ID is proof.
 - A session gives up a connection on which nothing was answered within the request timeout after the first request was sent. The .NET server now and then leaves a new connection without answers.
 - `server.Router` has several devices behind one address, each a `server.Server`. They share its routes and limits. A request for a port without a device gets 0x6, for an unknown NetID 0x7. It does not forward to other machines, and does not register with a TwinCAT router.
-- `Router.Remove` ends the subscriptions at a device with the one sample without data that Beckhoff describes. The numbers of handles go on for the connection, so an old handle never means a symbol of the device that comes next.
+- `Router.Remove` ends the subscriptions at a device with the one sample without data that Beckhoff describes. The numbers of handles go on for the connection, so an old handle does not mean a symbol of the device that comes next. A number is used again only after the 32-bit count has gone round, which takes 2^32 handles on one connection.
 - `server.Event.Target`: the device of the event.
 - `client.ErrInvalidated`, `server.ErrDevice`.
 
