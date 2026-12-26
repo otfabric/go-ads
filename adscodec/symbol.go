@@ -28,6 +28,7 @@ type Symbol struct {
 	Size     uint32 // in bytes
 	DataType uint32 // ADS data type ID; see [DataTypeID]
 	Flags    uint32 // SymbolFlag bits
+	TypeGUID GUID   // of the type; zero when the device does not send one
 	// Attributes of the declaration. It is nil when a device sends them in a form
 	// that this package cannot read, although SymbolFlagAttributes is set.
 	Attributes []Attribute
@@ -41,14 +42,18 @@ const symbolFlagsData = SymbolFlagTypeGUID | SymbolFlagAttributes | 1<<15 | 0xFF
 const symbolFixed = 30
 
 // Append appends the encoded entry to b. Of the data that flags can announce
-// behind the texts, it writes only the attributes, and clears the flags of the
-// rest. It fails with [ErrUnsupportedType] for attributes that could not be read.
+// behind the texts, it writes only the GUID of the type and the attributes, and
+// clears the flags of the rest. It fails with [ErrUnsupportedType] for attributes that could not be read.
 func (s Symbol) Append(b []byte) ([]byte, error) {
 	if s.Flags&SymbolFlagAttributes != 0 && s.Attributes == nil {
 		return nil, fmt.Errorf("%s: %w", s.Name, unsupported("its attributes could not be read"))
 	}
 	flags := s.Flags &^ symbolFlagsData
-	var attributes []byte
+	var guid, attributes []byte
+	if s.TypeGUID != (GUID{}) {
+		flags |= SymbolFlagTypeGUID
+		guid = s.TypeGUID[:]
+	}
 	if len(s.Attributes) > 0 {
 		flags |= SymbolFlagAttributes
 		var err error
@@ -57,7 +62,7 @@ func (s Symbol) Append(b []byte) ([]byte, error) {
 		}
 	}
 	var texts [3][]byte
-	total := symbolFixed + len(attributes)
+	total := symbolFixed + len(guid) + len(attributes)
 	for i, t := range []string{s.Name, s.Type, s.Comment} {
 		enc, err := latin1(t)
 		if err != nil {
@@ -78,7 +83,7 @@ func (s Symbol) Append(b []byte) ([]byte, error) {
 	for _, t := range texts {
 		b = append(append(b, t...), 0)
 	}
-	return append(b, attributes...), nil
+	return append(append(b, guid...), attributes...), nil
 }
 
 // ParseSymbol decodes the entry at the start of b and returns the bytes after
@@ -103,12 +108,12 @@ func ParseSymbol(b []byte) (Symbol, []byte, error) {
 		*dst = fromLatin1(texts[:l])
 		texts = texts[l+1:]
 	}
+	c := &cursor{b: texts}
+	c.take(8 * uint64(s.Flags>>16))
+	if s.Flags&SymbolFlagTypeGUID != 0 {
+		copy(s.TypeGUID[:], c.take(16))
+	}
 	if s.Flags&SymbolFlagAttributes != 0 {
-		c := &cursor{b: texts}
-		c.take(8 * uint64(s.Flags>>16))
-		if s.Flags&SymbolFlagTypeGUID != 0 {
-			c.take(16)
-		}
 		s.Attributes = c.attributes()
 	}
 	return s, rest, nil

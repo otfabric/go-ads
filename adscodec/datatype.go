@@ -23,7 +23,7 @@ const (
 )
 
 // typeFlagsData are the flags that announce data behind the members. [DataType]
-// keeps only the methods, the attributes and the enumeration of it.
+// keeps only the GUID, the methods, the attributes and the enumeration of it.
 const typeFlagsData = TypeFlagGUID | TypeFlagCopyMask | TypeFlagMethods | TypeFlagAttributes | TypeFlagEnum |
 	1<<18 | 1<<24 | 1<<28 | 1<<29 | 1<<31
 
@@ -44,6 +44,7 @@ type DataType struct {
 	Flags      uint32 // TypeFlag bits
 	Dimensions []Dimension
 	Members    []DataType
+	GUID       GUID // zero when the device does not send one
 	// Methods of a function block that can be called through ADS. It is nil when
 	// a device sends them in a form that this package cannot read, although
 	// TypeFlagMethods is set.
@@ -54,6 +55,15 @@ type DataType struct {
 	// Enum has the names of an enumeration. It is nil when a device sends them
 	// in a form that this package cannot read, although TypeFlagEnum is set.
 	Enum []EnumValue
+}
+
+// GUID identifies a type, in the byte order of the protocol: the first three fields
+// have their lowest byte first.
+type GUID [16]byte
+
+// String returns the usual form, such as 18071995-0000-0000-0000-000000000019.
+func (g GUID) String() string {
+	return fmt.Sprintf("%08X-%04X-%04X-%X-%X", le.Uint32(g[:]), le.Uint16(g[4:]), le.Uint16(g[6:]), g[8:10], g[10:])
 }
 
 // Dimension is one dimension of an array.
@@ -91,9 +101,9 @@ func (t DataType) enumType() (string, bool) {
 }
 
 // Append appends the encoded entry to b. Of the data that flags can announce
-// behind the members, it writes only the methods, the attributes and the
-// enumeration, and clears the flags of the rest: a GUID and the like, which do not
-// matter for a value. It fails with [ErrUnsupportedType] for data that does matter and that
+// behind the members, it writes only the GUID, the methods, the attributes and the
+// enumeration, and clears the flags of the rest, which do not matter for a value.
+// It fails with [ErrUnsupportedType] for data that does matter and that
 // a DataType does not keep, such as a copy mask, and for methods or attributes
 // that could not be read: without the flag, the entry would look safe. It sets TypeFlagDataType,
 // and TypeFlagDataItem in the members.
@@ -117,6 +127,9 @@ func (t DataType) append(b []byte, index, nesting int) ([]byte, error) {
 	}
 	methods := t.Flags&TypeFlagMethods != 0 || len(t.Methods) > 0
 	flags := t.Flags &^ typeFlagsData
+	if t.GUID != (GUID{}) {
+		flags |= TypeFlagGUID
+	}
 	if methods {
 		flags |= TypeFlagMethods
 	}
@@ -158,6 +171,9 @@ func (t DataType) append(b []byte, index, nesting int) ([]byte, error) {
 		if b, err = m.append(b, i, nesting+1); err != nil {
 			return nil, err
 		}
+	}
+	if flags&TypeFlagGUID != 0 {
+		b = append(b, t.GUID[:]...)
 	}
 	if methods {
 		if b, err = appendMethods(b, t.Methods); err != nil {
@@ -248,7 +264,7 @@ func parseDataType(b []byte, nesting int) (DataType, []byte, error) {
 	}
 	c := &cursor{b: b}
 	if t.Flags&TypeFlagGUID != 0 {
-		c.take(16)
+		copy(t.GUID[:], c.take(16))
 	}
 	if t.Flags&TypeFlagCopyMask != 0 {
 		c.take(uint64(t.Size))
