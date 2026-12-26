@@ -206,6 +206,9 @@ func TestSymbolServices(t *testing.T) {
 		if got, err := d.ReadWrite(ctx, adscodec.GroupValueByName, 0, 100, name); err != nil || !bytes.Equal(got, []byte{1, 0}) {
 			t.Error(got, err)
 		}
+		if got, err := d.ReadByName(ctx, "Main.ro", 1); err != nil || !bytes.Equal(got, []byte{1}) {
+			t.Error(got, err)
+		}
 		if got, err := d.ReadWrite(ctx, adscodec.GroupInfoByName, 0, 12, name); err != nil || !bytes.Equal(got, []byte{0x20, 0x40, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0}) {
 			t.Error(got, err)
 		}
@@ -240,7 +243,7 @@ func TestSymbolServices(t *testing.T) {
 			{"release of an unknown handle", d.Write(ctx, adscodec.GroupReleaseHandle, 0, []byte{9, 0, 0, 0}), adscodec.CodeSymbolNotFound},
 			{"release of nonsense", d.Write(ctx, adscodec.GroupReleaseHandle, 0, []byte{9}), adscodec.CodeSymbolNotFound},
 			{"unknown group", read(1, 0, 1), adscodec.CodeInvalidIndexGroup},
-			{"sum command that is not implemented", rw(0xF083, 1, nil), adscodec.CodeServiceNotSupported},
+			{"sum command that is not implemented", rw(0xF085, 1, nil), adscodec.CodeServiceNotSupported},
 			{"no room for a handle", rw(adscodec.GroupHandleByName, 3, name), adscodec.CodeInvalidSize},
 			{"absurd name", rw(adscodec.GroupHandleByName, 4, bytes.Repeat([]byte("x"), 70000)), adscodec.CodeSymbolNotFound},
 		} {

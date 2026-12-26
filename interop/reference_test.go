@@ -259,10 +259,16 @@ var differences = []struct {
 	{"ads-async", []string{"add-route-refused"}, `timeout`, "knows another layout of a refusal"},
 	{"ads-async", []string{"cyclic"}, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
 	{"ads-rs", []string{"cyclic"}, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
-	{"ads-rs", []string{"sum read"}, `ads-error 1793`, "its sum read is 0xF083, which this server does not have"},
-	{"plc4x", each(allTypes, "first last"), `protocol-error`, "subscribes to 0xF008 when it connects, which this server refuses"},
-	{"plc4x", each(allTypes, "write"), `protocol-error, nothing changed`, "the same"},
-	{"plc4x", []string{"symbols", "on-change", "cyclic", "unknown"}, `protocol-error`, "the same"},
+	{"plc4x", each("bool byte word dword lword sint usint int uint dint udint lint ulint real lreal string wstring", "first last"), `protocol-error`, "looks up elementary types in the type table too, and the fixture has no entries for them"},
+	{"plc4x", each("bool byte word dword lword sint usint int uint dint udint lint ulint real lreal string wstring", "write"), `protocol-error, nothing changed`, "the same"},
+	{"plc4x", []string{"on-change", "unknown"}, `protocol-error`, "the same for a UINT, and it gives no ADS error for an unknown symbol"},
+	{"plc4x", each("enum", "first last"), `\{"value":\{\}\}`, "gives an enumeration as a structure without members"},
+	{"plc4x", each("enum ltime", "write"), `protocol-error, nothing changed`, "does not write an enumeration, nor the largest LTIME"},
+	{"plc4x", []string{"ltime last"}, `\{"value":-1\}`, "keeps an LTIME as a signed number"},
+	{"plc4x", []string{"ldate last"}, `\{"value":9223286400000000000000\}`, "gives a thousand times the number"},
+	{"plc4x", []string{"ldt last"}, `\{"value":9223372036854000775807\}`, "gives another number, with too many digits for the milliseconds"},
+	{"plc4x", []string{"symbols"}, `(?s)\{"symbols":\[.*"type":null.*`, "the adapter gives no names of types"},
+	{"plc4x", []string{"cyclic"}, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
 	{"plc4x", []string{"sum read", "sum write"}, `protocol-error`, "gives no ADS error when an item fails"},
 	{"pyads", []string{"string write"}, `ads-error 1797, nothing changed`, "sends a STRING as UTF-8, which is too long"},
 	{"pyads", []string{"string last"}, `protocol-error`, "reads a STRING as UTF-8, and this one is not"},
@@ -382,6 +388,13 @@ func testTypesServer(t *testing.T, net string, f Fixture, raw []byte, target ams
 						}
 						id := container(t, flags...)
 						eventually(t, "the server runs", func() bool { return docker(t, "inspect", "-f", "{{.State.Running}}", id) == "true" })
+						// Docker accepts connections before the server listens, and ends them.
+						eventually(t, "the server answers", func() bool {
+							c := dial(t, id, host)
+							defer func() { _ = c.Close() }()
+							_, err := c.Device(target).State(t.Context())
+							return err == nil
+						})
 						d, p := dial(t, id, host).Device(target), newPeer(t, net, adapter, 220+n, local, address, f)
 						if part == 0 {
 							testOperations(t, r, p, can, d, f)
@@ -503,15 +516,20 @@ func testOperations(t *testing.T, r *report, p peer, can capabilities, d *client
 		{"read-write", "read-write", `{"data":"0080"}`, []string{"--index-group", "61444", "--index-offset", "0", "--length", "2", "--data", hex.EncodeToString([]byte("Types.int\x00"))}},
 		{"by name", "read-by-name", `{"data":"0080"}`, []string{"--symbol", "Types.int", "--length", "2"}},
 		{"by unknown name", "read-by-name", unknown, []string{"--symbol", "Types.nope", "--length", "2"}},
+		// Parts of parts: the server finds them, whatever the client knows of types.
+		{"member of a member", "read", `{"data":"0100000000002000"}`, []string{"--symbol", "Types.outer.inner.large", "--length", "8"}},
+		{"member of an element", "read", `{"data":"02"}`, []string{"--symbol", "Types.inners[1].small", "--length", "1"}},
+		{"element of a member", "read", `{"data":"0300"}`, []string{"--symbol", "Types.outer.list[2]", "--length", "2"}},
+		{"element of two dimensions", "read", `{"data":"0600"}`, []string{"--symbol", "Types.grid[1,2]", "--length", "2"}},
 		{"symbol", "symbol-info", info, []string{"--symbol", "Types.int"}},
 		{"unknown symbol", "symbol-info", unknown, []string{"--symbol", "Types.nope"}},
 		{"version", "symbol-version", ``, nil},
 		{"handles", "sum-handles", `{"items":[{"adsError":0},{"adsError":1808}],"released":[{"adsError":0}]}`, []string{"--symbols", "Types.int,Types.nope"}},
 		{"sum write", "sum-write", `{"items":[{"adsError":0},{"adsError":1794}]}`, []string{"--items", at + ":0080,1:0:0000"}},
 		{"sum read", "sum-read", `{"items":[{"adsError":0,"data":"0080"},{"adsError":1794,"data":""}]}`, []string{"--items", at + ":2,1:0:2"}},
+		{"sum read ex", "sum-read-ex", `{"items":[{"adsError":0,"data":"0080"},{"adsError":1794,"data":""}]}`, []string{"--items", at + ":2,1:0:2"}},
+		{"sum read ex 2", "sum-read-ex2", `{"items":[{"adsError":0,"data":"0080"},{"adsError":1794,"data":""}]}`, []string{"--items", at + ":2,1:0:2"}},
 		// What this server does not have, see LIMITATIONS.md.
-		{"sum read ex", "sum-read-ex", unsupported, []string{"--items", at + ":2,1:0:2"}},
-		{"sum read ex 2", "sum-read-ex2", unsupported, []string{"--items", at + ":2,1:0:2"}},
 		{"sum notify", "sum-notify", unsupported, []string{"--items", at + ":2,1:0:2"}},
 		{"unknown", "subscribe", unknown, []string{"--symbol", "Types.nope", "--mode", "cyclic", "--cycle-ms", "50", "--max-delay-ms", "0", "--count", "1"}},
 	} {
@@ -531,12 +549,24 @@ func testOperations(t *testing.T, r *report, p peer, can capabilities, d *client
 			r.check(t, op, a.String(), a.OK && strings.Contains(string(a.Result), `"Types.outer"`) == (op == "symbols") && strings.Contains(string(a.Result), "ST_Outer"))
 		}
 	}
+	// The .NET client follows the symbol version by itself, and the adapter does not
+	// tell that sample, of one byte, from those that were asked for.
+	version := func(data []string) int {
+		if r.adapter == "beckhoff-dotnet" && len(data) > 0 && len(data[0]) == 2 {
+			return 1
+		}
+		return 0
+	}
 	// Notifications on change, and every 100 ms.
 	a := p.run(t, "subscribe", "--symbol", "Types.uint", "--mode", "on-change", "--cycle-ms", "20", "--max-delay-ms", "0", "--count", "3", "--writes", "0100,0000")
 	data, _ := samplesOf(a)
-	r.check(t, "on-change", a.String(), slices.Equal(data, []string{"0000", "0100", "0000"}))
+	extra := version(data)
+	r.check(t, "on-change", a.String(), slices.Equal(data[extra:], []string{"0000", "0100", "0000"}[:3-extra]))
 	a = p.run(t, "subscribe", "--symbol", "Types.uint", "--mode", "cyclic", "--cycle-ms", "100", "--max-delay-ms", "0", "--count", "12")
-	if data, times := samplesOf(a); len(times) == 12 && !slices.ContainsFunc(data, func(s string) bool { return s != "0000" }) {
+	data, times := samplesOf(a)
+	extra = version(data)
+	data, times = data[extra:], times[extra:]
+	if len(times) == 12-extra && !slices.ContainsFunc(data, func(s string) bool { return s != "0000" }) {
 		apart := median(times)
 		r.check(t, "cyclic", fmt.Sprintf("every %d ms", apart.Milliseconds()), apart > 85*time.Millisecond && apart < 150*time.Millisecond)
 	} else {

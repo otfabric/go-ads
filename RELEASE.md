@@ -2,6 +2,35 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.10.0
+
+**Date:** 2026-12-26
+**Previous release:** v0.9.0
+
+More sum commands and notifications, dates and times, and requests by name. No TwinCAT device was tested.
+
+### Breaking
+
+- **Dates and times are no numbers any more.** `TIME`, `LTIME`, `TIME_OF_DAY` and `LTIME_OF_DAY` are read as `time.Duration`; `DATE`, `DATE_AND_TIME`, `LDATE` and `LDATE_AND_TIME` as `time.Time`. ADS sends no time zone: the `time.Time` is in UTC and shows the clock of the device. A write takes these types, and numbers as before. It fails with `adscodec.ErrValue` when the type cannot hold the value exactly, such as half a millisecond in a `TIME`. Migrate code that expects a `uint64`, also in structures and arrays. What does not fit is still given as its number: an `LTIME` of more than 292 years, a time of day of 24 hours or more, a `DATE` that is not at midnight, and an `LDATE` or `LDT` after 2262, for which the pages of Beckhoff have two ranges.
+- `Append` of `adscodec.DataType` and `Symbol` writes the GUID, when it is not zero.
+- The server collects samples for the maximum delay that a client asks for, up to 4 KiB in a frame. It sent each at once before.
+
+### Added
+
+- `client.Device.SumReadEx` and `SumReadEx2` (0xF083, 0xF084): sum reads that tell how many bytes the device had for each item. The server answers both, so the sum read of the ads crate works with it. No independent server has 0xF084.
+- `client.Device.SumReadAll` reads a list of any length, in as many commands as it needs. The values are then not from one moment. Writes are not divided, since a part of them could succeed.
+- `client.Device.ReadByName` reads a symbol in one request, and `Device.Type` reads one entry of the type table.
+- The server puts several samples in one notification, and sends notifications of the symbol version (0xF008). PLC4X needs those to use the symbol table.
+- `adscodec.GUID`, in `DataType.GUID` and `Symbol.TypeGUID`.
+- `adscodec.TransCyclicInContext` and `TransOnChangeInContext`. The server refuses these modes, and no device was asked.
+- `adscodec.GroupSumReadEx`, `GroupSumReadEx2` and the functions for their answers.
+
+### Changed
+
+- `server.Stats` counts frames in `Notifications` and samples in `Delayed`.
+
+---
+
 ## v0.9.0
 
 **Date:** 2026-12-26

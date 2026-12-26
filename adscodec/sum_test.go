@@ -96,6 +96,42 @@ func TestSumReadAnswerOfDevices(t *testing.T) {
 	}
 }
 
+// The answers of the two sum reads with lengths differ only in the bytes that were
+// not read.
+func TestSumReadExAnswers(t *testing.T) {
+	items := []ReadRequest{{Length: 4}, {Length: 2}, {Length: 3}}
+	const head = "00000000 01000000 10070000 02000000 00000000 03000000"
+	want := []SumResult{{Data: []byte{0xaa}}, {Code: CodeSymbolNotFound}, {Data: []byte{1, 2, 3}}}
+	for name, c := range map[string]struct {
+		parse   func([]byte, []ReadRequest) ([]SumResult, error)
+		good    string
+		bad     []string
+		tooMuch string
+	}{
+		"0xF083": {ParseSumReadExAnswer, head + "aa000000 ffff 010203", []string{"", head, head + "aa000000 ffff 0102", head + "aa000000 ffff 01020304"}, "00000000 05000000 01020304"},
+		"0xF084": {ParseSumReadEx2Answer, head + "aa ffff 010203", []string{"", head, head + "aa ffff 0102", head + "aa ffff 01020304"}, "00000000 05000000 0102030405"},
+	} {
+		got, err := c.parse(unhex(t, c.good), items)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+		if cap(got[0].Data) != 1 {
+			t.Errorf("%s: room to append", name)
+		}
+		for _, b := range c.bad {
+			if _, err := c.parse(unhex(t, b), items); !errors.Is(err, ErrMalformed) {
+				t.Errorf("%s, %q: %v", name, b, err)
+			}
+		}
+		if _, err := c.parse(unhex(t, c.tooMuch), items[:1]); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s, more than asked for: %v", name, err)
+		}
+	}
+	if n := SumReadExAnswerLen([]ReadRequest{{Length: math.MaxUint32}, {Length: math.MaxUint32}}); n != 16+2*math.MaxUint32 {
+		t.Error(n)
+	}
+}
+
 func TestSumAnswers(t *testing.T) {
 	both := []ReadWriteRequest{{ReadLength: 4}, {ReadLength: 4}, {ReadLength: 4}}
 	// Only the bytes an item announces are there; those of a failed one are skipped.
@@ -163,8 +199,10 @@ func FuzzParseSum(f *testing.F) {
 		r1, err1 := ParseSumReadAnswer(b, reads)
 		r2, err2 := ParseSumWriteAnswer(b, count)
 		r3, err3 := ParseSumReadWriteAnswer(b, both)
-		for i, r := range [][]SumResult{r1, r2, r3} {
-			if []error{err1, err2, err3}[i] == nil && len(r) != count {
+		r4, err4 := ParseSumReadExAnswer(b, reads)
+		r5, err5 := ParseSumReadEx2Answer(b, reads)
+		for i, r := range [][]SumResult{r1, r2, r3, r4, r5} {
+			if []error{err1, err2, err3, err4, err5}[i] == nil && len(r) != count {
 				t.Fatalf("%d results, want %d", len(r), count)
 			}
 			for j := range r {

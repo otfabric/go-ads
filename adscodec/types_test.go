@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -77,8 +78,8 @@ func TestRecordedTwinCAT(t *testing.T) {
 		{"INT (-4095..4095)", "fbff", int64(-5), true},
 		{"HRESULT", "ffffffff", int64(-1), true},
 		{"OTCID", "01000000", uint64(1), true},
-		{"DT", "01000000", uint64(1), true},
-		{"LTIME", "0100000000000000", uint64(1), true},
+		{"DT", "01000000", time.Unix(1, 0).UTC(), true},
+		{"LTIME", "0100000000000000", time.Nanosecond, true},
 		{"UXINT", "0100000000000000", uint64(1), true},
 		{"PVOID", "0100000000000000", uint64(1), false},
 		{"Tc2_System.T_MaxString", text("abc", 256), "abc", true},

@@ -4,6 +4,8 @@ What go-ads and adsctl lack, what lacks evidence, and in which order to work on 
 
 **Closed since, in v0.9.0:** G1 to G5. What stays open of them needs a device: D2 and D6.
 
+**Closed in v0.10.0:** G6, G8 to G10, G19 to G21, G23, T1, T2 and T4. T3 is closed for the server; for the client no reference server has all it needs. Of G8, the modes in context wait for a device (D10). Of G21, bit fields of more than one bit stay refused, as no source for their layout was found.
+
 **Basis:** the [functionality matrix](https://github.com/otfabric/ads-interop/blob/v0.6.0/docs/FUNCTIONALITY.md) of ads-interop v0.6.0, with 167 features and seven reference implementations, each read in the source of its pinned version. **No TwinCAT runtime was tested**, so nothing here says how a device behaves.
 
 | | Provides, of the features that apply | Behaviour confirmed by another implementation | Only a part of it | Only that a request is answered |
@@ -114,7 +116,7 @@ Proposed as the condition for v1.0.0. The order is by the damage a wrong assumpt
 | D3 | What happens to subscriptions when a connection ends | G1 |
 | D4 | Layout of method calls | RPC leaves experimental |
 | D5 | The transaction contract | Version 1 of it |
-| D6 | Type table: base types, `TcEncoding`, unions, bit fields, packing | G2, G4, T5 |
+| D6 | Type table: base types, `TcEncoding`, unions, bit fields, packing. Whether `LDATE` and `LDT` are signed | G2, G4, T5 |
 | D7 | Sum commands: a failing item, the limit of 500, 0xF084 to 0xF086 | G6, G7, G19 |
 | D8 | Adding and removing routes, and which address is stored | Recommendation for production |
 | D9 | WriteControl: states and data that a runtime takes | `adsctl control` |

@@ -12,8 +12,12 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Device.Info`, `Device.State`, `Device.WriteControl` | Name and version, ADS state, a request to change the state |
 | `Device.Read`, `Device.Write`, `Device.ReadWrite` | Access by index group and offset |
 | `Device.SumRead`, `Device.SumWrite`, `Device.SumReadWrite` | Several of them in one command, with a result for each item |
+| `Device.SumReadEx`, `Device.SumReadEx2` | Sum reads (0xF083, 0xF084) that tell how many bytes the device had for each item |
+| `Device.SumReadAll` | Any number of reads, in as many commands as they need. The values are then not from one moment |
 | `Device.Routes`, `Device.AddRoute`, `Device.RemoveRoute` | The route table of a TwinCAT device, through its system service (`adscodec.PortSystemService`) |
 | `Device.Symbols`, `Device.Symbol` | The symbol table, or one entry |
+| `Device.ReadByName` | The bytes of a symbol in one request, without a handle |
+| `Device.Type` | One entry of the type table, by name |
 | `Device.ReadValue`, `Device.WriteValue` | One access to a symbol of an elementary type or a string, with conversion and the checks of `TypedHandle` |
 | `Device.Types`, `Types` | The type table of a device, tied to the device, the client and the revision of the program |
 | `Device.ElementaryTypes` | `Types` with the elementary types and strings only, without reading the table of the device |
@@ -83,9 +87,9 @@ The data of the ADS commands. It does no I/O.
 | `CmdReadDeviceInfo`, `CmdRead`, `CmdWrite`, `CmdReadState`, `CmdWriteControl`, `CmdAddNotification`, `CmdDeleteNotification`, `CmdNotification`, `CmdReadWrite` | Command IDs |
 | `FlagResponse`, `FlagCommand` | State flags of the AMS header |
 | `GroupHandleByName`, `GroupValueByName`, `GroupValueByHandle`, `GroupReleaseHandle`, `GroupInfoByName`, `GroupSymbolVersion`, `GroupInfoByNameEx`, `GroupSymbolUpload`, `GroupUploadInfo`, `GroupTypeUpload`, `GroupTypeByName`, `GroupUploadInfo2` | Index groups of the symbol services |
-| `GroupSumRead`, `GroupSumWrite`, `GroupSumReadWrite` | Index groups of the sum commands |
+| `GroupSumRead`, `GroupSumWrite`, `GroupSumReadWrite`, `GroupSumReadEx`, `GroupSumReadEx2` | Index groups of the sum commands |
 | `AppendSumReadRequest`, `AppendSumWriteRequest`, `AppendSumReadWriteRequest`, `ParseSumReadRequest`, `ParseSumWriteRequest`, `ParseSumReadWriteRequest` | The items of a sum command |
-| `SumResult`, `SumResult.Err`, `ParseSumReadAnswer`, `ParseSumWriteAnswer`, `ParseSumReadWriteAnswer`, `SumReadAnswerLen`, `SumReadWriteAnswerLen` | The results of its items |
+| `SumResult`, `SumResult.Err`, `ParseSumReadAnswer`, `ParseSumWriteAnswer`, `ParseSumReadWriteAnswer`, `ParseSumReadExAnswer`, `ParseSumReadEx2Answer`, `SumReadAnswerLen`, `SumReadExAnswerLen`, `SumReadWriteAnswerLen` | The results of its items |
 | `ReadRequest`, `WriteRequest`, `ReadWriteRequest`, `WriteControlRequest`, `AddNotificationRequest`, `TransMode` | Requests |
 | `ParseReadRequest`, `ParseWriteRequest`, `ParseReadWriteRequest`, `ParseWriteControlRequest`, `ParseAddNotificationRequest`, `AddNotificationLen` | Their decoders |
 | `ParseHandle`, `AppendHandle` | Handles of symbols and notifications |
@@ -101,6 +105,7 @@ The data of the ADS commands. It does no I/O.
 | `ServiceTag`, `ServiceTag.Text`, `TextTag`, `TagID`, `OSVersion`, `ParseOSVersion` | Their tags; the IDs are the `Tag` constants |
 | `RouteEntry`, `RouteEntry.Append`, `ParseRouteEntry`, `AppendRouteName`, `RouteTransportTCP`, `RouteFlagTemporary` | An entry of the route table |
 | `GroupAddRoute`, `GroupRemoveRoute`, `GroupListRoutes`, `PortSystemService` | Where the route table is |
+| `GUID`, `GUID.String` | Names a type, in `DataType.GUID` and `Symbol.TypeGUID` |
 | `DataType`, `DataType.Append`, `Attribute`, `Dimension`, `EnumValue`, `OffsetNone`, `ParseDataType`, `ParseDataTypes` | Type tables |
 | `TypeFlagDataType`, `TypeFlagDataItem`, `TypeFlagBitValues`, `TypeFlagProperty`, `TypeFlagGUID`, `TypeFlagCopyMask`, `TypeFlagMethods`, `TypeFlagAttributes`, `TypeFlagEnum`, `TypeFlagStatic` | Flags of a type or a member |
 | `NewTypes`, `Types`, `TypeLimits` | A table that converts values |
@@ -111,7 +116,7 @@ The data of the ADS commands. It does no I/O.
 | `Types.Method`, `ErrNoMethod` | Finds a method by name |
 | `Types.MethodCodec`, `MethodCodec` | Checks that the values of a method can be converted safely, and converts them: `EncodeInputs`, `DecodeInputs`, `EncodeResult`, `DecodeResult`, `InputSize`, `ResultSize`, `Memory`, `Method` |
 | `MethodAddress`, `SplitMethodAddress` | The name `instance#method` of a method, and its parts |
-| `EncodeValue`, `DecodeValue`, `SizeOf`, `DataTypeID` | IEC 61131-3 elementary types and strings |
+| `EncodeValue`, `DecodeValue`, `SizeOf`, `DataTypeID` | IEC 61131-3 elementary types and strings. `TIME`, `LTIME` and the times of day are `time.Duration`; the dates are `time.Time` in UTC and show the clock of the device, whose time zone is not known |
 | `ErrMalformed`, `ErrUnsupportedType`, `ErrValue`, `ErrTypeLimit` | See [ERRORS.md](ERRORS.md) |
 
 `Types.Decode` gives a structure as `map[string]any`, an array as `[]any` and an enumeration as its number. `Types.Encode` takes the same, every member and element included, and enumerations by name too. It refuses pointers (`PVOID` too), unions, function blocks and structures with bytes that no member explains: see [LIMITATIONS.md](LIMITATIONS.md#behaviour-to-know-about).

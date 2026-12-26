@@ -332,7 +332,6 @@ func unsupported(format string, args ...any) error {
 //   - an enumeration: its number; [Types.EnumName] has the name
 //   - an alias or a subrange: what it stands for
 //   - a pointer or a reference: its address, as uint64
-//   - a date or a time: the number the device keeps, as uint64
 //   - anything the table does not describe: a copy of its bytes, as []byte
 //
 // It fails with [ErrMalformed] for a STRING that should be UTF-8 and is not, and

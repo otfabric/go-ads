@@ -18,6 +18,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -495,6 +497,76 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 			t.Error(err)
 		}
 	})
+	t.Run("requests at a time", func(t *testing.T) {
+		c, d, ctx := connect(t)
+		var g sync.WaitGroup
+		for _, s := range f.Symbols {
+			want, err := f.Data(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasPrefix(s.Name, "Main.scratch") || s.Name == "Main.watched" {
+				continue // other tests write them
+			}
+			g.Go(func() {
+				for range 20 {
+					if got, err := d.ReadByName(ctx, s.Name, len(want)); err != nil || !bytes.Equal(got, want) {
+						t.Errorf("%s: %x, %v; want %x", s.Name, got, err, want)
+						return
+					}
+				}
+			})
+		}
+		g.Wait()
+		if s := c.Stats(); s.Malformed != 0 || s.Unmatched != 0 {
+			t.Errorf("%+v", s)
+		}
+		all, err := d.Types(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, _ := all.Lookup("E_Color")
+		if got, err := d.Type(ctx, "E_Color"); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("one type: %+v, %v; want %+v", got, err, want)
+		}
+	})
+	t.Run("several subscriptions", func(t *testing.T) {
+		c, d, ctx := connect(t, client.WithCompatibility(client.DotNetNotificationLength))
+		cyclic := client.SubscribeRequest{Mode: adscodec.TransCyclic, Cycle: 20 * time.Millisecond}
+		names := []string{"Main.struct1", "Main.array1", "Main.enum1"}
+		var subs []*client.Subscription
+		var counts [3]atomic.Int64
+		for i, name := range names {
+			h, err := d.Open(ctx, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := h.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sub, err := h.Subscribe(ctx, cyclic, func(s client.Sample) {
+				if !bytes.Equal(s.Data, want) {
+					t.Errorf("%s: %x, want %x", name, s.Data, want)
+				}
+				counts[i].Add(1)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			subs = append(subs, sub)
+		}
+		eventually(t, "every subscription has samples", func() bool { return counts[0].Load() > 2 && counts[1].Load() > 2 && counts[2].Load() > 2 })
+		// The end of one does not end the others.
+		if err := errors.Join(subs[1].Unsubscribe(ctx), subs[1].Wait(ctx)); err != nil {
+			t.Error(err)
+		}
+		ended, first, last := counts[1].Load(), counts[0].Load(), counts[2].Load()
+		eventually(t, "the others go on", func() bool { return counts[0].Load() > first+5 && counts[2].Load() > last+5 })
+		if n := counts[1].Load(); n != ended || c.Err() != nil {
+			t.Errorf("%d samples after the end, %v", n-ended, c.Err())
+		}
+	})
 	t.Run("notifications/compatible", func(t *testing.T) {
 		if c, _ := watch(t, client.WithCompatibility(client.DotNetNotificationLength)); c.Stats().Compatibility < 2 || c.Stats().Malformed != 0 {
 			t.Errorf("%+v", c.Stats())
@@ -503,7 +575,7 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 }
 
 // testSum runs the sum commands of package client against the servers that have
-// them: ads-async has the sum read, ads-rs the others.
+// them: ads-async has 0xF080, ads-rs the others and 0xF083.
 func testSum(t *testing.T, net string, f Fixture, target ams.Addr) {
 	serve := func(t *testing.T, adapter string, n int) (*client.Client, *client.Device, context.Context) {
 		t.Helper()
@@ -637,6 +709,11 @@ func testSum(t *testing.T, net string, f Fixture, target ams.Addr) {
 		}
 		if _, err := d.SumRead(ctx, []adscodec.ReadRequest{{Group: group, Length: 1}}); !errors.Is(err, adscodec.CodeInvalidIndexGroup) {
 			t.Error("the server has a sum read now, test it:", err)
+		}
+		// But it has 0xF083, with the length of each item.
+		items := []adscodec.ReadRequest{{Group: group, Offset: 40, Length: 3}, {Group: 1, Length: 2}, {Group: group, Offset: 40, Length: 1}}
+		if got, err := d.SumReadEx(ctx, items); err != nil || len(got) != 3 || !bytes.Equal(got[0].Data, []byte{1, 2, 3}) || got[1].Code != adscodec.CodeInvalidIndexGroup || !bytes.Equal(got[2].Data, []byte{1}) {
+			t.Errorf("sum read with lengths: %v, %v", got, err)
 		}
 		valid(t, c)
 	})
@@ -951,12 +1028,7 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 				}
 				good, last := fmt.Sprintf(`{"adsError":0,"data":%q}`, now), fmt.Sprintf(`{"adsError":0,"data":"%02x"}`, first[0])
 				items := []string{fmt.Sprintf("%d:%d:4", group, scratch), "1:0:2", fmt.Sprintf("%d:0:1", group)}
-				switch adapter {
-				case "ads-rs": // its sum read is 0xF083, which the server does not have
-					refused("sum-read", adscodec.CodeServiceNotSupported, "--items", items[0])
-				default:
-					check("sum-read", fmt.Sprintf(`{"items":[%s,{"adsError":1794,"data":""},%s]}`, good, last), "--items", strings.Join(items, ","))
-				}
+				check("sum-read", fmt.Sprintf(`{"items":[%s,{"adsError":1794,"data":""},%s]}`, good, last), "--items", strings.Join(items, ","))
 				name := func(length int, symbol string) string {
 					return fmt.Sprintf("%d:0:%d:%x", adscodec.GroupValueByName, length, symbol+"\x00")
 				}

@@ -29,6 +29,18 @@ func TestSum(t *testing.T) {
 					return dev.SumRead(ctx, []adscodec.ReadRequest{{Group: 0x4020, Offset: 1, Length: 1}, {Group: 0x4020, Offset: 5, Length: 2}})
 				},
 				[]adscodec.SumResult{{Data: []byte{7}}, {Code: adscodec.CodeInvalidIndexOffset}}},
+			{"read with lengths", "83f00000 02000000 13000000 18000000" + "20400000 01000000 01000000" + "20400000 05000000 02000000",
+				[]byte{0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 8, 0},
+				func() ([]adscodec.SumResult, error) {
+					return dev.SumReadEx(ctx, []adscodec.ReadRequest{{Group: 0x4020, Offset: 1, Length: 1}, {Group: 0x4020, Offset: 5, Length: 2}})
+				},
+				[]adscodec.SumResult{{Data: []byte{7}}, {Data: []byte{8}}}},
+			{"read what is there", "84f00000 02000000 13000000 18000000" + "20400000 01000000 01000000" + "20400000 05000000 02000000",
+				[]byte{0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 8},
+				func() ([]adscodec.SumResult, error) {
+					return dev.SumReadEx2(ctx, []adscodec.ReadRequest{{Group: 0x4020, Offset: 1, Length: 1}, {Group: 0x4020, Offset: 5, Length: 2}})
+				},
+				[]adscodec.SumResult{{Data: []byte{7}}, {Data: []byte{8}}}},
 			{"write", "81f00000 02000000 08000000 1b000000" + "20400000 01000000 01000000" + "20400000 05000000 02000000" + "09 0102",
 				[]byte{4, 7, 0, 0, 0, 0, 0, 0},
 				func() ([]adscodec.SumResult, error) {
@@ -59,8 +71,10 @@ func TestSum(t *testing.T) {
 // calls has every sum command with n items.
 func sumCalls(ctx context.Context, dev *Device, n int) map[string]func() ([]adscodec.SumResult, error) {
 	return map[string]func() ([]adscodec.SumResult, error){
-		"read":  func() ([]adscodec.SumResult, error) { return dev.SumRead(ctx, make([]adscodec.ReadRequest, n)) },
-		"write": func() ([]adscodec.SumResult, error) { return dev.SumWrite(ctx, make([]adscodec.WriteRequest, n)) },
+		"read":               func() ([]adscodec.SumResult, error) { return dev.SumRead(ctx, make([]adscodec.ReadRequest, n)) },
+		"read with lengths":  func() ([]adscodec.SumResult, error) { return dev.SumReadEx(ctx, make([]adscodec.ReadRequest, n)) },
+		"read what is there": func() ([]adscodec.SumResult, error) { return dev.SumReadEx2(ctx, make([]adscodec.ReadRequest, n)) },
+		"write":              func() ([]adscodec.SumResult, error) { return dev.SumWrite(ctx, make([]adscodec.WriteRequest, n)) },
 		"read-write": func() ([]adscodec.SumResult, error) {
 			return dev.SumReadWrite(ctx, make([]adscodec.ReadWriteRequest, n))
 		},
@@ -102,8 +116,72 @@ func TestSumErrors(t *testing.T) {
 		answers(counted(0, 0, 0, 0), ErrInvalidAnswer, ErrOutcomeUnknown) // one result for two items
 		answers(ok(1), ErrInvalidAnswer, ErrOutcomeUnknown)               // no length
 		answers([]byte{1, 7, 0, 0, 0, 0, 0, 0}, adscodec.CodeServiceNotSupported)
-		if s := c.Stats(); s.Malformed != 6 || c.Err() != nil {
+		if s := c.Stats(); s.Malformed != 10 || c.Err() != nil {
 			t.Errorf("%+v, %v", s, c.Err())
+		}
+	})
+}
+
+// SumReadAll sends the items in as few commands as the limits allow, in order.
+func TestSumReadAll(t *testing.T) {
+	const frame = 100
+	run(t, []Option{WithLimits(Limits{SumItems: 5, FrameData: frame})}, func(t *testing.T, c *Client, d *device) {
+		dev, ctx := c.Device(plcAddr), t.Context()
+		lengths := func(n ...uint32) (items []adscodec.ReadRequest) {
+			for i, l := range n {
+				items = append(items, adscodec.ReadRequest{Group: 1, Offset: uint32(i), Length: l})
+			}
+			return items
+		}
+		for name, s := range map[string]struct {
+			items []adscodec.ReadRequest
+			want  []uint32 // items of each command
+		}{
+			"none":               {nil, nil},
+			"one command":        {lengths(1, 1, 1, 1, 1), []uint32{5}},
+			"too many items":     {lengths(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1), []uint32{5, 5, 1}},
+			"long answers":       {lengths(40, 44, 40, 45, 88), []uint32{2, 1, 1, 1}},
+			"the longest answer": {lengths(frame-12, 0), []uint32{1, 1}},
+		} {
+			go func() {
+				for _, n := range s.want {
+					h, b := d.next()
+					r, err := adscodec.ParseReadWriteRequest(b)
+					if err != nil || r.Group != adscodec.GroupSumRead || r.Offset != n {
+						t.Errorf("%s: %+v, %v; want %d items", name, r, err, n)
+						return
+					}
+					reads, _ := adscodec.ParseSumReadRequest(r.Data, n)
+					answer := make([]byte, 4*n)
+					for _, i := range reads {
+						answer = append(answer, bytes.Repeat([]byte{byte(i.Offset)}, int(i.Length))...)
+					}
+					d.send(answerTo(h), counted(answer...))
+				}
+			}()
+			got, err := dev.SumReadAll(ctx, s.items)
+			if err != nil || len(got) != len(s.items) {
+				t.Errorf("%s: %d results, %v", name, len(got), err)
+			}
+			for i, r := range got {
+				if want := bytes.Repeat([]byte{byte(i)}, int(s.items[i].Length)); r.Err() != nil || !bytes.Equal(r.Data, want) {
+					t.Errorf("%s, item %d: %v", name, i, r)
+				}
+			}
+		}
+		sent := c.Stats().Requests
+		_, err := dev.SumReadAll(ctx, lengths(1, frame-11))
+		if !errors.Is(err, ErrLimit) || !errors.Is(err, ErrNotSent) || c.Stats().Requests != sent {
+			t.Error(err)
+		}
+		go func() {
+			h, _ := d.next()
+			d.send(answerTo(h), counted(make([]byte, 5*5)...))
+			h, _ = d.next()
+			d.send(answerTo(h), codeOnly(adscodec.CodeBusy))
+		}()
+		if got, err := dev.SumReadAll(ctx, lengths(1, 1, 1, 1, 1, 1)); got != nil || !errors.Is(err, adscodec.CodeBusy) {
+			t.Error(got, err)
 		}
 	})
 }

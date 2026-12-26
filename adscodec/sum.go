@@ -8,6 +8,8 @@ const (
 	GroupSumRead      uint32 = 0xF080 // ReadWrite: several Read requests
 	GroupSumWrite     uint32 = 0xF081 // ReadWrite: several Write requests
 	GroupSumReadWrite uint32 = 0xF082 // ReadWrite: several ReadWrite requests
+	GroupSumReadEx    uint32 = 0xF083 // ReadWrite: several Read requests, answered with lengths
+	GroupSumReadEx2   uint32 = 0xF084 // ReadWrite: the same, with only the bytes that were read
 )
 
 // SumResult is the result of one item of a sum command.
@@ -137,6 +139,13 @@ func SumReadAnswerLen(items []ReadRequest) uint64 {
 	return n
 }
 
+// SumReadExAnswerLen returns the length of the answer to a sum read with
+// lengths, and the longest one for [GroupSumReadEx2]: a return code and a length
+// for each item, and then as many bytes for each as it asked for.
+func SumReadExAnswerLen(items []ReadRequest) uint64 {
+	return SumReadAnswerLen(items) + 4*uint64(len(items))
+}
+
 // SumReadWriteAnswerLen returns the longest answer to a sum read-write: a
 // return code and a length for each item, and then the data.
 func SumReadWriteAnswerLen(items []ReadWriteRequest) uint64 {
@@ -166,6 +175,38 @@ func ParseSumReadAnswer(b []byte, items []ReadRequest) ([]SumResult, error) {
 	return results, nil
 }
 
+// ParseSumReadExAnswer decodes the answer to a sum read with lengths of items
+// ([GroupSumReadEx]). Each item has as many bytes in the answer as it asked for,
+// and Data only those that the device announces. The Data of the results refers to
+// b, without room to append.
+func ParseSumReadExAnswer(b []byte, items []ReadRequest) ([]SumResult, error) {
+	if want := SumReadExAnswerLen(items); uint64(len(b)) != want {
+		return nil, malformed("answer to a sum read with lengths of %d bytes, want %d", len(b), want)
+	}
+	results := make([]SumResult, len(items))
+	rest := b[len(items)*8:]
+	for i, r := range items {
+		var slot []byte
+		slot, rest, _ = cut(rest, r.Length) // the length was checked
+		n := le.Uint32(b[i*8+4:])
+		data, _, ok := cut(slot, n)
+		if !ok {
+			return nil, malformed("item %d of a sum read announces %d bytes, of %d asked for", i, n, r.Length)
+		}
+		if results[i].Code = ReturnCode(le.Uint32(b[i*8:])); results[i].Code == CodeOK {
+			results[i].Data = data
+		}
+	}
+	return results, nil
+}
+
+// ParseSumReadEx2Answer decodes the answer to a sum read with lengths of items
+// ([GroupSumReadEx2]). Each has the bytes it announces, at most those it asked
+// for. The Data of the results refers to b, without room to append.
+func ParseSumReadEx2Answer(b []byte, items []ReadRequest) ([]SumResult, error) {
+	return announced(b, len(items), func(i int) uint32 { return items[i].Length })
+}
+
 // ParseSumWriteAnswer decodes the answer to a sum write of n items.
 func ParseSumWriteAnswer(b []byte, n int) ([]SumResult, error) {
 	if n < 0 || len(b)%4 != 0 || len(b)/4 != n {
@@ -182,16 +223,22 @@ func ParseSumWriteAnswer(b []byte, n int) ([]SumResult, error) {
 // has the bytes it announces, at most those it asked for. The Data of the
 // results refers to b, without room to append.
 func ParseSumReadWriteAnswer(b []byte, items []ReadWriteRequest) ([]SumResult, error) {
-	if len(b)/8 < len(items) {
-		return nil, malformed("answer to a sum read-write of %d bytes for %d items", len(b), len(items))
+	return announced(b, len(items), func(i int) uint32 { return items[i].ReadLength })
+}
+
+// announced decodes a return code and a length for each of count items, and then
+// the bytes that they announce: at most limit of each.
+func announced(b []byte, count int, limit func(i int) uint32) ([]SumResult, error) {
+	if len(b)/8 < count {
+		return nil, malformed("answer to a sum command of %d bytes for %d items", len(b), count)
 	}
-	results := make([]SumResult, len(items))
-	rest := b[len(items)*8:]
-	for i, r := range items {
+	results := make([]SumResult, count)
+	rest := b[count*8:]
+	for i := range results {
 		n := le.Uint32(b[i*8+4:])
 		data, tail, ok := cut(rest, n)
-		if !ok || n > r.ReadLength {
-			return nil, malformed("item %d of a sum read-write announces %d bytes, of %d asked for and %d left", i, n, r.ReadLength, len(rest))
+		if !ok || n > limit(i) {
+			return nil, malformed("item %d of a sum command announces %d bytes, of %d asked for and %d left", i, n, limit(i), len(rest))
 		}
 		rest = tail
 		if results[i].Code = ReturnCode(le.Uint32(b[i*8:])); results[i].Code == CodeOK {
@@ -199,7 +246,7 @@ func ParseSumReadWriteAnswer(b []byte, items []ReadWriteRequest) ([]SumResult, e
 		}
 	}
 	if len(rest) > 0 {
-		return nil, malformed("%d bytes after the items of a sum read-write", len(rest))
+		return nil, malformed("%d bytes after the items of a sum command", len(rest))
 	}
 	return results, nil
 }

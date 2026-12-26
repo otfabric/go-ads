@@ -3,11 +3,12 @@
 ## Not implemented
 
 - Conversion to and from Go structs: a typed read gives `map[string]any` and `[]any`.
-- The GUIDs of types and symbols, and the attributes of methods: a return value of the type `STRING` that is not ASCII is an error when the method has any. Of the other attributes, only `TcEncoding` has an effect.
+- The attributes of methods: a return value of the type `STRING` that is not ASCII is an error when the method has any. Of the other attributes, only `TcEncoding` has an effect.
 - Method calls with pointers, references, interfaces, `VAR_IN_OUT`, `TcRpcLengthIs`, or an array as a parameter or return value. A structure with an array in it works. The same holds for a type that the table does not describe down to its elementary types, or that has a flag that is not known to be harmless, such as a copy mask. Such a method is refused when it is opened. No callable method of a TwinCAT device was seen yet, so this may refuse more than it has to.
 - Method calls in a sum command.
-- Dates and times as `time.Time`: they are the number the device keeps.
-- The sum commands 0xF083 to 0xF086: reads with the length of each item, and notifications. The server refuses them with 0x701, which stops the sum read of the ads crate (0xF083). The published sources contradict each other or the devices about them, see [docs/STANDARDS.md](docs/STANDARDS.md#sum-commands).
+- Bit fields of more than one bit: no source for their layout was found. A value with one is refused.
+- The sum commands 0xF085 and 0xF086, which add and remove notifications. The published sources contradict each other about them, see [docs/STANDARDS.md](docs/STANDARDS.md#sum-commands). The server refuses them with 0x701.
+- Notifications "in context" in the server: it refuses these modes. `Device.Subscribe` sends them, and no device was tested.
 - Parts of a symbol that are bits, by name, in the server.
 - Reconnection. A client ends with its connection.
 - Removing a route over UDP, and route requests with an encrypted password ([docs/STANDARDS.md](docs/STANDARDS.md#discovery-and-routes)). Over ADS, `client.Device.RemoveRoute` removes a route.
@@ -42,13 +43,16 @@
 - A function block or a structure that extends another type has the members of both, whether the device lists them all or only its own. Which of the two TwinCAT does was not tested. When the table does not describe the type that is extended, the value is refused. When it has an entry for it without members, as for an empty function block, a read leaves out the bytes of that type and a write is refused.
 - The server sends the first sample of a subscription 20 ms after it wrote the answer, or one cycle if that is shorter. AdsLib drops a sample that comes before it has stored the handle, and ADS has no message that says when a client is ready. So the pause makes a lost first sample unlikely, but a client or network that stalls for longer can still lose it. With notifications on change, such a client sees the value when it changes next; one that must not miss it reads the symbol after it subscribed.
 - The server refuses a subscription whose sample does not fit one frame: `server.Limits.FrameData` less 28 bytes.
-- A sum read does not say how many bytes the device had for an item. A value shorter than asked for is filled up, so ask for the size of the symbol.
+- `SumRead` does not say how many bytes the device had for an item. A value shorter than asked for is filled up, so ask for the size of the symbol, or use `SumReadEx` or `SumReadEx2`. No independent server has 0xF084.
+- `SumReadAll` sends several commands for a long list, so its values are not all from one moment. There is no such function for writes: a part of them could succeed.
+- A date or a time has no time zone on the wire: a `time.Time` here is in UTC and shows the clock of the device. What is no such value is given as its number, a `uint64`: an `LTIME` of more than 292 years, a time of day of 24 hours or more, a `DATE` that is not at midnight, and an `LDATE` or `LDT` with the highest bit set. Beckhoff has two ranges for these, 1677 to 2262 and 1970 to 2554, so such a number can be a date before 1970 or after 2262; a write of such a date is refused.
 - A sum write is not atomic: an item that fails does not undo the others.
 - `SumWrite` with the index groups and offsets of symbols can write to other symbols after an online change. `SumWriteHandles` uses handles, which the device can refuse then. Neither protects a structure whose layout changed.
 - `SumOpen`, `SumReadHandles`, `SumWriteHandles` and `SumClose` do not fall back to single requests on a device without sum commands.
 - `Handle.Close` waits for the operations that use the handle.
 - The server looks at values once in each cycle, so a value that changes twice within a cycle gives one sample.
-- The server ignores the maximum delay a client asks for: it sends each sample at once.
+- The server collects samples for the maximum delay that a client asks for, and sends them in one frame. It sends them sooner when the frame has 4 KiB, when the batches of a connection take 1 MiB, or when memory is short. A larger sample goes alone, and at once.
+- A device can send all samples of a maximum delay at once. `SubscribeRequest.QueueSamples` has to hold them, or samples are lost.
 - Devices were seen to answer a wrong password over UDP with a message that is not valid. `discovery.AddRoute` then returns `ErrOutcomeUnknown` with `ErrInvalidAnswer`, and only the text of the error speaks of the password. ads-async understands only that form, so it reports a timeout when `discovery.Responder` refuses it.
 - `discovery` ignores an answer that does not repeat the invoke ID of the request. Some devices are reported to send another one.
 - `discovery` uses IPv4 only, and texts in ASCII only.
@@ -71,7 +75,7 @@
 - Adding a route over UDP was tested against a server that checks the user but keeps no route. That shows that the messages are right, not that a TwinCAT device installs the route.
 - Search was tested on loopback, not with a broadcast on a network.
 - WriteControl was tested with servers that only store the state, and that ignore the data.
-- PLC4X reads and writes only bytes, and gets no notifications: to use the symbol table it subscribes to index group 0xF008, which this server refuses.
+- PLC4X looks up elementary types in the type table too. Without entries for them it reads and writes such symbols only as bytes.
 - The unit of the times of a notification is 100 ns, as in AdsLib and the .NET packages. Another page of Beckhoff says 1 ms, and no TwinCAT device was asked: see [docs/STANDARDS.md](docs/STANDARDS.md#observed).
 - No independent server gives an error for a single item of a sum read. The client is tested with answers of TwinCAT 2.11 and 3.1.4026 that another project recorded.
 - `SumOpen` as a whole was tested only against the server of this module. No reference server has both sum commands and entries of symbols: against ads-rs, handles, the write by handle and its errors were tested one by one.

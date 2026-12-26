@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/otfabric/go-ads/adscodec"
@@ -227,7 +228,7 @@ func TestLayout(t *testing.T) {
 			"byGUID": map[string]any{"x": int64(dword(0))}, "nested": rows(4), "matrix": rows(16), "b0": false, "b1": true, "bits": []byte{0xAA, 0xBB},
 			"toArray": address(32), "pointers": []any{address(at[0]), address(at[1])}, "ref": address(at[2]),
 			"vector": []any{map[string]any{"x": int64(dword(at[3]))}, map[string]any{"x": int64(dword(at[3] + 4))}},
-			"at":     dword(at[4]), "result": int64(dword(at[4] + 4)), "other": b[at[4]+8 : at[4]+12],
+			"at":     time.Duration(dword(at[4])) * time.Millisecond, "result": int64(dword(at[4] + 4)), "other": b[at[4]+8 : at[4]+12],
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%q:\n%v, want\n%v", tc.platform, got, want)

@@ -17,6 +17,11 @@ type sumItem struct {
 	fn Handler // of the application, for its index groups
 }
 
+// readsOnly reports whether a sum command has nothing but Read requests.
+func readsOnly(group uint32) bool {
+	return group == adscodec.GroupSumRead || group == adscodec.GroupSumReadEx || group == adscodec.GroupSumReadEx2
+}
+
 // errSumItems reports a sum command with more items than the limit.
 var errSumItems = errors.New("ads: too many items")
 
@@ -34,7 +39,7 @@ func (c *conn) sumItems(r adscodec.ReadWriteRequest) (cmd uint16, items []sumIte
 		items = append(items, sumItem{i, fn})
 	}
 	switch r.Group {
-	case adscodec.GroupSumRead:
+	case adscodec.GroupSumRead, adscodec.GroupSumReadEx, adscodec.GroupSumReadEx2:
 		cmd = adscodec.CmdRead
 		reads, err := adscodec.ParseSumReadRequest(r.Data, r.Offset)
 		if err != nil {
@@ -43,7 +48,10 @@ func (c *conn) sumItems(r adscodec.ReadWriteRequest) (cmd uint16, items []sumIte
 		for _, i := range reads {
 			add(adscodec.ReadWriteRequest{Group: i.Group, Offset: i.Offset, ReadLength: i.Length})
 		}
-		return cmd, items, adscodec.SumReadAnswerLen(reads), nil
+		if r.Group == adscodec.GroupSumRead {
+			return cmd, items, adscodec.SumReadAnswerLen(reads), nil
+		}
+		return cmd, items, adscodec.SumReadExAnswerLen(reads), nil
 	case adscodec.GroupSumWrite:
 		cmd = adscodec.CmdWrite
 		writes, err := adscodec.ParseSumWriteRequest(r.Data, r.Offset)
@@ -75,7 +83,7 @@ func (c *conn) sumItems(r adscodec.ReadWriteRequest) (cmd uint16, items []sumIte
 func (c *conn) sumRequest(h ams.Header, r adscodec.ReadWriteRequest) bool {
 	// Of the command as a whole, when it fails; the items have their own.
 	event := func(code adscodec.ReturnCode, reason string) {
-		if code != adscodec.CodeOK && reason == "" && r.Group != adscodec.GroupSumRead {
+		if code != adscodec.CodeOK && reason == "" && !readsOnly(r.Group) {
 			c.changeEvent(h, r.Group, r.Offset, code, "")
 		}
 	}
@@ -105,12 +113,12 @@ func (c *conn) sumRequest(h ams.Header, r adscodec.ReadWriteRequest) bool {
 	item := h
 	item.Command = cmd
 	if external && c.run(h, int(length), int64(h.Length)+reserved, event, func(ctx context.Context) (adscodec.ReturnCode, []byte) {
-		return c.sum(ctx, item, items, int(length))
+		return c.sum(ctx, r.Group, item, items, int(length))
 	}) {
 		return true
 	}
 	if !external {
-		_, data := c.sum(c.ctx, item, items, int(length))
+		_, data := c.sum(c.ctx, r.Group, item, items, int(length))
 		c.counted(h, data, r.ReadLength)
 	}
 	c.s.memory.Add(-reserved)
@@ -118,12 +126,12 @@ func (c *conn) sumRequest(h ams.Header, r adscodec.ReadWriteRequest) bool {
 }
 
 // sum carries out the items and returns the answer. h is the header of the
-// request with the command of the items. When ctx ends, the items that have not
+// request with the command of the items, group that of the sum command. When ctx ends, the items that have not
 // begun are left out: nobody waits for the answer.
-func (c *conn) sum(ctx context.Context, h ams.Header, items []sumItem, length int) (adscodec.ReturnCode, []byte) {
-	head := 4 // of each item, before all data
-	if h.Command == adscodec.CmdReadWrite {
-		head = 8
+func (c *conn) sum(ctx context.Context, group uint32, h ams.Header, items []sumItem, length int) (adscodec.ReturnCode, []byte) {
+	head := 8 // of each item, before all data: a code and a length
+	if group == adscodec.GroupSumRead || group == adscodec.GroupSumWrite {
+		head = 4
 	}
 	b := make([]byte, head*len(items), length)
 	for n, i := range items {
@@ -134,11 +142,12 @@ func (c *conn) sum(ctx context.Context, h ams.Header, items []sumItem, length in
 		var code adscodec.ReturnCode
 		code, b = c.sumItem(ctx, h, i, b)
 		binary.LittleEndian.PutUint32(b[n*head:], uint32(code))
-		switch h.Command {
-		case adscodec.CmdRead: // as many bytes as asked for, zeros if need be
-			b = append(b, make([]byte, start+int(i.ReadLength)-len(b))...)
-		case adscodec.CmdReadWrite:
+		if head == 8 {
 			binary.LittleEndian.PutUint32(b[n*head+4:], uint32(len(b)-start))
+		}
+		if group == adscodec.GroupSumRead || group == adscodec.GroupSumReadEx {
+			// As many bytes as asked for, zeros if need be.
+			b = append(b, make([]byte, start+int(i.ReadLength)-len(b))...)
 		}
 	}
 	return adscodec.CodeOK, b
