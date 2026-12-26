@@ -35,14 +35,24 @@ var clients = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client"}
 // references are the clients of all implementations.
 var references = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client", "ads-async", "plc4x", "pyads"}
 
-// image returns the image of an adapter: the one that make images builds in
-// ads-interop, unless ADS_INTEROP_<ADAPTER>_IMAGE names another. The Interop
-// workflow builds them from a pinned commit, until v0.6.0 is published.
+// The images of ads-interop v0.6.0, from the manifest.json of its release.
+var images = map[string]string{
+	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:fdf07282ad681211a68c65a42120828a1d686f7a8cb5795e55fdbd60fa34291e",
+	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:b5ad9fd016988e158ecee1bf356258061b7ee42774989b4ebc57a900d21eedbd",
+	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:2a0de7645344e1284321d56ff5a824b6e52fe1175fa34da7273c068ad90d6068",
+	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:bc2c887e6dc931729fff66f5d161fb608695980a7f4d2d1bdbcc550da349e175",
+	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:f4b4452133705069466b46ce37d75f4a6cef181ca685352cc3edf81990a9ec8e",
+	"plc4x":           "ghcr.io/otfabric/ads-interop-plc4x@sha256:b7d7fbaa2ae45f94ce68eb3cbf9d08300c8ed4084f60ad491b2591c1b7776580",
+	"pyads":           "ghcr.io/otfabric/ads-interop-pyads@sha256:4128bebd23a9e52e50ec862af2c8ea2befdea498e46fc1d381ea32af1b2533cc",
+}
+
+// image returns the image of an adapter: the pinned one, unless
+// ADS_INTEROP_<ADAPTER>_IMAGE names another.
 func image(adapter string) string {
 	if v := os.Getenv("ADS_INTEROP_" + strings.ToUpper(strings.ReplaceAll(adapter, "-", "_")) + "_IMAGE"); v != "" {
 		return v
 	}
-	return "ghcr.io/otfabric/ads-interop-" + adapter + ":dev"
+	return images[adapter]
 }
 
 func docker(t testing.TB, args ...string) string {
