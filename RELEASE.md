@@ -8,14 +8,13 @@ Each release gets a section here before it is made. The Release workflow publish
 **Date:** 2026-12-26
 **Previous release:** v0.8.0
 
-A client for transactions: a set of values that the PLC program applies as a whole or not at all. **This is experimental, and no TwinCAT device was tried.** The program needs a function block for it, which is not published: the contract has version 0 until it was validated with a TwinCAT runtime. It was tested against a model of the rules in Go, behind the server of this module. That is no evidence of interoperability.
+A client for transactions: a set of values that the PLC program applies as a whole or not at all. **This is experimental, and no TwinCAT device was tried.** The program needs a function block for it, which is not published: the contract has version 0 until it was validated with a TwinCAT runtime. It was tested against a model of the rules in Go, behind the server of this module, and against a separate program in C# of ads-interop v0.5.0, behind Beckhoff's .NET server. Neither is a PLC program.
 
 ### Added
 
 - `transaction.Open`, `Block.Prepare` and `Block.Submit`. `Prepare` gives a receipt to store before anything is submitted. `Submit` sends the values once and waits for the decision of the program.
 - `transaction.Status` and `transaction.Cancel` find out later what became of a transaction, with the stored receipt, also from another process and after an online change.
 - `transaction.Result` and errors that say what is known: a final outcome comes without an error, also when it is `Rejected`. Otherwise the error matches exactly one of `client.ErrNotSent`, `transaction.ErrPending` and `client.ErrOutcomeUnknown`. A refused request is a cause and never an outcome.
-
 - `client.WithInputCheck` runs a check of the application on the encoded inputs of a method call, before it is sent. `client.Types.Method` describes a method if it can be called.
 
 There is no fallback to an ordinary write or a sum write, and nothing is submitted twice.

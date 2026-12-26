@@ -10,12 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/otfabric/go-ads/ams"
 	"github.com/otfabric/go-ads/client"
+	model "github.com/otfabric/go-ads/internal/transaction"
+	"github.com/otfabric/go-ads/internal/transaction/contract"
 	"github.com/otfabric/go-ads/transaction"
 )
 
@@ -366,6 +369,27 @@ func testTransactions(t *testing.T, net string) {
 			_, err := transaction.Open(b.ctx, b.d, b.types, "Broken."+name, recipeSchema)
 			if !errors.Is(err, transaction.ErrIncompatible) || !errors.Is(err, client.ErrNotSent) {
 				b.Errorf("%s: %v", name, err)
+			}
+		}
+	})
+	t.Run("same answers as the model", func(t *testing.T) {
+		var mu sync.Mutex
+		seen := map[string]map[model.Answer]bool{contract.Submit: {}, contract.Status: {}, contract.Cancel: {}}
+		t.Run("seeds", func(t *testing.T) {
+			for seed := range uint64(6) {
+				t.Run(fmt.Sprint(seed), func(t *testing.T) {
+					t.Parallel()
+					sameAnswers(server(t, "transactions"), seed, func(request string, a model.Answer) {
+						mu.Lock()
+						defer mu.Unlock()
+						seen[request][a] = true
+					})
+				})
+			}
+		})
+		for request, n := range map[string]int{contract.Submit: 8, contract.Status: 5, contract.Cancel: 7} { // all that ADR 0007 has
+			if len(seen[request]) != n {
+				t.Errorf("%s got %v, which are not %d kinds of answers", request, seen[request], n)
 			}
 		}
 	})

@@ -112,12 +112,12 @@ func (p *Program) Submit(id Identity, values []byte) (Reply, error) {
 	switch {
 	case len(values) != p.cfg.Size:
 		return Reply{Answer: RefusedSchema}, nil
-	case id.Revision != p.revision && !full:
-		return Reply{Answer: AnswerRecord, Record: p.add(id, StateRejected, ReasonRevision).Record}, nil
 	case p.closing:
 		return Reply{Answer: RefusedClosing}, nil
 	case full:
 		return Reply{Answer: RefusedFull}, nil
+	case id.Revision != p.revision: // last, because it makes a record
+		return Reply{Answer: AnswerRecord, Record: p.add(id, StateRejected, ReasonRevision).Record}, nil
 	}
 	e := p.add(id, StatePending, 0)
 	e.values = slices.Clone(values)
