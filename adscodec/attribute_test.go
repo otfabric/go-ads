@@ -340,3 +340,21 @@ func TestEncodingIsNotGuessed(t *testing.T) {
 		t.Error(v, err)
 	}
 }
+
+// A structure says nothing of the encoding of its members, also when it extends
+// another one: an element of an array of them is no text.
+func TestElementThatExtends(t *testing.T) {
+	name := with(item("name", "STRING(4)", 30, 0, 5), utf8Text...)
+	types := table(t, structure("B", 5, name), extends("B", structure("D", 6, item("c", "BYTE", 17, 5, 1))),
+		DataType{Name: "List", Type: "D", DataType: 65, Size: 12, Dimensions: []Dimension{{1, 2}}})
+	s, err := types.Declaration(Symbol{Type: "D", Size: 6}, "x[1]", func(name string) (Symbol, bool, error) {
+		return Symbol{Type: "List", Size: 12}, name == "x", nil
+	})
+	if err != nil || s.Flags != 0 || s.Attributes != nil {
+		t.Errorf("%+v, %v", s, err)
+	}
+	v, err := types.DecodeSymbol(s, []byte("\u00e9\x00\x00\x00\x07"))
+	if want := map[string]any{"name": "\u00e9", "c": uint64(7)}; err != nil || !reflect.DeepEqual(v, want) {
+		t.Errorf("%v, %v", v, err)
+	}
+}
