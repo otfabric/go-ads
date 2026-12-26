@@ -38,7 +38,7 @@ The reason comes with the first two:
 | `client.ErrOverflow` | its queue was full, with `FailOnOverflow` |
 | `client.ErrHandler` | its handler panicked or called `runtime.Goexit` |
 
-`SessionSubscription.Err` gives these, `client.ErrStaleTypes` when the symbol has another type or size, or `adscodec.CodeSymbolNotFound` when its name is gone. A lost connection does not end it. `Session.Client` fails with `client.ErrNotSent` and the reason while there is no connection.
+`SessionSubscription.Err` gives these, `client.ErrStaleTypes` when the symbol has another type or size, when anything inside its type changed, or when the device does not describe the type completely, or `adscodec.CodeSymbolNotFound` when its name is gone. A lost connection does not end it. `Session.Client` fails with `client.ErrNotSent` and the reason while there is no connection.
 
 Typed reads and writes also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched. A write makes requests before it, to check the types and, for one of a `Device`, to open the symbol. When one of those fails, nothing was written: the error matches `client.ErrNotSent` and the cause, such as `client.ErrTimeout` or an `adscodec.ReturnCode`, but never `client.ErrOutcomeUnknown`. Its text says which step failed. So for a write, look at `ErrNotSent` before the return code.
 

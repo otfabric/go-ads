@@ -32,6 +32,11 @@ type link struct {
 
 	conns         map[*Server]*conn // h.mu guards it
 	handles, subs atomic.Int32      // of all devices, for the limits
+
+	// The numbers of the last symbol and notification handle. They go on when a
+	// device leaves and another one comes, so what a client kept from the first
+	// one is not a handle of the second.
+	lastHandle, lastSub atomic.Uint32
 }
 
 // conn is what one device keeps for one connection. notify looks after its
@@ -41,16 +46,14 @@ type conn struct {
 	s    *Server
 	gone chan struct{} // closed when the device leaves its Router
 
-	handleMu   sync.Mutex
-	handles    map[uint32]target
-	nextHandle uint32
+	handleMu sync.Mutex
+	handles  map[uint32]target
 
 	changed chan struct{} // capacity 1: wakes notify
 	subMu   sync.Mutex
 	subs    map[uint32]*subscription
 	batches map[ams.Addr]*batch // of samples to send, by client
 	held    int64               // memory of the samples in them
-	nextSub uint32
 }
 
 // target is what a handle stands for: the bytes of a symbol, or a method.
@@ -565,13 +568,20 @@ func (c *conn) readWriteOwn(r adscodec.ReadWriteRequest) (outcome, bool) {
 	if c.handles == nil || !take(&c.link.handles, c.h.cfg.limits.Handles) { // nil: the device left the router
 		return failed(adscodec.CodeNoMoreHandles), true
 	}
-	for c.nextHandle++; ; c.nextHandle++ {
-		if _, used := c.handles[c.nextHandle]; !used && c.nextHandle != 0 {
-			break
+	handle := unused(&c.lastHandle, c.handles)
+	c.handles[handle] = target{region{e.Offset, e.Size}, method}
+	return bytesOutcome(adscodec.AppendHandle(nil, handle)), true
+}
+
+// unused returns the next number that is not 0 and not in use. A number comes
+// back only after all others were given out.
+func unused[T any](last *atomic.Uint32, used map[uint32]T) uint32 {
+	for {
+		n := last.Add(1)
+		if _, taken := used[n]; !taken && n != 0 {
+			return n
 		}
 	}
-	c.handles[c.nextHandle] = target{region{e.Offset, e.Size}, method}
-	return bytesOutcome(adscodec.AppendHandle(nil, c.nextHandle)), true
 }
 
 func decodeName(b []byte) string {

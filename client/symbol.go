@@ -298,6 +298,14 @@ func (h *Handle) end() (first bool, idle <-chan struct{}) {
 	return true, nil
 }
 
+// forget closes the handle without a word to the device, which has it no more. A
+// device that numbers its handles anew could have given the number to another one.
+func (h *Handle) forget() {
+	if first, _ := h.end(); first {
+		h.d.c.releaseHandles(1)
+	}
+}
+
 // release closes the handle even when ctx ended. Its error does not change the
 // result of the operation before it; the device is left with one handle more.
 func (h *Handle) release(ctx context.Context) {

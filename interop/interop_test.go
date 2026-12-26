@@ -616,6 +616,20 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 		if u, err = s.Subscribe(ctx, target, "Main.int1", client.SubscribeRequest{Mode: adscodec.TransCyclic, Cycle: 50 * time.Millisecond}, func(got client.Update) { updates <- got }); err != nil {
 			t.Fatal(err)
 		}
+		// A structure comes back when its definition, read from the server each time, is
+		// the same.
+		var gaps, after atomic.Int64
+		structure, err := s.Subscribe(ctx, target, "Main.struct1", client.SubscribeRequest{Mode: adscodec.TransCyclic, Cycle: 50 * time.Millisecond}, func(got client.Update) {
+			if got.Gap != nil {
+				gaps.Add(1)
+				after.Store(0)
+			} else {
+				after.Add(1)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		next := func(what string) client.Update {
 			t.Helper()
 			select {
@@ -652,7 +666,11 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 		// This server keeps the subscriptions of the connections before. Their samples
 		// arrive on the new one, and are dropped.
 		eventually(t, "a sample of an old subscription", func() bool { return c.Stats().Unmatched > 0 })
-		if st := s.Stats(); st.Connections < 4 || st.Subscriptions != 1 {
+		eventually(t, "the structure is back", func() bool { return structure.Err() != nil || gaps.Load() >= 3 && after.Load() > 0 })
+		if structure.Err() != nil {
+			t.Error(structure.Err())
+		}
+		if st := s.Stats(); st.Connections < 4 || st.Subscriptions != 2 {
 			t.Errorf("%+v", st)
 		}
 		if err := s.Shutdown(ctx); err != nil {

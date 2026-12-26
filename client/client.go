@@ -34,8 +34,9 @@ const defaultAMSPort = 33000
 // again and set them up anew.
 type Client struct {
 	accepted atomic.Bool // the router gave a valid answer: it has a route to this client
-	mute     sync.Once
-	silent   chan struct{} // closed when nothing was answered yet and a request waited its whole timeout
+	heard    atomic.Bool // an answer came, also one that nobody waited for any more
+	once     sync.Once
+	sent     chan struct{} // closed when the first request is on the connection as a whole
 	conn     transport.Conn
 	cfg      config
 	local    ams.Addr
@@ -139,7 +140,7 @@ func localFrom(a net.Addr) *ams.Addr {
 func start(conn transport.Conn, local ams.Addr, remote string, cfg config) *Client {
 	c := &Client{
 		conn: conn, cfg: cfg, local: local, remote: remote,
-		out: make(chan *call), dead: make(chan struct{}), done: make(chan struct{}), silent: make(chan struct{}),
+		out: make(chan *call), dead: make(chan struct{}), done: make(chan struct{}), sent: make(chan struct{}),
 		pending: map[uint32]*call{}, subs: map[subKey]*Subscription{},
 	}
 	c.running = 2
@@ -287,7 +288,6 @@ func raw(data []byte) payload {
 // request sends one request and waits for its answer, whose data after the
 // return code has at most maxAnswer bytes.
 func (c *Client) request(ctx context.Context, target ams.Addr, cmd uint16, data payload, maxAnswer uint32, sub *Subscription) ([]byte, error) {
-	began := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.timeout)
 	defer cancel()
 	notSent := func(err error) ([]byte, error) { return nil, fmt.Errorf("%w: %w", ErrNotSent, err) }
@@ -329,9 +329,6 @@ func (c *Client) request(ctx context.Context, target ams.Addr, cmd uint16, data 
 	case <-ctx.Done():
 	}
 	if c.forget(r) {
-		if !c.accepted.Load() && time.Since(began) >= c.cfg.timeout { // not a shorter limit of the caller
-			c.mute.Do(func() { close(c.silent) })
-		}
 		return nil, r.failed(contextError(ctx))
 	}
 	res := <-r.result // it came at the same time
@@ -430,6 +427,7 @@ func (c *Client) transmit(r *call) error {
 		return err
 	}
 	c.stats.requests.Add(1)
+	c.once.Do(func() { close(c.sent) })
 	return nil
 }
 
@@ -458,6 +456,7 @@ func (c *Client) frame(h ams.Header) error {
 		c.count(&c.stats.unmatched, "unmatched", errors.New("frame for another address"))
 		return nil
 	case h.StateFlags&adscodec.FlagResponse != 0:
+		c.heard.Store(true)
 		return c.answer(h)
 	case h.Command != adscodec.CmdNotification:
 		c.count(&c.stats.unmatched, "unmatched", errors.New("request sent to a client"))

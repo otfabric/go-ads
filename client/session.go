@@ -59,9 +59,10 @@ func sleep(ctx context.Context, d time.Duration) error {
 // such as a [Handle] or [Types], ends with that Client. Only the subscriptions of
 // [Session.Subscribe] come back.
 //
-// A connection on which nothing was answered yet is given up when a request on it
-// waited the whole timeout of [WithRequestTimeout]: some routers accept a new connection
-// and go on answering on the one before. The request is not sent again.
+// A connection on which nothing was answered is given up when the time of
+// [WithRequestTimeout] has passed since the first request on it was sent: some
+// routers accept a new connection and leave it without answers. The request is not
+// sent again.
 //
 // A connection that breaks without a word later, such as a cable that is pulled, is
 // noticed by the next request that times out in TCP, or by the keep-alive of the
@@ -122,12 +123,7 @@ func (s *Session) run(c *Client) {
 	defer close(s.ended)
 	b := backoff{Reconnect: s.wait}
 	for {
-		select {
-		case <-c.Disconnected():
-		case <-c.silent:
-			c.fail(fmt.Errorf("%w: no answer to any request", ErrConnectionLost))
-		case <-s.ctx.Done():
-		}
+		s.watch(c)
 		_ = c.Close() // a second connection would break the first one
 		if c.accepted.Load() {
 			b.next = 0
@@ -146,6 +142,31 @@ func (s *Session) run(c *Client) {
 		if !s.set(c, nil) {
 			_ = c.Close()
 			return
+		}
+	}
+}
+
+// watch returns when the connection or the session has ended. It ends a connection
+// on which nothing was answered within the request timeout after the first request
+// went out. The time counts from there: what waits in the queue of the writer, or is
+// stuck on its way out, says nothing about the router. When the application gives
+// its request up does not matter, nor does it whether it still waits for the answer.
+func (s *Session) watch(c *Client) {
+	sent := c.sent
+	var late <-chan time.Time
+	for {
+		select {
+		case <-c.Disconnected():
+			return
+		case <-s.ctx.Done():
+			return
+		case <-sent:
+			sent, late = nil, time.After(c.cfg.timeout)
+		case <-late:
+			late = nil
+			if !c.heard.Load() {
+				c.fail(fmt.Errorf("%w: no answer to any request", ErrConnectionLost))
+			}
 		}
 	}
 }
@@ -327,9 +348,7 @@ type SessionSubscription struct {
 	last    time.Time // of the last sample; only the handler of now and run use it
 
 	// What the first subscription found. The next ones have to find the same.
-	known    bool
-	symbol   adscodec.Symbol
-	revision Revision
+	first *definition
 
 	mu     sync.Mutex
 	now    *incarnation // nil while there is none
@@ -355,11 +374,13 @@ type incarnation struct {
 //
 // The symbol is looked up by its name each time, because a download can move it. The
 // subscription ends, and [SessionSubscription.Err] says why:
-//   - with [ErrStaleTypes] when the symbol has another type or size than at first.
-//     A type with parts, or one of the PLC program, can change without either. So
-//     for those it ends when the [Revision] of the program is another one, also when
-//     the type itself did not change. A device without a revision is refused for
-//     them.
+//   - with [ErrStaleTypes] when the symbol has another type or size than at first,
+//     or anything in the definition of its type is different: a member, an offset, a
+//     name of an enumeration, also in a type inside it. A [Revision] that is the
+//     same does not count as proof, and one that is another does not end it. When
+//     the device does not describe the type completely, nothing can be compared, and
+//     the subscription ends too. A device without a revision is refused for a type
+//     that is not elementary.
 //   - with [adscodec.CodeSymbolNotFound] when the name is gone.
 //   - with [ErrOverflow] or [ErrHandler], as any subscription.
 //
@@ -434,23 +455,20 @@ func (u *SessionSubscription) subscribe(ctx context.Context, c *Client) (*incarn
 	return in, nil
 }
 
-// same checks that the symbol is what it was at first.
-func (u *SessionSubscription) same(ctx context.Context, d *Device, now adscodec.Symbol) error {
-	var revision Revision
-	if _, err := adscodec.SizeOf(now.Type); err != nil { // the type table says what it is
-		if revision, err = d.Revision(ctx); err != nil {
-			return fmt.Errorf("type %s: %w", now.Type, err)
-		}
+// same checks that the bytes of the symbol mean what they did at first.
+func (u *SessionSubscription) same(ctx context.Context, d *Device, symbol adscodec.Symbol) error {
+	now, err := d.define(ctx, symbol)
+	if u.first != nil && (errors.Is(err, ErrInvalidAnswer) || errors.Is(err, ErrLimit) && !errors.Is(err, ErrNotSent)) {
+		return fmt.Errorf("%w: whether the type is the same is not known: %w", ErrStaleTypes, err) // to ask again gives the same
 	}
-	switch {
-	case !u.known:
-		u.known, u.symbol, u.revision = true, now, revision
-	case now.Type != u.symbol.Type || now.Size != u.symbol.Size || now.DataType != u.symbol.DataType:
-		return fmt.Errorf("%w: the symbol was %s with %d bytes, and is %s with %d", ErrStaleTypes, u.symbol.Type, u.symbol.Size, now.Type, now.Size)
-	case revision != u.revision:
-		return fmt.Errorf("%w: the program had %v, and has %v", ErrStaleTypes, u.revision, revision)
+	if err != nil {
+		return err
 	}
-	return nil
+	if u.first == nil {
+		u.first = &now
+		return nil
+	}
+	return u.first.sameBytes(now)
 }
 
 // release removes the subscription and the handle at the device, for nobody waits
@@ -494,7 +512,7 @@ func (u *SessionSubscription) keep(in *incarnation) error {
 				in.client.changed(nil)
 			}
 			<-in.sub.Done()
-			in.handle.release(u.ctx)
+			in.handle.forget()
 		}
 		switch {
 		case u.stopped():

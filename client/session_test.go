@@ -4,6 +4,7 @@ package client_test
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -36,15 +37,17 @@ type plant struct {
 	plc *server.Server
 	ln  *pipe.Listener
 
-	mu     sync.Mutex
-	conns  []*tracked
-	both   bool // a connection was made before the one before it was closed
-	dials  []time.Time
-	refuse error
-	dialed func()       // called in the dialer, when set
-	delay  atomic.Int64 // of everything that the device sends
-	silent bool         // accept, read, and answer nothing
-	mute   bool         // accept and close, as a router without a route
+	mu       sync.Mutex
+	conns    []*tracked
+	both     bool // a connection was made before the one before it was closed
+	dials    []time.Time
+	refuse   error
+	dialed   func()        // called in the dialer, when set
+	delay    atomic.Int64  // of everything that the device sends
+	released atomic.Int64  // handles, with single requests
+	stall    time.Duration // of the first write on each new connection
+	silent   bool          // accept, read, and answer nothing
+	mute     bool          // accept and close, as a router without a route
 }
 
 func newPLC(t *testing.T, typ string, data []byte, types ...adscodec.DataType) *server.Server {
@@ -76,7 +79,7 @@ func (p *plant) dial(ctx context.Context, network, address string) (net.Conn, er
 	if p.silent {
 		a, b := pipe.Conns("192.0.2.20:50000", "192.0.2.10:48898")
 		go func() { _, _ = io.Copy(io.Discard, b) }()
-		p.conns = append(p.conns, &tracked{Conn: a, delay: &p.delay})
+		p.conns = append(p.conns, &tracked{Conn: a, delay: &p.delay, released: &p.released})
 		return p.conns[len(p.conns)-1], nil
 	}
 	if p.mute {
@@ -88,15 +91,26 @@ func (p *plant) dial(ctx context.Context, network, address string) (net.Conn, er
 	if err != nil {
 		return nil, err
 	}
-	p.conns = append(p.conns, &tracked{Conn: c, delay: &p.delay})
+	p.conns = append(p.conns, &tracked{Conn: c, delay: &p.delay, released: &p.released, stall: p.stall})
 	return p.conns[len(p.conns)-1], nil
 }
 
 // tracked knows whether the client closed it.
 type tracked struct {
 	net.Conn
-	closed atomic.Bool
-	delay  *atomic.Int64
+	closed   atomic.Bool
+	delay    *atomic.Int64
+	released *atomic.Int64
+	stall    time.Duration
+	once     sync.Once
+}
+
+func (c *tracked) Write(b []byte) (int, error) {
+	c.once.Do(func() { time.Sleep(c.stall) })
+	if len(b) >= 42 && b[22] == byte(adscodec.CmdWrite) && binary.LittleEndian.Uint32(b[38:]) == adscodec.GroupReleaseHandle {
+		c.released.Add(1)
+	}
+	return c.Conn.Write(b)
 }
 
 func (c *tracked) Read(b []byte) (int, error) {
@@ -375,15 +389,17 @@ func TestSessionStale(t *testing.T) {
 	}
 	structure := func(second string) func(t *testing.T) *server.Server {
 		return func(t *testing.T) *server.Server {
-			s := newPLC(t, "ST_X", nil, object(4, member("a", "INT", 2, 0, 2), member(second, "INT", 2, 2, 2)))
-			if second != "b" { // another program: the server counts each change of the types
-				if err := s.AddTypes(adscodec.DataType{Name: "T_Y", Type: "INT", DataType: 2, Size: 2}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			return s
+			// Every variant has the same revision: nothing but the definition tells.
+			return newPLC(t, "ST_X", nil, object(4, member("a", "INT", 2, 0, 2), member(second, "INT", 2, 2, 2)))
 		}
 	}
+	nested := func(inner string, extra ...adscodec.DataType) func(t *testing.T) *server.Server {
+		return func(t *testing.T) *server.Server {
+			in := adscodec.DataType{Name: "ST_IN", Size: 4, DataType: 65, Members: []adscodec.DataType{member("v", inner, map[string]uint32{"DINT": 3, "REAL": 4}[inner], 0, 4)}}
+			return newPLC(t, "ST_X", nil, append(extra, in, object(4, member("in", "ST_IN", 65, 0, 4)))...)
+		}
+	}
+	unrelated := adscodec.DataType{Name: "T_Y", Type: "INT", DataType: 2, Size: 2}
 	for name, c := range map[string]struct {
 		before, after func(t *testing.T) *server.Server
 		want          error // nil: it comes back
@@ -393,6 +409,10 @@ func TestSessionStale(t *testing.T) {
 		"size":            {counter, func(t *testing.T) *server.Server { return newPLC(t, "DINT", nil) }, client.ErrStaleTypes},
 		"same structure":  {structure("b"), structure("b"), nil},
 		"other structure": {structure("b"), structure("c"), client.ErrStaleTypes},
+		"same, deeper":    {nested("DINT"), nested("DINT"), nil},
+		"other, deeper":   {nested("DINT"), nested("REAL"), client.ErrStaleTypes},
+		// Another program, with other revisions, and with the same structure.
+		"other program": {nested("DINT"), nested("DINT", unrelated), nil},
 		"gone": {counter, func(t *testing.T) *server.Server {
 			s, err := server.New(plcAddr)
 			if err != nil {
@@ -424,12 +444,20 @@ func TestSessionStale(t *testing.T) {
 					if u.Err() != nil || got.text() != "1 gap 1" && got.text() != "0 gap 0" {
 						t.Error(u.Err(), got.text())
 					}
+					if n := p.released.Load(); n != 0 {
+						t.Errorf("%d handles of the program before were released, whatever they stand for now", n)
+					}
 					if err := s.Shutdown(t.Context()); err != nil {
 						t.Errorf("a subscription that the device ended is not one it kept: %v", err)
 					}
 					return
 				}
-				<-u.Done()
+				select {
+				case <-u.Done():
+				default:
+					t.Errorf("it goes on: %s", got.text())
+					return
+				}
 				if !errors.Is(u.Err(), c.want) || !strings.HasSuffix(got.text(), "gap") {
 					t.Error(u.Err(), got.text())
 				}
@@ -572,6 +600,63 @@ func TestSessionSilent(t *testing.T) {
 			t.Error(err, c.Err())
 		}
 	})
+}
+
+// What was not sent, or was sent a moment ago, says nothing about the router: the
+// time counts from the end of the first write, not from the call of the application.
+func TestSessionCongested(t *testing.T) {
+	for name, c := range map[string]struct {
+		stall, answer time.Duration
+		callers       int           // concurrent requests of the application
+		limit         time.Duration // of each; 0 is that of the client, 5 s
+	}{
+		"sent late, answered late":           {4 * time.Second, 2 * time.Second, 0, 0},
+		"sent late, concurrent requests":     {4 * time.Second, 2 * time.Second, 10, 0},
+		"nothing sent within the timeout":    {6 * time.Second, 0, 0, 0},
+		"none of many sent in time":          {6 * time.Second, 0, 10, 0},
+		"answers come when nobody waits now": {0, 3 * time.Second, 10, time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			session(t, counter, func(t *testing.T, p *plant, s *client.Session) {
+				var got record
+				if c.limit == 0 { // else only the application asks
+					subscribe(t, s, got.add)
+				}
+				p.mu.Lock()
+				p.stall = c.stall
+				p.mu.Unlock()
+				p.cut(nil)
+				time.Sleep(time.Second)
+				p.delay.Store(int64(c.answer)) // not before: it would delay the end of the first connection
+				now, err := s.WaitClient(t.Context())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var g sync.WaitGroup
+				for range c.callers {
+					g.Go(func() {
+						ctx := t.Context()
+						if c.limit > 0 {
+							var cancel context.CancelFunc
+							ctx, cancel = context.WithTimeout(ctx, c.limit)
+							defer cancel()
+						}
+						_, _ = now.Device(plcAddr).State(ctx)
+					})
+				}
+				g.Wait()
+				p.delay.Store(0)
+				time.Sleep(time.Minute)
+				if now.Err() != nil || s.Stats().Connections != 2 {
+					t.Errorf("the connection was given up: %v, %+v", now.Err(), s.Stats())
+				}
+				if c.limit == 0 && !strings.HasSuffix(got.text(), "gap 1") {
+					t.Error(got.text())
+				}
+			})
+		})
+	}
 }
 
 // An application that closes the client gets another one.

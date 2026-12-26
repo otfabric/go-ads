@@ -114,9 +114,7 @@ func (c *conn) subscribe(h ams.Header, r adscodec.AddNotificationRequest) {
 		c.answer(h, adscodec.CodeNoMoreHandles, nil)
 		return
 	}
-	for c.nextSub++; c.nextSub == 0 || c.subs[c.nextSub] != nil; c.nextSub++ {
-	}
-	sub.handle = c.nextSub
+	sub.handle = unused(&c.lastSub, c.subs)
 	c.subs[sub.handle] = sub // not started: write does that behind the answer
 	c.subMu.Unlock()
 	b := adscodec.AppendResult(answerHeader(h, 0, 8), adscodec.CodeOK)
