@@ -16,7 +16,7 @@ Planned, not promised. The version numbers show the order.
 | v0.10.0 | ADS over MQTT, in a module of its own |
 | v0.11.0 | Secure ADS, for the modes a real TwinCAT runtime confirms ([ADR 0005](adr/0005-secure-ads-tls.md)) |
 
-The client and the server are tested against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop). Reconnection has no release yet: a client ends with its connection.
+The client and the server are tested against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop). Reconnection has no release yet: a client ends with its connection. Neither have transactions that the PLC program applies: [ADR 0007](adr/0007-plc-side-transactions.md) is accepted, and its states, a reference server and a client are built as experimental. The contract is frozen, and code for the PLC is published, only after experiments with a TwinCAT device.
 
 Before v1.0.0:
 
