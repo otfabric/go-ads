@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"github.com/otfabric/go-ads/adscodec"
-	"github.com/otfabric/go-ads/internal/transaction"
+	"github.com/otfabric/go-ads/internal/transaction/model"
 )
 
 // Methods of the function block.
@@ -117,7 +117,7 @@ type Table interface {
 // methods and structures are those of the contract.
 func Check(types Table, block string) (values string, err error) {
 	fail := func(format string, args ...any) (string, error) {
-		return "", fmt.Errorf("%w: the type %q: %w", transaction.ErrIncompatible, block, fmt.Errorf(format, args...))
+		return "", fmt.Errorf("%w: the type %q: %w", model.ErrIncompatible, block, fmt.Errorf(format, args...))
 	}
 	for _, want := range BlockType(block, "", 0).Methods {
 		m, err := types.Method(block, want.Name)
@@ -169,7 +169,7 @@ const (
 )
 
 // FromIdentity returns the value of an identity for a method call.
-func FromIdentity(id transaction.Identity) map[string]any {
+func FromIdentity(id model.Identity) map[string]any {
 	return map[string]any{
 		"version": uint64(id.Version), "schema": list(id.Schema[:]), "generation": list(id.Generation[:]), "id": list(id.ID[:]),
 		"onlineChanges": uint64(id.Revision.OnlineChanges), "timestamp": uint64(id.Revision.Timestamp), "digest": list(id.Digest[:]),
@@ -177,14 +177,14 @@ func FromIdentity(id transaction.Identity) map[string]any {
 }
 
 // ToIdentity reads the value of an identity.
-func ToIdentity(v any) (transaction.Identity, error) {
+func ToIdentity(v any) (model.Identity, error) {
 	r := reader{m: asMap(v)}
 	id := r.identity()
 	return id, r.err
 }
 
 // FromReply returns the value of a reply.
-func FromReply(p transaction.Reply) map[string]any {
+func FromReply(p model.Reply) map[string]any {
 	flags := byte(0)
 	if p.Record.CancelRequested {
 		flags = flagCancelRequested
@@ -197,7 +197,7 @@ func FromReply(p transaction.Reply) map[string]any {
 
 // ToReply reads the value of a reply. It refuses everything that version 0 does
 // not know, and a record that contradicts itself.
-func ToReply(v any) (transaction.Reply, error) {
+func ToReply(v any) (model.Reply, error) {
 	r := reader{m: asMap(v)}
 	var answer, state, reason, flags [1]byte
 	r.bytes("answer", answer[:])
@@ -206,21 +206,21 @@ func ToReply(v any) (transaction.Reply, error) {
 	r.bytes("flags", flags[:])
 	reserved := r.uint("reserved")
 	inner := reader{m: asMap(r.m["identity"]), err: r.err}
-	p := transaction.Reply{Answer: transaction.Answer(answer[0]), Record: transaction.Record{
-		Identity: inner.identity(), State: transaction.State(state[0]), Reason: transaction.Reason(reason[0]),
+	p := model.Reply{Answer: model.Answer(answer[0]), Record: model.Record{
+		Identity: inner.identity(), State: model.State(state[0]), Reason: model.Reason(reason[0]),
 		CancelRequested: flags[0]&flagCancelRequested != 0}}
 	if inner.err != nil {
-		return transaction.Reply{}, inner.err
+		return model.Reply{}, inner.err
 	}
 	if reserved != 0 || flags[0]&^flagCancelRequested != 0 || !p.Valid() {
-		return transaction.Reply{}, fmt.Errorf("%w: a reply with answer %d, state %d, reason %d, flags %d, version %d, generation %x", ErrInvalid,
+		return model.Reply{}, fmt.Errorf("%w: a reply with answer %d, state %d, reason %d, flags %d, version %d, generation %x", ErrInvalid,
 			answer[0], state[0], reason[0], flags[0], p.Record.Version, p.Record.Generation)
 	}
 	return p, nil
 }
 
 // FromDescription returns the value of a description.
-func FromDescription(d transaction.Description) map[string]any {
+func FromDescription(d model.Description) map[string]any {
 	flags := uint64(0)
 	if d.Closing {
 		flags = flagClosing
@@ -234,10 +234,10 @@ func FromDescription(d transaction.Description) map[string]any {
 // ToDescription reads the value of a description. It refuses one that
 // contradicts itself. Of another version it returns only the version: what the
 // rest means is not known.
-func ToDescription(v any) (transaction.Description, error) {
+func ToDescription(v any) (model.Description, error) {
 	r := reader{m: asMap(v)}
-	d := transaction.Description{Version: r.uint("version")}
-	if r.err == nil && d.Version != transaction.Version {
+	d := model.Description{Version: r.uint("version")}
+	if r.err == nil && d.Version != model.Version {
 		return d, nil
 	}
 	r.bytes("schema", d.Schema[:])
@@ -251,7 +251,7 @@ func ToDescription(v any) (transaction.Description, error) {
 		r.err = fmt.Errorf("%w: a description with generation %x, flags %#x, and %d records, of which %d and %d are free", ErrInvalid, d.Generation, flags, records, submit, cancel)
 	}
 	if r.err != nil {
-		return transaction.Description{}, r.err
+		return model.Description{}, r.err
 	}
 	return d, nil
 }
@@ -304,12 +304,12 @@ func (r *reader) bytes(name string, to []byte) {
 	}
 }
 
-func (r *reader) identity() (id transaction.Identity) {
+func (r *reader) identity() (id model.Identity) {
 	id.Version = r.uint("version")
 	r.bytes("schema", id.Schema[:])
 	r.bytes("generation", id.Generation[:])
 	r.bytes("id", id.ID[:])
-	id.Revision = transaction.Revision{OnlineChanges: r.uint("onlineChanges"), Timestamp: r.uint("timestamp")}
+	id.Revision = model.Revision{OnlineChanges: r.uint("onlineChanges"), Timestamp: r.uint("timestamp")}
 	r.bytes("digest", id.Digest[:])
 	return id
 }

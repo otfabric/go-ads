@@ -19,9 +19,9 @@ import (
 
 	"github.com/otfabric/go-ads/ams"
 	"github.com/otfabric/go-ads/client"
-	model "github.com/otfabric/go-ads/internal/transaction"
+	"github.com/otfabric/go-ads/internal/transaction"
 	"github.com/otfabric/go-ads/internal/transaction/contract"
-	"github.com/otfabric/go-ads/transaction"
+	"github.com/otfabric/go-ads/internal/transaction/model"
 )
 
 // What a test writes to Test.command, see docs/TRANSACTIONS.md of ads-interop.

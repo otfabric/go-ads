@@ -24,7 +24,7 @@ The files in [tmc/testdata](tmc/testdata/README.md) are `.tmc` files of public p
 
 `TestMethodCodec` compares inputs and results with [adscodec/testdata/methods](adscodec/testdata/methods/README.md), the output of an encoder that shares no code with this module.
 
-`internal/transaction` has model-based tests, a pattern for other protocols with states. They test the model in Go, not a PLC:
+`internal/transaction/model` has model-based tests, a pattern for other protocols with states. They test the model in Go, not a PLC:
 
 - A sequence of steps is a string of bytes, one byte for each step and its argument. Steps are requests, repeated and lost messages, late answers, cycles, online changes, crashes, restarts and changes of the generation.
 - After every step, all invariants are checked against a separate account of what was assigned, and of the receipt each record was made for. It never uses the records or conclusions under test.
@@ -35,7 +35,7 @@ The files in [tmc/testdata](tmc/testdata/README.md) are `.tmc` files of public p
 
 `internal/transaction/reference` is tested through `client`, over a network in memory: a lost answer that a second process settles with the stored receipt, online changes, restarts, full records, and four clients at once. Client and server are both from this module, so this is no evidence of interoperability.
 
-`transaction` is tested against that reference server, and for answers that break the contract against handlers of the test. Every check of a result also checks that its error matches exactly the outcome it stands for. `TestRandom` runs several clients with stored receipts, lost calls and answers, short time limits, online changes, restarts and ends of generations, and compares what they say with what the variables held after each cycle. `FuzzReceipt` reads stored receipts.
+`internal/transaction` is tested against that reference server, and for answers that break the contract against handlers of the test. Every check of a result also checks that its error matches exactly the outcome it stands for. `TestRandom` runs several clients with stored receipts, lost calls and answers, short time limits, online changes, restarts and ends of generations, and compares what they say with what the variables held after each cycle. `FuzzReceipt` reads stored receipts.
 
 The interoperability tests have a second program, which shares no code with the model. `sameAnswers` gives both the same random requests and events and compares every answer. After each step it also compares the description, the values and how often they were assigned: the same values assigned twice would not show otherwise. In the end it asks for every identity that was ever sent, also the changed ones. A difference means that one of them is wrong, or that the record leaves something open. The first review of that program found three such cases.
 

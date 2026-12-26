@@ -21,7 +21,7 @@ The seven references together provide 130 of 162 in a client and 94 in a server.
 2. **The router is the feature that is missed most**: without it a program on a TwinCAT PC cannot share the port of the local router, and two programs on one host compete for one route.
 3. **Sum reads with variable lengths (0xF083, 0xF084) are the only missing sum commands with a layout that is clear enough.** The notification sum commands (0xF085, 0xF086) agree only between the client and the test server of one library.
 4. **Evidence from TwinCAT decides v1.0.0**, more than any feature: section 6 has the list.
-5. **Transactions must not block the releases behind them.** They wait for experiments, and their package is on `main`, so any release would publish it. It is taken out of the public API first. See [Decisions](#decisions).
+5. **Transactions must not block the releases behind them.** They wait for experiments, so their package was taken out of the public API. See [Decisions](#decisions).
 
 ## 1. In the specification, missing from go-ads
 
@@ -138,7 +138,7 @@ Version numbers give the order. Compatibility is no argument before v1.0.0.
 
 | Release | Content | Leaves out |
 |---|---|---|
-| Before v0.9.0 | `transaction` leaves the public API, see decision 1 | |
+| Before v0.9.0 | `transaction` left the public API, see decision 1 | |
 | v0.9.0 | **Correct values and an orderly end**: subscriptions (G1), character encoding (G2), subranges (G3), inherited types (G4), revisions of the program (G5) | |
 | v0.10.0 | **Complete sums and notifications**: G6, G8 to G10, G19, G23, T1 to T4. Also times as durations, and attributes: G20, G21 | G7 until D7 |
 | v0.11.0 | **Router and reconnection**: G17, G18 | |
@@ -155,7 +155,7 @@ The sequence matters more than the numbers. Changes to the roadmap before this: 
 
 By the maintainer, December 2026.
 
-1. **Releases go on while transactions are held.** Skipping v0.9.0 would not be enough, as v0.10.0 would publish the package too. So `transaction` moves out of the public API before the next release, into an internal package or a module of its own, until D5. Proposed is the internal package: nothing outside this repository imports it, its tests keep running, and there is no second module to version. ADR 0007 gets that change with the move.
+1. **Releases go on while transactions are held.** Skipping v0.9.0 would not be enough, as v0.10.0 would publish the package too. So `transaction` is an internal package until D5 ([TRANSACTIONS.md](TRANSACTIONS.md)). Nothing outside this repository imported it, its tests keep running, and there is no second module to version.
 2. **A TwinCAT device is a condition for v1.0.0**, for D1 to D4 and D6 to D9.
 3. **Secure ADS is part of v1.0.0**, provided that a runtime confirms it (D11).
 4. **Correctness comes before features.**

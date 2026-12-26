@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/otfabric/go-ads/client"
-	model "github.com/otfabric/go-ads/internal/transaction"
+	"github.com/otfabric/go-ads/internal/transaction/model"
 )
 
 // Outcome is what is known about a transaction. The zero value is [Unknown].

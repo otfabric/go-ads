@@ -1,6 +1,6 @@
 # ADR 0007: Transactions that the PLC program applies
 
-- Status: Accepted (maintainer, 2026-12-26), with the amendments of two reviews, two corrections after the review of the model, and the API of the client after its review. Experimental: contract version 0, not validated with TwinCAT
+- Status: Accepted (maintainer, 2026-12-26), with the amendments of two reviews, two corrections after the review of the model, the API of the client after its review, and its move out of the public API. Experimental: contract version 0, not validated with TwinCAT
 - Date: 2026-12-26
 
 ## Context
@@ -186,7 +186,7 @@ So this record is about a contract between a client and code in the PLC program.
 
 ### Client, server and evidence
 
-18. The client is a package `transaction` in this module, on the public API of `client`. It has no wire format of its own. `Open` takes the schema that the caller was written for (decision 5), and checks the whole contract, so that no receipt is made for a program that cannot take it:
+18. The client is the package `internal/transaction` of this module, on the public API of `client`. It was public first, and never in a release. **It stays internal until step 6 of decision 19**: a release of anything else in this module would publish it too, and with it a contract that no device confirmed. A module of its own would also separate them, but would need versions of its own for something that nobody should use yet. When it becomes public, it is reviewed as a new API. It has no wire format of its own. `Open` takes the schema that the caller was written for (decision 5), and checks the whole contract, so that no receipt is made for a program that cannot take it:
 
     ```go
     block, err := transaction.Open(ctx, device, types, "Main.recipe", schema)
@@ -207,9 +207,9 @@ So this record is about a contract between a client and code in the PLC program.
     | 4 | Fixtures for this contract in ads-interop | No |
     | 5 | Experiments with all five questions below | Yes |
     | 6 | Version 1 of the contract, with names and types, and reference code for the PLC in Structured Text that was compiled and tested there | Yes |
-    | 7 | The commands of adsctl | After the library is validated |
+    | 7 | The commands of adsctl | After the client is public |
 
-    Until step 6 the version of the contract is 0. A client of a later version refuses it, and nothing is kept compatible with it. What is published before is marked as experimental.
+    Until step 6 the version of the contract is 0. A client of a later version refuses it, and nothing is kept compatible with it. No client is published before.
 
     **What is verified in the Go model is not verified on TwinCAT.** The model and a server made with go-ads show that the rules and the client agree. Every document and release note says which of the two a statement is about, and nothing says that transactions work with TwinCAT before step 6.
 

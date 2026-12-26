@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/otfabric/go-ads/adscodec"
-	"github.com/otfabric/go-ads/internal/transaction"
 	"github.com/otfabric/go-ads/internal/transaction/contract"
+	"github.com/otfabric/go-ads/internal/transaction/model"
 )
 
 func table(t testing.TB) *adscodec.Types {
@@ -26,8 +26,8 @@ func table(t testing.TB) *adscodec.Types {
 	return types
 }
 
-var identity = transaction.Identity{Version: transaction.Version, Schema: transaction.Schema{2}, Generation: transaction.Generation{3}, ID: transaction.ID{4, 255},
-	Revision: transaction.Revision{OnlineChanges: 5, Timestamp: 1<<32 - 1}, Digest: transaction.DigestOf(nil)}
+var identity = model.Identity{Version: model.Version, Schema: model.Schema{2}, Generation: model.Generation{3}, ID: model.ID{4, 255},
+	Revision: model.Revision{OnlineChanges: 5, Timestamp: 1<<32 - 1}, Digest: model.DigestOf(nil)}
 
 // The layout is that of the sizes: no padding, and the values behind the identity.
 func TestLayout(t *testing.T) {
@@ -159,23 +159,23 @@ func TestCheck(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		values, err := contract.Check(strict{all}, block)
-		if c.ok && (err != nil || values != "ST_Values") || !c.ok && (!errors.Is(err, transaction.ErrIncompatible) || values != "") {
+		if c.ok && (err != nil || values != "ST_Values") || !c.ok && (!errors.Is(err, model.ErrIncompatible) || values != "") {
 			t.Errorf("%s: %q, %v", name, values, err)
 		}
 	}
 }
 
 func TestReplies(t *testing.T) {
-	record := func(s transaction.State, r transaction.Reason, c bool) transaction.Record {
-		return transaction.Record{Identity: identity, State: s, Reason: r, CancelRequested: c}
+	record := func(s model.State, r model.Reason, c bool) model.Record {
+		return model.Record{Identity: identity, State: s, Reason: r, CancelRequested: c}
 	}
-	good := []transaction.Reply{
-		{Answer: transaction.AnswerRecord, Record: record(transaction.StatePending, 0, false)},
-		{Answer: transaction.AnswerRecord, Record: record(transaction.StatePending, 0, true)},
-		{Answer: transaction.AnswerRecord, Record: record(transaction.StateApplied, 0, false)},
-		{Answer: transaction.AnswerRecord, Record: record(transaction.StateRejected, transaction.ReasonRestart, false)},
-		{Answer: transaction.RefusedOther, Record: record(transaction.StateCancelled, 0, false)},
-		{Answer: transaction.AnswerNoRecord}, {Answer: transaction.RefusedFull},
+	good := []model.Reply{
+		{Answer: model.AnswerRecord, Record: record(model.StatePending, 0, false)},
+		{Answer: model.AnswerRecord, Record: record(model.StatePending, 0, true)},
+		{Answer: model.AnswerRecord, Record: record(model.StateApplied, 0, false)},
+		{Answer: model.AnswerRecord, Record: record(model.StateRejected, model.ReasonRestart, false)},
+		{Answer: model.RefusedOther, Record: record(model.StateCancelled, 0, false)},
+		{Answer: model.AnswerNoRecord}, {Answer: model.RefusedFull},
 	}
 	for _, r := range good {
 		if got, err := contract.ToReply(contract.FromReply(r)); err != nil || got != r {
@@ -183,22 +183,22 @@ func TestReplies(t *testing.T) {
 		}
 	}
 	// The program makes no record of another version, or without a generation.
-	version, none := record(transaction.StateApplied, 0, false), record(transaction.StateApplied, 0, false)
+	version, none := record(model.StateApplied, 0, false), record(model.StateApplied, 0, false)
 	version.Version++
-	none.Generation = transaction.Generation{}
-	for _, r := range []transaction.Reply{
-		{Answer: transaction.AnswerRecord, Record: version}, {Answer: transaction.RefusedOther, Record: version},
-		{Answer: transaction.AnswerRecord, Record: none}, {Answer: transaction.RefusedOther, Record: none},
-		{}, {Answer: transaction.RefusedFull + 1}, {Answer: transaction.AnswerRecord},
-		{Answer: transaction.RefusedFull, Record: record(transaction.StateApplied, 0, false)},
-		{Answer: transaction.AnswerRecord, Record: record(transaction.StateCancelled+1, 0, false)},
-		{Answer: transaction.AnswerRecord, Record: record(transaction.StateApplied, transaction.ReasonValues, false)},
-		{Answer: transaction.AnswerRecord, Record: record(transaction.StateApplied, 0, true)},
-		{Answer: transaction.AnswerRecord, Record: record(transaction.StatePending, transaction.ReasonValues, false)},
-		{Answer: transaction.AnswerRecord, Record: record(transaction.StateRejected, 0, false)},
-		{Answer: transaction.AnswerRecord, Record: record(transaction.StateRejected, transaction.ReasonRestart+1, false)},
+	none.Generation = model.Generation{}
+	for _, r := range []model.Reply{
+		{Answer: model.AnswerRecord, Record: version}, {Answer: model.RefusedOther, Record: version},
+		{Answer: model.AnswerRecord, Record: none}, {Answer: model.RefusedOther, Record: none},
+		{}, {Answer: model.RefusedFull + 1}, {Answer: model.AnswerRecord},
+		{Answer: model.RefusedFull, Record: record(model.StateApplied, 0, false)},
+		{Answer: model.AnswerRecord, Record: record(model.StateCancelled+1, 0, false)},
+		{Answer: model.AnswerRecord, Record: record(model.StateApplied, model.ReasonValues, false)},
+		{Answer: model.AnswerRecord, Record: record(model.StateApplied, 0, true)},
+		{Answer: model.AnswerRecord, Record: record(model.StatePending, model.ReasonValues, false)},
+		{Answer: model.AnswerRecord, Record: record(model.StateRejected, 0, false)},
+		{Answer: model.AnswerRecord, Record: record(model.StateRejected, model.ReasonRestart+1, false)},
 	} {
-		if got, err := contract.ToReply(contract.FromReply(r)); !errors.Is(err, contract.ErrInvalid) || got != (transaction.Reply{}) {
+		if got, err := contract.ToReply(contract.FromReply(r)); !errors.Is(err, contract.ErrInvalid) || got != (model.Reply{}) {
 			t.Errorf("%+v: %+v, %v", r, got, err)
 		}
 	}
@@ -207,11 +207,11 @@ func TestReplies(t *testing.T) {
 }
 
 func TestDescription(t *testing.T) {
-	describe := func(g byte, closing bool, records, submit, cancel int) transaction.Description {
-		return transaction.Description{Version: transaction.Version, Schema: transaction.Schema{2}, Generation: transaction.Generation{g}, Closing: closing,
+	describe := func(g byte, closing bool, records, submit, cancel int) model.Description {
+		return model.Description{Version: model.Version, Schema: model.Schema{2}, Generation: model.Generation{g}, Closing: closing,
 			Records: records, FreeForSubmit: submit, FreeForCancel: cancel}
 	}
-	good := []transaction.Description{
+	good := []model.Description{
 		describe(3, true, 9, 3, 5), describe(3, false, 9, 9, 9), describe(3, false, 9, 8, 9), describe(3, false, 9, 0, 8),
 		describe(3, true, 1, 0, 0), describe(0, false, 9, 0, 0), describe(3, false, 1<<31-1, 1, 1<<31-1),
 	}
@@ -221,11 +221,11 @@ func TestDescription(t *testing.T) {
 		}
 	}
 	// Of another version only that is known.
-	other := contract.FromDescription(transaction.Description{Version: 1, Records: 0, FreeForCancel: 7})
-	if got, err := contract.ToDescription(other); err != nil || got != (transaction.Description{Version: 1}) {
+	other := contract.FromDescription(model.Description{Version: 1, Records: 0, FreeForCancel: 7})
+	if got, err := contract.ToDescription(other); err != nil || got != (model.Description{Version: 1}) {
 		t.Errorf("another version: %+v, %v", got, err)
 	}
-	for name, d := range map[string]transaction.Description{
+	for name, d := range map[string]model.Description{
 		"no records":                     describe(3, false, 0, 0, 0),
 		"no records, no generation":      describe(0, false, 0, 0, 0),
 		"more free than records":         describe(3, false, 4, 3, 5),
@@ -235,7 +235,7 @@ func TestDescription(t *testing.T) {
 		"no generation with room":        describe(0, false, 9, 3, 5),
 		"no generation, room for cancel": describe(0, false, 9, 0, 5),
 	} {
-		if got, err := contract.ToDescription(contract.FromDescription(d)); !errors.Is(err, contract.ErrInvalid) || got != (transaction.Description{}) {
+		if got, err := contract.ToDescription(contract.FromDescription(d)); !errors.Is(err, contract.ErrInvalid) || got != (model.Description{}) {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}
@@ -289,13 +289,13 @@ func FuzzReply(f *testing.F) {
 		return c
 	}
 	status, describe := codec(contract.Status), codec(contract.Describe)
-	seed, err := status.EncodeResult(contract.FromReply(transaction.Reply{Answer: transaction.AnswerRecord,
-		Record: transaction.Record{Identity: identity, State: transaction.StateApplied}}), nil)
+	seed, err := status.EncodeResult(contract.FromReply(model.Reply{Answer: model.AnswerRecord,
+		Record: model.Record{Identity: identity, State: model.StateApplied}}), nil)
 	if err != nil {
 		f.Fatal(err)
 	}
 	f.Add(seed)
-	seed, err = describe.EncodeResult(contract.FromDescription(transaction.Description{Records: 1}), nil)
+	seed, err = describe.EncodeResult(contract.FromDescription(model.Description{Records: 1}), nil)
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func FuzzReply(f *testing.F) {
 			}
 		}
 		if v, _, err := describe.DecodeResult(b); err == nil {
-			if d, err := contract.ToDescription(v); err == nil && d.Version == transaction.Version {
+			if d, err := contract.ToDescription(v); err == nil && d.Version == model.Version {
 				if again, err := describe.EncodeResult(contract.FromDescription(d), nil); err != nil || !reflect.DeepEqual(again, b) {
 					t.Errorf("% x, then % x, %v", b, again, err)
 				}
