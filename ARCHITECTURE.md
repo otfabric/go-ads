@@ -11,6 +11,7 @@ go-ads/
 ├── internal/
 │   ├── transport/        frames on a connection: limits and time limits
 │   ├── events/           bounded queue to application code that observes; log rate limit
+│   ├── transaction/      model of the transactions of ADR 0007; nothing uses it yet
 │   ├── pipe/             a network in memory, for tests
 │   └── leakcheck/        finds goroutines a test left behind
 ├── e2e/                  client against server on loopback TCP
@@ -61,6 +62,13 @@ A `MethodHandle` is a `TypedHandle` on `instance#method` with an `adscodec.Metho
 In the server a handle stands for the bytes of a symbol or for a method. A call goes to the handler of the application, in a handler slot and outside the locks, as a change does. The inputs are converted in that slot too, after the memory for them was counted against `Limits.Memory`.
 
 `adscodec/signature.go` is the one place that decides from the descriptions whether a value may be made, on every level. `Types.Encode` and `EncodeSymbol` use it to refuse addresses. `Types.MethodCodec` uses its strict form: each type is in the table, nothing contradicts itself, and there is no flag that is not known to be harmless. `DataType.Append` fails for what it cannot pass on, so an entry does not look safer after it than before. The server gives a member the address flags of everything on its path. So types that are added later cannot change what a registered method takes. `AddTypes` and `AddSymbol` check every method with a handler again before they change anything.
+
+## Transactions
+
+`internal/transaction` is a model of [ADR 0007](docs/adr/0007-plc-side-transactions.md), without a wire format, and no other package uses it yet. It shows that the rules agree with each other in Go. **It says nothing about TwinCAT**: whether a PLC runtime can follow the rules is open until it was tried on a device.
+
+- `Program` is the part in the PLC. One lock covers admitting a request, deciding it and changing the generation, so a request is decided in the generation it was admitted for, or refused. The runtime of a PLC has to provide the same by its own means. Only `Cycle`, the task that owns the variables, gives a pending record its final state; `Cancel` marks a record that is pending.
+- `Tracker` is what a client may conclude. It counts the `Submit` requests it is told about, and says "not accepted" only when the refused one was the first and only one. This assumes that the transport delivers a request at most once, as a TCP connection does. With a repeated `Submit`, a change back to an earlier revision could make a refused transaction acceptable.
 
 ## Discovery
 
