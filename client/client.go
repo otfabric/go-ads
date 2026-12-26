@@ -148,7 +148,9 @@ func start(conn transport.Conn, local ams.Addr, remote string, cfg config) *Clie
 func (c *Client) LocalAddr() ams.Addr { return c.local }
 
 // Close ends the connection. Operations in progress fail with [ErrClosed], and
-// subscriptions end. It does not wait for notification handlers or the
+// subscriptions end here. Nothing is sent to the device, and some devices keep
+// the subscriptions of a closed connection: call [Subscription.Unsubscribe] first.
+// It does not wait for notification handlers or the
 // logger, so that a handler may call it; [Client.Done] and [Client.Wait] do.
 //
 // Close is safe to call more than once and from multiple goroutines.

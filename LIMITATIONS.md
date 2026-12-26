@@ -62,11 +62,13 @@
 - `tmc` was tested with files of public projects, three of them in this repository. No type table of a device was at hand for the same build, so whether a device gives every type the same name and layout was not tested.
 
 - No test ran against a TwinCAT runtime or a Beckhoff device. So what happens to handles and types in an online change was not tested, nor whether a device lets every client read the counter of online changes.
-- Types were tested with those of the ads-interop fixture, one structure, one array, one enumeration and one alias, and with a table that another project recorded from TwinCAT 3.1.4026. Unions, bit members, nested structures and arrays with several dimensions were not read from another implementation.
+- Types were tested with those of the ads-interop fixtures, and with a table that another project recorded from TwinCAT 3.1.4026. Unions, bit members and subranges were not read from another implementation.
 - The route table over ADS (`Routes`, `AddRoute`, `RemoveRoute` of `client.Device`) was tested only against handlers written here. Its layout comes from two open-source implementations.
 - Adding a route over UDP was tested against a server that checks the user but keeps no route. That shows that the messages are right, not that a TwinCAT device installs the route.
 - Search was tested on loopback, not with a broadcast on a network.
-- WriteControl was tested only between the client and the server of this module.
+- WriteControl was tested with servers that only store the state, and that ignore the data.
+- PLC4X reads and writes only bytes, and gets no notifications: to use the symbol table it subscribes to index group 0xF008, which this server refuses.
+- The unit of the times of a notification is 100 ns, as in AdsLib and the .NET packages. Another page of Beckhoff says 1 ms, and no TwinCAT device was asked: see [docs/STANDARDS.md](docs/STANDARDS.md#observed).
 - No independent server gives an error for a single item of a sum read. The client is tested with answers of TwinCAT 2.11 and 3.1.4026 that another project recorded.
 - `SumOpen` as a whole was tested only against the server of this module. No reference server has both sum commands and entries of symbols: against ads-rs, handles, the write by handle and its errors were tested one by one.
 - Method calls were tested with Beckhoff's .NET packages in both directions, and with ads-client against the server here. What a device answers to a wrong input length, or to a call after an online change, is not known.

@@ -3,8 +3,7 @@
 name: Interop
 run-name: "Interop (${{ github.event_name }}) on ${{ github.ref_name }}"
 
-# This module against the images otfabric/ads-interop publishes, pinned by
-# digest in interop/interop_test.go. Nothing of ads-interop is built here.
+# This module against the reference implementations of otfabric/ads-interop.
 on:
   schedule:
     - cron: "53 1 * * *"
@@ -18,7 +17,7 @@ jobs:
   interop:
     name: Reference implementations (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

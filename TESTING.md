@@ -43,7 +43,7 @@ The type tables in [adscodec/testdata/types](adscodec/testdata/types/README.md) 
 
 ## Interoperability tests
 
-`make interop` uses the published images of ads-interop v0.5.0, pinned by digest in `interop/interop_test.go`. These variables name other ones, for example the `:dev` images that the Makefile of ads-interop builds (target `images`): `ADS_INTEROP_BECKHOFF_DOTNET_IMAGE`, `ADS_INTEROP_ADSLIB_IMAGE`, `ADS_INTEROP_ADS_RS_IMAGE`, `ADS_INTEROP_ADS_CLIENT_IMAGE`, `ADS_INTEROP_ADS_ASYNC_IMAGE`. The tests use the Docker network 10.214.0.0/24.
+`make interop` uses the published images of ads-interop v0.6.0, pinned by digest in `interop/interop_test.go`. A reference client that answers otherwise than expected needs an entry in `differences` in `interop/reference_test.go`. An entry names every case it is for and the whole outcome, for a write with all bytes of the device that changed. Each of those cases has to run and to differ in that way: a case that passes, does not run, or differs in another way fails the test. These variables name other images, for example the `:dev` images that the Makefile of ads-interop builds (target `images`): `ADS_INTEROP_BECKHOFF_DOTNET_IMAGE`, `ADS_INTEROP_ADSLIB_IMAGE`, `ADS_INTEROP_ADS_RS_IMAGE`, `ADS_INTEROP_ADS_CLIENT_IMAGE`, `ADS_INTEROP_ADS_ASYNC_IMAGE`, `ADS_INTEROP_PLC4X_IMAGE`, `ADS_INTEROP_PYADS_IMAGE`. The tests use the Docker network 10.214.0.0/24.
 
 ## Time and goroutines
 
