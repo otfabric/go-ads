@@ -94,3 +94,48 @@ func TestUnsubscribeInBatch(t *testing.T) {
 		t.Errorf("%+v, %d bytes", b, c.held)
 	}
 }
+
+// When others have the memory, a sample first sends what waits, and is put off
+// when that is not enough.
+func TestSampleWithoutMemory(t *testing.T) {
+	s, err := New(ams.Addr{Port: 851}, WithLimits(Limits{Memory: 4096}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSymbol(Symbol{Name: "x", Type: "INT"}); err != nil {
+		t.Fatal(err)
+	}
+	sub := &subscription{handle: 1, reg: region{0, 2}, cyclic: true, delay: time.Hour}
+	c := &conn{s: s, ctx: t.Context(), out: make(chan outFrame, 2), subs: map[uint32]*subscription{1: sub}, batches: map[ams.Addr]*batch{}}
+	c.sample(sub, time.Now())
+	others := 4096 - s.memory.Load()
+	if !s.reserve(others) {
+		t.Fatal("no memory for others")
+	}
+	c.sample(sub, time.Now()) // the frame of the first takes less than the sample did, and not little enough
+	if len(c.out) != 1 || s.stats.delayed.Load() != 1 || len(c.batches) != 0 || c.held != 0 {
+		t.Errorf("%d frames, %d samples put off, %d batches, %d bytes", len(c.out), s.stats.delayed.Load(), len(c.batches), c.held)
+	}
+}
+
+// A sample that fills a batch does not wait, and neither do those before it.
+func TestLargeSample(t *testing.T) {
+	s, err := New(ams.Addr{Port: 851})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSymbol(Symbol{Name: "x", Type: "BLOB", Size: 2 * batchSize}); err != nil {
+		t.Fatal(err)
+	}
+	small := &subscription{handle: 1, reg: region{0, 2}, cyclic: true, delay: time.Hour}
+	large := &subscription{handle: 2, reg: region{0, 2 * batchSize}, cyclic: true, delay: time.Hour}
+	c := &conn{s: s, ctx: t.Context(), out: make(chan outFrame, 2), subs: map[uint32]*subscription{1: small, 2: large}, batches: map[ams.Addr]*batch{}}
+	c.sample(small, time.Now())
+	c.sample(large, time.Now())
+	if len(c.out) != 2 || len(c.batches) != 0 || c.held != 0 {
+		t.Fatalf("%d frames, %d batches, %d bytes", len(c.out), len(c.batches), c.held)
+	}
+	if first, second := <-c.out, <-c.out; len(first.b) > 200 || len(second.b) < 2*batchSize {
+		t.Errorf("frames of %d and %d bytes", len(first.b), len(second.b))
+	}
+}
