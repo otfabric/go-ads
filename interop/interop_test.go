@@ -32,22 +32,17 @@ const subnet = "10.214.0."
 
 var clients = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client"}
 
-// The images of ads-interop v0.5.0, from the manifest.json of its release.
-var images = map[string]string{
-	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:280912580f4d3e80d95a3b1a8a4b5a6c7714e97452128a2fcb7c21b12bc4ae01",
-	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:7b3c479caddee6fb5152956897f1511704b844ad07cb77f4164a5cff6369ac93",
-	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:b872205b03ba392de7c5953292d15c1c3646ad616338f76e7e7c276811bc4d81",
-	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:304ac346fae2055a601bd1558967f5d758d6fc72fd607b315dfd3bc4ea206827",
-	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:3b5494613111dc4b2c94b2c80422cd17041a424af61a60f75e3815589552580a",
-}
+// references are the clients of all implementations.
+var references = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client", "ads-async", "plc4x", "pyads"}
 
-// image returns the image of an adapter: the pinned one, unless
-// ADS_INTEROP_<ADAPTER>_IMAGE names another.
+// image returns the image of an adapter: the one that make images builds in
+// ads-interop, unless ADS_INTEROP_<ADAPTER>_IMAGE names another. The Interop
+// workflow builds them from a pinned commit, until v0.6.0 is published.
 func image(adapter string) string {
 	if v := os.Getenv("ADS_INTEROP_" + strings.ToUpper(strings.ReplaceAll(adapter, "-", "_")) + "_IMAGE"); v != "" {
 		return v
 	}
-	return images[adapter]
+	return "ghcr.io/otfabric/ads-interop-" + adapter + ":dev"
 }
 
 func docker(t testing.TB, args ...string) string {
@@ -66,7 +61,7 @@ func docker(t testing.TB, args ...string) string {
 // skips otherwise.
 func require(t *testing.T) {
 	t.Helper()
-	for a := range images {
+	for _, a := range references {
 		if exec.Command("docker", "image", "inspect", image(a)).Run() == nil {
 			continue
 		}
@@ -145,6 +140,7 @@ func TestInterop(t *testing.T) {
 	t.Run("sum", func(t *testing.T) { t.Parallel(); testSum(t, net, f, target) })
 	t.Run("udp", func(t *testing.T) { t.Parallel(); testUDP(t, net, f, target, raw) })
 	t.Run("methods", func(t *testing.T) { t.Parallel(); testMethods(t, net) })
+	t.Run("types", func(t *testing.T) { t.Parallel(); testTypes(t, net) })
 	t.Run("transactions", func(t *testing.T) { t.Parallel(); testTransactions(t, net) })
 }
 
@@ -537,6 +533,44 @@ func testSum(t *testing.T, net string, f Fixture, target ams.Addr) {
 		}
 		valid(t, c)
 	})
+	// Written by others than ads-async. It gives no answer at all for an item
+	// that it does not have.
+	t.Run("pyads", func(t *testing.T) {
+		t.Parallel()
+		c, d, ctx := serve(t, "pyads", 16)
+		entry := func(name string) adscodec.Symbol {
+			i := slices.IndexFunc(f.Symbols, func(s Symbol) bool { return s.Name == name })
+			data, err := f.Data(f.Symbols[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Its entry has a blank where the null of a string belongs.
+			if e, err := d.Symbol(ctx, name); !errors.Is(err, adscodec.ErrMalformed) {
+				t.Errorf("symbol %s: %+v, %v", name, e, err)
+			}
+			b, err := d.ReadWrite(ctx, adscodec.GroupInfoByNameEx, 0, 256, append([]byte(name), 0))
+			if err != nil || len(b) < 30 {
+				t.Fatalf("%s: %x, %v", name, b, err)
+			}
+			return adscodec.Symbol{Group: binary.LittleEndian.Uint32(b[4:]), Offset: binary.LittleEndian.Uint32(b[8:]), Size: uint32(len(data))}
+		}
+		a, b := entry("Main.scratchDint"), entry("Main.scratchString")
+		text := append([]byte("caf\xe9"), make([]byte, b.Size-4)...)
+		wrote, err := d.SumWrite(ctx, []adscodec.WriteRequest{{Group: a.Group, Offset: a.Offset, Data: []byte{1, 2, 3, 4}}, {Group: b.Group, Offset: b.Offset, Data: text}})
+		if err != nil || len(wrote) != 2 || wrote[0].Err() != nil || wrote[1].Err() != nil {
+			t.Errorf("sum write: %v, %v", wrote, err)
+		}
+		got, err := d.SumRead(ctx, []adscodec.ReadRequest{{Group: b.Group, Offset: b.Offset, Length: b.Size}, {Group: a.Group, Offset: a.Offset, Length: a.Size}})
+		if err != nil || len(got) != 2 || !bytes.Equal(got[0].Data, text) || !bytes.Equal(got[1].Data, []byte{1, 2, 3, 4}) {
+			t.Errorf("sum read: %v, %v", got, err)
+		}
+		if err := d.WriteControl(ctx, adscodec.State(6), 0, nil); err != nil {
+			t.Error(err)
+		}
+		if got := c.Stats(); got.Malformed != 2 || got.Unmatched != 0 { // the two entries
+			t.Errorf("%+v", got)
+		}
+	})
 	t.Run("ads-rs", func(t *testing.T) {
 		t.Parallel()
 		c, d, ctx := serve(t, "ads-rs", 12)
@@ -568,6 +602,12 @@ func testSum(t *testing.T, net string, f Fixture, target ams.Addr) {
 		}
 		if got, err := d.Read(ctx, adscodec.GroupValueByHandle, number, 4); err != nil || !bytes.Equal(got, []byte{5, 7, 8, 9}) {
 			t.Errorf("after the sum write by handle: %x, %v", got, err)
+		}
+		if err := d.WriteControl(ctx, adscodec.State(6), 3, nil); err != nil {
+			t.Error(err)
+		}
+		if s, err := d.State(ctx); err != nil || s != (adscodec.DeviceState{ADS: 6, Device: 3}) {
+			t.Errorf("after a WriteControl: %+v, %v", s, err)
 		}
 		if _, err := d.SumRead(ctx, []adscodec.ReadRequest{{Group: group, Length: 1}}); !errors.Is(err, adscodec.CodeInvalidIndexGroup) {
 			t.Error("the server has a sum read now, test it:", err)
@@ -749,20 +789,8 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 			for _, o := range capabilitiesOf(t, adapter).Client {
 				can[o] = true
 			}
-			run := func(op string, flags ...string) answer {
-				t.Helper()
-				args := append([]string{"run", "--rm", "--network", net, "--ip", fmt.Sprintf("%s%d", subnet, 40+i), image(adapter), "client", op, "--host", host,
-					"--target-netid", f.NetID, "--target-port", fmt.Sprint(f.Port), "--local-netid", netID(i)}, flags...)
-				var stderr bytes.Buffer
-				cmd := exec.Command("docker", args...)
-				cmd.Stderr = &stderr
-				out, _ := cmd.Output()
-				var a answer
-				if err := json.Unmarshal(out, &a); err != nil {
-					t.Fatalf("%s %v: %q, %s", op, flags, out, &stderr)
-				}
-				return a
-			}
+			p := newPeer(t, net, adapter, 40+i, netID(i), host, f)
+			run := func(op string, flags ...string) answer { t.Helper(); return p.run(t, op, flags...) }
 			// check compares the result with want, a JSON document.
 			check := func(op, want string, flags ...string) {
 				t.Helper()
@@ -809,7 +837,18 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 					if s.Name == "Main.lreal1" {
 						check("read-raw", hexData, "--index-group", fmt.Sprint(server.SymbolGroup), "--index-offset", fmt.Sprint(offset), "--length", fmt.Sprint(len(data)))
 					}
-					check("read-value", fmt.Sprintf(`{"value":%s}`, s.JSON), "--symbol", s.Name)
+					switch s.Type {
+					case "SINT", "LINT", "WSTRING(20)", "ARRAY [0..4] OF INT", "ST_Sample":
+						if adapter == "adslib" { // the library does not convert these
+							if a := run("read-value", "--symbol", s.Name); a.String() != "unsupported" {
+								t.Errorf("read-value %s: %s", s.Name, a)
+							}
+							break
+						}
+						fallthrough
+					default:
+						check("read-value", fmt.Sprintf(`{"value":%s}`, s.JSON), "--symbol", s.Name)
+					}
 				}
 				offset += len(data)
 			}

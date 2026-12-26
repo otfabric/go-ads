@@ -2,7 +2,7 @@
 
 `make interop` tests this module against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop).
 
-**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.5.0, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
+**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It builds the adapters from a pinned commit of ads-interop, as v0.6.0 is not published yet.
 
 | Implementation | Version |
 |---|---|
@@ -11,6 +11,8 @@
 | ads (Rust) | 0.4.4 |
 | ads-client (Node.js) | 2.2.0 |
 | ads-async (Python) | 0.3.1 |
+| Apache PLC4X (Java) | 1.0.0 |
+| pyads (Python) | 3.6.0. Its client is a wrapper of AdsLib and no evidence of its own; its server is |
 
 No TwinCAT runtime and no Beckhoff device was tested.
 
@@ -24,6 +26,9 @@ No TwinCAT runtime and no Beckhoff device was tested.
 | A structure, an array, an enumeration and an alias | Read; the first three also written and read back |
 | Parts by name: `Main.struct1.count`, `Main.array1[1]` | Works |
 | Writes by name and by address | Works |
+| Every elementary type at both limits, WSTRING, nested structures, an array with two dimensions, one with a negative index | Read, written and read back |
+| WriteControl, without data | Works: the state changes |
+| Cyclic notifications | 100 and 200 ms: samples come 109 and 209 ms apart |
 | Unknown symbol | `CodeSymbolNotFound` |
 | Notifications | Works with `client.WithCompatibility(client.DotNetNotificationLength)`. Without it they are dropped and counted, and the connection stays open |
 | Method calls, with `client.AllowUndetectedOnlineChange` because this server has no counter | Works: mixed sizes, outputs between inputs, strings, a structure in and out, no parameters. A refused call is an unknown outcome with the code 1 |
@@ -47,6 +52,7 @@ Package `transaction` against a program in C# of [ads-interop](https://github.co
 | Command | Server | Result |
 |---|---|---|
 | Sum read (0xF080) | ads-async | Works for the symbols of the fixture, WSTRING excepted. When an item fails, this server answers the whole command with an error |
+| Sum read (0xF080), sum write (0xF081) | pyads | Works by address. It gives no answer when an item does not exist. Its entries of symbols are malformed, and refused |
 | Sum write (0xF081) | ads-rs | Works, with an error for the item that fails |
 | Sum read-write (0xF082) | ads-rs | Works, with an error for each item that fails |
 | Sum write by handle: 0xF005 in 0xF081, with a handle from 0xF082 | ads-rs | Works, with an error for the item with an unknown handle. Its only symbol was used, through `SumReadWrite` and `SumWrite` |
@@ -76,8 +82,30 @@ The route table over ADS was not tested against another implementation.
 | AdsLib | What the adapter offers: information, state, symbol table, reads, writes, notifications | |
 | ads (Rust) | What the adapter offers | |
 | ads-client | What the adapter offers | |
+| ads-async | Information, symbol table, reads, writes, notifications | Types of 64 bits, see below |
+| PLC4X | Information, WriteControl, reads and writes of bytes, by name too | Values by type, the symbol table and notifications: it wants notifications of 0xF008 first |
+| pyads (AdsLib) | What the adapter offers | |
 
 Value conversion covers every symbol of the fixture: elementary types, strings, a structure, an array, an enumeration and an alias. ads-client uses the type table of the server for it. The .NET client also asks for the parts of the structure and the array by name.
+
+### Values at their limits
+
+Each client writes 30 values by type: both limits of every elementary type, strings, an enumeration, arrays and structures. The test compares the bytes that the server stored with the expected ones, looks for changes elsewhere, and reads the value back. The exact deviations are in [interop/reference_test.go](interop/reference_test.go); one more or one less fails the test. None of them is a defect of this module.
+
+| Client | Deviates |
+|---|---|
+| Beckhoff .NET | LWORD: bytes instead of a number, and no write, when the type table has no entry for it, as here |
+| AdsLib | **Writes wrong bytes for SINT and LINT and reports a success**: the text of the number. The adapter does not offer the other types that the library does not know |
+| ads-client | **An array with two dimensions: writes 24 bytes for 12, over the next variable**. No LDATE, LTIME_OF_DAY and LDATE_AND_TIME |
+| ads-async | Types of 64 bits, WSTRING, arrays with two dimensions or a negative index, nested structures, and STRING outside ASCII |
+| pyads | Sends a STRING as UTF-8. No arrays with two dimensions or a negative index, no nested structures |
+| PLC4X | No values by type, see above |
+
+As bytes, by name, every client reads and writes all of them.
+
+### Notification times
+
+For a cycle of 100 ms, samples arrive 100 ms apart at Beckhoff .NET, AdsLib, pyads and ads-client, and 10 ms apart at ads (Rust) and ads-async, which send milliseconds where this server and Beckhoff's .NET server read units of 100 ns. See [docs/STANDARDS.md](docs/STANDARDS.md#observed): what TwinCAT does is open.
 
 Sum commands, each with items that succeed and items that fail:
 

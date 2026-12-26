@@ -95,7 +95,7 @@ The data of the ADS commands. It does no I/O.
 | Identifier | Purpose |
 |---|---|
 | `CmdReadDeviceInfo`, `CmdRead`, `CmdWrite`, `CmdReadState`, `CmdWriteControl`, `CmdAddNotification`, `CmdDeleteNotification`, `CmdNotification`, `CmdReadWrite` | Command IDs |
-| `FlagResponse`, `FlagCommand`, `Flags` | State flags of the AMS header |
+| `FlagResponse`, `FlagCommand` | State flags of the AMS header |
 | `GroupHandleByName`, `GroupValueByName`, `GroupValueByHandle`, `GroupReleaseHandle`, `GroupInfoByName`, `GroupSymbolVersion`, `GroupInfoByNameEx`, `GroupSymbolUpload`, `GroupUploadInfo`, `GroupTypeUpload`, `GroupTypeByName`, `GroupUploadInfo2` | Index groups of the symbol services |
 | `GroupSumRead`, `GroupSumWrite`, `GroupSumReadWrite` | Index groups of the sum commands |
 | `AppendSumReadRequest`, `AppendSumWriteRequest`, `AppendSumReadWriteRequest`, `ParseSumReadRequest`, `ParseSumWriteRequest`, `ParseSumReadWriteRequest` | The items of a sum command |

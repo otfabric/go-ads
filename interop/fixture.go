@@ -157,28 +157,72 @@ func (c *Call) convert(codec *adscodec.MethodCodec) error {
 	return err
 }
 
-var arrayName = regexp.MustCompile(`^ARRAY \[(-?\d+)\.\.(-?\d+)\] OF (.+)$`)
+var arrayName = regexp.MustCompile(`^ARRAY \[(-?\d+\.\.-?\d+(?:,-?\d+\.\.-?\d+)*)\] OF (.+)$`)
+
+// times are the numbers that TwinCAT keeps, which package adscodec knows only
+// from a description.
+var times = map[string]string{
+	"TIME": "UDINT", "TIME_OF_DAY": "UDINT", "DATE": "UDINT", "DATE_AND_TIME": "UDINT",
+	"LTIME": "ULINT", "LTIME_OF_DAY": "ULINT", "LDATE": "ULINT", "LDATE_AND_TIME": "ULINT",
+}
 
 // describe makes the type table: a structure aligns its members to their size,
 // as TwinCAT 3 does.
 func (f *Fixture) describe() error {
-	size := func(name string) (n, id uint32, err error) {
+	// layout returns the size, the alignment and the ID of a type. It describes
+	// arrays and times when they are first used.
+	aligns := map[string]uint32{}
+	var layout func(name string) (n, align, id uint32, err error)
+	layout = func(name string) (n, align, id uint32, err error) {
 		if v, err := adscodec.SizeOf(name); err == nil {
+			align = uint32(v)
+			switch {
+			case strings.HasPrefix(name, "STRING"):
+				align = 1
+			case strings.HasPrefix(name, "WSTRING"):
+				align = 2
+			}
 			id, err = adscodec.DataTypeID(name)
-			return uint32(v), id, err
+			return uint32(v), align, id, err
 		}
 		for _, t := range f.DataTypes {
 			if t.Name == name {
-				return t.Size, t.DataType, nil
+				return t.Size, aligns[name], t.DataType, nil
 			}
 		}
-		return 0, 0, fmt.Errorf("unknown type %s", name)
+		d := adscodec.DataType{Name: name}
+		if number, ok := times[name]; ok {
+			d.Size, align, d.DataType, err = layout(number)
+		} else if m := arrayName.FindStringSubmatch(name); m != nil {
+			d.Type = m[2]
+			d.Size, align, d.DataType, err = layout(d.Type)
+			for _, bounds := range strings.Split(m[1], ",") {
+				low, high, _ := strings.Cut(bounds, "..")
+				l, err1 := strconv.Atoi(low)
+				h, err2 := strconv.Atoi(high)
+				err = errors.Join(err, err1, err2)
+				length := uint32(h - l + 1)
+				d.Dimensions = append(d.Dimensions, adscodec.Dimension{Lower: int32(l), Length: length})
+				d.Size *= length
+			}
+		} else {
+			err = fmt.Errorf("unknown type %s", name)
+		}
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		f.DataTypes, aligns[name] = append(f.DataTypes, d), align
+		return d.Size, align, d.DataType, nil
+	}
+	size := func(name string) (n, id uint32, err error) {
+		n, _, id, err = layout(name)
+		return n, id, err
 	}
 	for _, t := range f.Types {
 		d := adscodec.DataType{Name: t.Name, Type: t.Base, DataType: 65}
 		var err error
 		if t.Kind != "struct" && t.Kind != "function-block" {
-			if d.Size, d.DataType, err = size(t.Base); err != nil {
+			if d.Size, aligns[t.Name], d.DataType, err = layout(t.Base); err != nil {
 				return err
 			}
 		}
@@ -192,19 +236,18 @@ func (f *Fixture) describe() error {
 		slices.SortFunc(d.Enum, func(a, b adscodec.EnumValue) int { return cmp.Compare(a.Value.(int64), b.Value.(int64)) })
 		align := uint32(1)
 		for _, m := range t.Members {
-			n, id, err := size(m.Type)
+			n, a, id, err := layout(m.Type)
 			if err != nil {
 				return err
 			}
-			if n > 8 {
-				return fmt.Errorf("%s.%s: only elementary members", t.Name, m.Name)
-			}
-			d.Size = (d.Size + n - 1) / n * n
+			d.Size = (d.Size + a - 1) / a * a
 			d.Members = append(d.Members, adscodec.DataType{Name: m.Name, Type: m.Type, DataType: id, Offset: d.Size, Size: n})
 			d.Size += n
-			align = max(align, n)
+			align = max(align, a)
 		}
-		d.Size = (d.Size + align - 1) / align * align
+		if len(t.Members) > 0 {
+			d.Size, aligns[t.Name] = (d.Size+align-1)/align*align, align
+		}
 		for i, m := range t.Methods {
 			method := adscodec.Method{Name: m.Name, ReturnType: m.Returns, VTableIndex: uint32(i), Flags: adscodec.MethodFlagPLCCall}
 			if m.Returns != "" {
@@ -229,18 +272,9 @@ func (f *Fixture) describe() error {
 		f.DataTypes = append(f.DataTypes, d)
 	}
 	for _, s := range f.Symbols {
-		m := arrayName.FindStringSubmatch(s.Type)
-		if m == nil {
-			continue
-		}
-		low, err1 := strconv.Atoi(m[1])
-		high, err2 := strconv.Atoi(m[2])
-		n, id, err3 := size(m[3])
-		if err := errors.Join(err1, err2, err3); err != nil {
+		if _, _, err := size(s.Type); err != nil {
 			return err
 		}
-		length := uint32(high - low + 1)
-		f.DataTypes = append(f.DataTypes, adscodec.DataType{Name: s.Type, Type: m[3], DataType: id, Size: n * length, Dimensions: []adscodec.Dimension{{Lower: int32(low), Length: length}}})
 	}
 	var err error
 	for i := range f.DataTypes {
@@ -266,6 +300,9 @@ func plain(v any) any {
 		if i, err := v.Int64(); err == nil {
 			return i
 		}
+		if u, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+			return u
+		}
 		f, _ := v.Float64()
 		return f
 	case []any:
@@ -287,3 +324,19 @@ func (f Fixture) Addr() (ams.Addr, error) {
 
 // Data returns the bytes of the initial value of a symbol.
 func (f Fixture) Data(s Symbol) ([]byte, error) { return f.values.Encode(s.Type, s.Value) }
+
+// Convert returns the value of a JSON document for a type, and its bytes.
+func (f Fixture) Convert(typ, text string) (any, []byte, error) {
+	var v any
+	d := json.NewDecoder(strings.NewReader(text))
+	d.UseNumber()
+	if err := d.Decode(&v); err != nil {
+		return nil, nil, err
+	}
+	b, err := f.values.Encode(typ, plain(v))
+	if err != nil {
+		return nil, nil, err
+	}
+	v, err = f.Table.Decode(typ, b)
+	return v, b, err
+}

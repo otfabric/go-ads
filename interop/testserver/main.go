@@ -2,7 +2,8 @@
 
 // Command testserver serves a fixture with package server, for the
 // interoperability tests: every symbol whose name has "scratch" or "watched"
-// in it is writable. A method answers the calls that the fixture lists, and any
+// in it is writable, and so are those of the fixture "types". It takes the state
+// that a WriteControl asks for. A method answers the calls that the fixture lists, and any
 // other with 0x706. With -udp it also identifies itself and answers route
 // requests: it accepts the user Administrator with the password 1.
 package main
@@ -79,10 +80,14 @@ func run() error {
 			return err
 		}
 		name := strings.ToLower(sym.Name)
-		if err := s.AddSymbol(server.Symbol{Name: sym.Name, Type: sym.Type, Data: data, Writable: strings.Contains(name, "scratch") || strings.Contains(name, "watched")}); err != nil {
+		if err := s.AddSymbol(server.Symbol{Name: sym.Name, Type: sym.Type, Data: data, Writable: strings.Contains(name, "scratch") || strings.Contains(name, "watched") || strings.HasPrefix(name, "types.")}); err != nil {
 			return err
 		}
 	}
+	s.HandleControl(func(_ context.Context, r server.Request) ([]byte, error) {
+		s.SetState(adscodec.DeviceState{ADS: r.ADSState, Device: r.DeviceState})
+		return nil, nil
+	})
 	if err := addMethods(s, f); err != nil {
 		return err
 	}

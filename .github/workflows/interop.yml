@@ -3,8 +3,7 @@
 name: Interop
 run-name: "Interop (${{ github.event_name }}) on ${{ github.ref_name }}"
 
-# This module against the images otfabric/ads-interop publishes, pinned by
-# digest in interop/interop_test.go. Nothing of ads-interop is built here.
+# This module against the reference implementations of otfabric/ads-interop.
 on:
   schedule:
     - cron: "53 1 * * *"
@@ -18,7 +17,7 @@ jobs:
   interop:
     name: Reference implementations (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -32,5 +31,14 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      # Without a login: the images have to be public.
+      # Until ads-interop v0.6.0 is published: its adapters, built from a pinned
+      # commit. After that: the published images, pinned by digest in the test.
+      - uses: actions/checkout@v7
+        with:
+          repository: otfabric/ads-interop
+          ref: fcb2a06679162f030ad11b3c040f87b57aa19255
+          path: .ads-interop
+          persist-credentials: false
+      - run: make -C .ads-interop images
+      - run: rm -rf .ads-interop
       - run: make interop
