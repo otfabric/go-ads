@@ -68,7 +68,7 @@
 - The route table over ADS (`Routes`, `AddRoute`, `RemoveRoute` of `client.Device`) was tested only against handlers written here. Its layout comes from two open-source implementations.
 - Adding a route over UDP was tested against a server that checks the user but keeps no route. That shows that the messages are right, not that a TwinCAT device installs the route.
 - Search was tested on loopback, not with a broadcast on a network.
-- WriteControl was tested without data, and with servers that only store the state.
+- WriteControl was tested with servers that only store the state, and that ignore the data.
 - PLC4X reads and writes only bytes, and gets no notifications: to use the symbol table it subscribes to index group 0xF008, which this server refuses.
 - The unit of the times of a notification is 100 ns, as in AdsLib and the .NET packages. Another page of Beckhoff says 1 ms, and no TwinCAT device was asked: see [docs/STANDARDS.md](docs/STANDARDS.md#observed).
 - No independent server gives an error for a single item of a sum read. The client is tested with answers of TwinCAT 2.11 and 3.1.4026 that another project recorded.

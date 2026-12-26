@@ -6,7 +6,7 @@ Levels: **tested** (in this repository), **independently verified** (against an 
 |---|---|---|
 | ReadDeviceInfo, ReadState | independently verified | independently verified |
 | Read, Write, ReadWrite | independently verified | independently verified |
-| WriteControl | independently verified, without data | independently verified, without data |
+| WriteControl | independently verified; what a device does with the data was not tested | independently verified, without data |
 | Symbol table, handles, access by name | independently verified | independently verified |
 | Conversion of elementary types and strings | independently verified at the limits of each type | independently verified, same |
 | Notifications on change | independently verified | independently verified |

@@ -27,7 +27,7 @@ No TwinCAT runtime and no Beckhoff device was tested.
 | Parts by name: `Main.struct1.count`, `Main.array1[1]` | Works |
 | Writes by name and by address | Works |
 | Every elementary type at both limits, WSTRING, nested structures, an array with two dimensions, one with a negative index | Read, written and read back |
-| WriteControl, without data | Works: the state changes |
+| WriteControl | Works: the state changes. The server ignores the data |
 | Cyclic notifications | 100 and 200 ms: samples come 109 and 209 ms apart |
 | Unknown symbol | `CodeSymbolNotFound` |
 | Notifications | Works with `client.WithCompatibility(client.DotNetNotificationLength)`. Without it they are dropped and counted, and the connection stays open |
