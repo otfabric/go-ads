@@ -4,7 +4,7 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.11.0
 
-**Status:** draft
+**Date:** 2026-12-26
 **Previous release:** v0.10.0
 
 Several devices behind one address, and a session that reconnects ([ADR 0008](docs/adr/0008-router-and-reconnection.md)). No TwinCAT device was tested.
