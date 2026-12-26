@@ -105,7 +105,9 @@ func DataTypeID(typ string) (uint32, error) {
 // TIME and TIME_OF_DAY, and their long forms, give a [time.Duration]. DATE and
 // DATE_AND_TIME give a [time.Time]. A PLC has no time zone for them: the time is in
 // UTC, and says what the clock of the device shows. An LTIME of more than 292 years
-// does not fit a time.Duration, and gives its number of nanoseconds as uint64.
+// does not fit a time.Duration, and gives its number of nanoseconds as uint64. So
+// does a time of day of 24 hours or more, and a DATE that is not at midnight: the
+// number of its unit.
 func DecodeValue(typ string, b []byte) (any, error) {
 	t, err := lookup(typ)
 	if err != nil {

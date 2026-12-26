@@ -45,13 +45,14 @@
 - The server refuses a subscription whose sample does not fit one frame: `server.Limits.FrameData` less 28 bytes.
 - `SumRead` does not say how many bytes the device had for an item. A value shorter than asked for is filled up, so ask for the size of the symbol, or use `SumReadEx` or `SumReadEx2`. No independent server has 0xF084.
 - `SumReadAll` sends several commands for a long list, so its values are not all from one moment. There is no such function for writes: a part of them could succeed.
-- A date or a time has no time zone on the wire: a `time.Time` here is in UTC and shows the clock of the device. An `LTIME` of more than 292 years does not fit a `time.Duration` and is given as its number of nanoseconds, a `uint64`.
+- A date or a time has no time zone on the wire: a `time.Time` here is in UTC and shows the clock of the device. What is no such value is given as its number, a `uint64`: an `LTIME` of more than 292 years, a time of day of 24 hours or more, and a `DATE` that is not at midnight.
 - A sum write is not atomic: an item that fails does not undo the others.
 - `SumWrite` with the index groups and offsets of symbols can write to other symbols after an online change. `SumWriteHandles` uses handles, which the device can refuse then. Neither protects a structure whose layout changed.
 - `SumOpen`, `SumReadHandles`, `SumWriteHandles` and `SumClose` do not fall back to single requests on a device without sum commands.
 - `Handle.Close` waits for the operations that use the handle.
 - The server looks at values once in each cycle, so a value that changes twice within a cycle gives one sample.
-- The server collects samples for the maximum delay that a client asks for, and sends them in one frame, sooner when the frame or its share of the memory is full.
+- The server collects samples for the maximum delay that a client asks for, and sends them in one frame. It sends them sooner when the frame has 4 KiB, when the batches of a connection take 1 MiB, or when memory is short. A larger sample goes alone, and at once.
+- A device can send all samples of a maximum delay at once. `SubscribeRequest.QueueSamples` has to hold them, or samples are lost.
 - Devices were seen to answer a wrong password over UDP with a message that is not valid. `discovery.AddRoute` then returns `ErrOutcomeUnknown` with `ErrInvalidAnswer`, and only the text of the error speaks of the password. ads-async understands only that form, so it reports a timeout when `discovery.Responder` refuses it.
 - `discovery` ignores an answer that does not repeat the invoke ID of the request. Some devices are reported to send another one.
 - `discovery` uses IPv4 only, and texts in ASCII only.

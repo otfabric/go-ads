@@ -38,6 +38,7 @@ type conn struct {
 	subMu   sync.Mutex
 	subs    map[uint32]*subscription
 	batches map[ams.Addr]*batch // of samples to send, by client
+	held    int64               // memory of the samples in them
 	nextSub uint32
 }
 

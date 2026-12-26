@@ -36,7 +36,11 @@ type SubscribeRequest struct {
 	Length        int                // bytes of each sample
 	Mode          adscodec.TransMode // TransOnChange when 0
 	Cycle         time.Duration      // how often the device looks; 100 ms when 0
-	MaxDelay      time.Duration      // how long the device may collect samples
+
+	// MaxDelay is how long the device may collect samples. It can then send up to
+	// MaxDelay / Cycle of them at once, and QueueSamples has to hold those. The
+	// server of this module sends at most 136 at once.
+	MaxDelay time.Duration
 
 	QueueSamples int // samples waiting for the handler; 256 when 0
 	QueueBytes   int // bytes waiting for the handler; 1 MiB when 0

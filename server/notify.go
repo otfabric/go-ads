@@ -42,6 +42,15 @@ type held struct {
 	reserved int64
 }
 
+// batchSize is where a batch is full. A larger sample goes alone, and at once.
+// Clients have limits of their own for a frame and for the samples that wait in
+// it, which the server does not know. This is 136 samples of two bytes.
+const batchSize = 4096
+
+// batchMemory is what the batches of a connection may hold together. A client
+// chooses the delay, up to minutes, and as many addresses as it likes.
+const batchMemory = 1 << 20
+
 // heldOverhead covers a sample that waits, and its headers in the frame.
 const heldOverhead = 128
 
@@ -132,6 +141,19 @@ func (c *conn) unsubscribe(handle uint32, client ams.Addr) adscodec.ReturnCode {
 	}
 	delete(c.subs, handle)
 	c.s.memory.Add(-sub.reserved)
+	if b := c.batches[client]; b != nil {
+		b.samples = slices.DeleteFunc(b.samples, func(h held) bool {
+			if h.sub != sub {
+				return false
+			}
+			b.size -= h.size()
+			c.release(h)
+			return true
+		})
+		if len(b.samples) == 0 {
+			delete(c.batches, client)
+		}
+	}
 	return adscodec.CodeOK
 }
 
@@ -145,7 +167,7 @@ func (c *conn) notify() {
 		}
 		for _, b := range c.batches {
 			for _, h := range b.samples {
-				c.s.memory.Add(-h.reserved)
+				c.release(h)
 			}
 		}
 		c.subs, c.batches = nil, nil
@@ -191,12 +213,29 @@ func (c *conn) sendDue(now time.Time) time.Duration {
 	return max(time.Until(next), 0)
 }
 
+// size returns what h adds to a frame. It needs less when it shares its time with
+// the sample before.
+func (h held) size() int { return adscodec.NotificationOverhead + len(h.value) }
+
+// release gives back the memory of a sample that waits no longer.
+func (c *conn) release(h held) {
+	c.held -= h.reserved
+	c.s.memory.Add(-h.reserved)
+}
+
 // sample adds the value of sub to the batch of its client, if it has to. When
 // memory is short, the sample is put off to the next cycle, which takes the value
 // of that time.
 func (c *conn) sample(sub *subscription, now time.Time) {
 	reserved := heldOverhead + int64(sub.reg.size)
-	if !c.s.reserve(reserved) {
+	ok := c.held+reserved <= batchMemory && c.s.reserve(reserved)
+	if !ok {
+		for client := range c.batches {
+			c.flush(client)
+		}
+		ok = c.s.reserve(reserved)
+	}
+	if !ok {
 		c.s.stats.delayed.Add(1)
 		return
 	}
@@ -210,10 +249,9 @@ func (c *conn) sample(sub *subscription, now time.Time) {
 		c.s.memory.Add(-reserved)
 		return
 	}
-	// A sample needs less than this when it shares its time with the one before.
-	size := adscodec.NotificationOverhead + len(value)
+	h := held{sub: sub, time: now, value: value, reserved: reserved}
 	b := c.batches[sub.client]
-	if b != nil && uint64(b.size+size) > uint64(c.s.cfg.limits.FrameData) {
+	if b != nil && b.size+h.size() > min(batchSize, c.s.cfg.limits.FrameData) {
 		c.flush(sub.client)
 		b = nil
 	}
@@ -225,9 +263,14 @@ func (c *conn) sample(sub *subscription, now time.Time) {
 	if due.Before(b.due) {
 		b.due = due
 	}
-	b.samples = append(b.samples, held{sub, now, value, sub.last, reserved})
-	b.size += size
+	h.before = sub.last // the flush may have changed it
+	b.samples = append(b.samples, h)
+	b.size += h.size()
+	c.held += reserved
 	sub.last = value
+	if b.size >= batchSize {
+		c.flush(sub.client)
+	}
 }
 
 // flush sends the samples of a client in one frame. It never waits: when the
@@ -236,15 +279,10 @@ func (c *conn) sample(sub *subscription, now time.Time) {
 func (c *conn) flush(client ams.Addr) {
 	b := c.batches[client]
 	delete(c.batches, client)
-	var samples []adscodec.Sample
-	for _, h := range b.samples {
-		c.s.memory.Add(-h.reserved)
-		if c.subs[h.sub.handle] == h.sub { // the client may have ended it
-			samples = append(samples, adscodec.Sample{Handle: h.sub.handle, Time: h.time, Data: h.value})
-		}
-	}
-	if len(samples) == 0 {
-		return
+	samples := make([]adscodec.Sample, len(b.samples))
+	for i, h := range b.samples {
+		c.release(h)
+		samples[i] = adscodec.Sample{Handle: h.sub.handle, Time: h.time, Data: h.value}
 	}
 	reserved := ams.HeaderLen + int64(b.size)
 	if c.s.reserve(reserved) {

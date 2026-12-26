@@ -26,6 +26,11 @@ func TestTimes(t *testing.T) {
 		{[]string{"LTIME"}, math.MaxInt64 + 1, uint64(math.MaxInt64 + 1)},
 		{[]string{"TOD", "TIME_OF_DAY"}, 86399999, day - time.Millisecond},
 		{[]string{"LTOD", "LTIME_OF_DAY"}, 86399999999999, day - 1},
+		// No time of day, and no date: a device can have them all the same.
+		{[]string{"TOD"}, 86400000, uint64(86400000)},
+		{[]string{"LTOD"}, 86400e9, uint64(86400e9)},
+		{[]string{"DATE"}, 1798243201, uint64(1798243201)},
+		{[]string{"LDATE"}, 1798243200000000001, uint64(1798243200000000001)},
 		{[]string{"DATE", "DT", "DATE_AND_TIME"}, 0, date(1970, 1, 1, 0, 0, 0, 0)},
 		{[]string{"DATE"}, 1798243200, date(2026, 12, 26, 0, 0, 0, 0)},
 		{[]string{"DT", "DATE_AND_TIME"}, math.MaxUint32, date(2106, 2, 7, 6, 28, 15, 0)},

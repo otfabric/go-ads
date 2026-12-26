@@ -388,6 +388,13 @@ func testTypesServer(t *testing.T, net string, f Fixture, raw []byte, target ams
 						}
 						id := container(t, flags...)
 						eventually(t, "the server runs", func() bool { return docker(t, "inspect", "-f", "{{.State.Running}}", id) == "true" })
+						// Docker accepts connections before the server listens, and ends them.
+						eventually(t, "the server answers", func() bool {
+							c := dial(t, id, host)
+							defer func() { _ = c.Close() }()
+							_, err := c.Device(target).State(t.Context())
+							return err == nil
+						})
 						d, p := dial(t, id, host).Device(target), newPeer(t, net, adapter, 220+n, local, address, f)
 						if part == 0 {
 							testOperations(t, r, p, can, d, f)
@@ -542,12 +549,24 @@ func testOperations(t *testing.T, r *report, p peer, can capabilities, d *client
 			r.check(t, op, a.String(), a.OK && strings.Contains(string(a.Result), `"Types.outer"`) == (op == "symbols") && strings.Contains(string(a.Result), "ST_Outer"))
 		}
 	}
+	// The .NET client follows the symbol version by itself, and the adapter does not
+	// tell that sample, of one byte, from those that were asked for.
+	version := func(data []string) int {
+		if r.adapter == "beckhoff-dotnet" && len(data) > 0 && len(data[0]) == 2 {
+			return 1
+		}
+		return 0
+	}
 	// Notifications on change, and every 100 ms.
 	a := p.run(t, "subscribe", "--symbol", "Types.uint", "--mode", "on-change", "--cycle-ms", "20", "--max-delay-ms", "0", "--count", "3", "--writes", "0100,0000")
 	data, _ := samplesOf(a)
-	r.check(t, "on-change", a.String(), slices.Equal(data, []string{"0000", "0100", "0000"}))
+	extra := version(data)
+	r.check(t, "on-change", a.String(), slices.Equal(data[extra:], []string{"0000", "0100", "0000"}[:3-extra]))
 	a = p.run(t, "subscribe", "--symbol", "Types.uint", "--mode", "cyclic", "--cycle-ms", "100", "--max-delay-ms", "0", "--count", "12")
-	if data, times := samplesOf(a); len(times) == 12 && !slices.ContainsFunc(data, func(s string) bool { return s != "0000" }) {
+	data, times := samplesOf(a)
+	extra = version(data)
+	data, times = data[extra:], times[extra:]
+	if len(times) == 12-extra && !slices.ContainsFunc(data, func(s string) bool { return s != "0000" }) {
 		apart := median(times)
 		r.check(t, "cyclic", fmt.Sprintf("every %d ms", apart.Milliseconds()), apart > 85*time.Millisecond && apart < 150*time.Millisecond)
 	} else {

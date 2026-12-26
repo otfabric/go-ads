@@ -11,14 +11,17 @@ import (
 // The dates and times of TwinCAT are unsigned numbers of a unit. A date counts from
 // 1970, and has no time zone: it is what the clock of the device shows.
 
-// decodeTime converts the number of a date or a time. A duration that does not fit
-// a time.Duration stays the number.
+// decodeTime converts the number of a date or a time. A number stays one when it
+// does not fit a time.Duration, or is no date or no time of day.
 func (t valueType) decodeTime(n uint64) any {
 	if t.kind == kindDuration {
-		if n > math.MaxInt64/uint64(t.unit) {
+		if n > math.MaxInt64/uint64(t.unit) || t.day && n >= uint64(24*time.Hour/t.unit) {
 			return n
 		}
 		return time.Duration(n) * t.unit
+	}
+	if t.day && n%uint64(24*time.Hour/t.unit) != 0 {
+		return n
 	}
 	second := uint64(time.Second / t.unit)
 	return time.Unix(int64(n/second), int64(n%second)*int64(t.unit)).UTC()

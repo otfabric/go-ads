@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -110,6 +111,54 @@ func TestFullBatch(t *testing.T) {
 		r.add(adscodec.AddNotificationRequest{Group: server.SymbolGroup, Length: big, Mode: adscodec.TransCyclic, Cycle: time.Second, MaxDelay: wait})
 		if got := r.frame(); len(got) != 3 {
 			t.Errorf("%q", got)
+		}
+	})
+}
+
+// With a long delay a frame still goes out when it has 136 samples. So neither the
+// queue of a client overflows, nor do other clients run out of memory.
+func TestLongDelay(t *testing.T) {
+	run(t, nil, func(t *testing.T, b *bench) {
+		r := rawDial(t, b)
+		for range 1000 {
+			r.add(adscodec.AddNotificationRequest{Group: server.SymbolGroup, Length: 2, Mode: adscodec.TransCyclic, Cycle: time.Second, MaxDelay: 400 * time.Second})
+		}
+		d := dial(t, b)
+		s, err := d.Subscribe(t.Context(), client.SubscribeRequest{Group: server.SymbolGroup, Length: 2, Mode: adscodec.TransCyclic, Cycle: 10 * time.Millisecond, MaxDelay: 400 * time.Second, Overflow: client.FailOnOverflow}, func(client.Sample) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(200 * time.Second) // the raw client does not read
+		if s.Err() != nil || s.Lost() != 0 {
+			t.Error(s.Err(), s.Lost())
+		}
+		if s := b.Stats(); s.Memory > 4<<20 || s.Notifications < 100 {
+			t.Errorf("%+v", s)
+		}
+	})
+}
+
+// Samples of one moment do not make a frame that is too long for a client whose
+// limit is lower than that of the server.
+func TestBatchesOfSmallClient(t *testing.T) {
+	run(t, nil, func(t *testing.T, b *bench) {
+		if err := b.AddSymbol(server.Symbol{Name: "big", Type: "BLOB", Size: 1000}); err != nil {
+			t.Fatal(err)
+		}
+		c, err := client.Dial(t.Context(), "192.0.2.10", client.WithDialer(b.ln.Dialer("192.0.2.20:1234")), client.WithLocalAddr(source), client.WithLimits(client.Limits{FrameData: 1 << 14}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close(); <-c.Done() }()
+		var got atomic.Int64
+		for range 20 {
+			if _, err := c.Device(plc).Subscribe(t.Context(), client.SubscribeRequest{Group: server.SymbolGroup, Length: 1000, Mode: adscodec.TransCyclic}, func(client.Sample) { got.Add(1) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(2 * time.Second)
+		if c.Err() != nil || got.Load() < 300 {
+			t.Error(c.Err(), got.Load())
 		}
 	})
 }
