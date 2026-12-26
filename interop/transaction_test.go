@@ -324,7 +324,10 @@ func testTransactions(t *testing.T, net string) {
 		b.write("command", endGeneration)
 		eventually(b.T, "a new generation", func() bool {
 			r, err = block.Submit(b.ctx, b.prepare(block, 9), value(9))
-			if err != nil {
+			switch { // the old one ends before the request, or after it
+			case errors.Is(err, transaction.ErrGenerationEnded):
+				b.want(r, err, transaction.Unknown, transaction.ErrGenerationEnded)
+			case err != nil:
 				b.want(r, err, transaction.Unknown, transaction.ErrClosing)
 			}
 			return err == nil
