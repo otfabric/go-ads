@@ -316,6 +316,46 @@ func TestValuesChangeDuringSubmit(t *testing.T) {
 	}
 }
 
+// The program changes before each request of a Submit in turn. The outcome says
+// whether the Submit went out, and nothing is applied after the change.
+func TestChangeDuringSubmit(t *testing.T) {
+	seen := map[transaction.Outcome]int{}
+	for when := range 60 {
+		run(t, nil, func(t *testing.T, b *bench, program *reference.Block) {
+			p := b.dial()
+			block := p.open()
+			receipt := p.prepare(block, 10)
+			n, submits := 0, 0
+			p.write = func(frame []byte) {
+				if n++; n == when+1 {
+					program.OnlineChange(true)
+				}
+				if len(frame) == submitFrame {
+					submits++
+				}
+			}
+			stop := b.task(program)
+			defer stop()
+			r, err := block.Submit(t.Context(), receipt, recipe(10))
+			seen[r.Outcome]++
+			if submits == 0 {
+				expect(t, "not sent", r, err, transaction.NotSent, client.ErrStaleTypes)
+			} else {
+				expect(t, "sent", r, err, r.Outcome)
+			}
+			want(t, "more than one Submit", submits > 1, false)
+			if r.Outcome == transaction.Applied {
+				b.active(10)
+			} else {
+				b.active(0)
+			}
+		})
+	}
+	if seen[transaction.NotSent] < 10 || seen[transaction.Rejected] == 0 || seen[transaction.Applied] == 0 || len(seen) != 3 {
+		t.Errorf("outcomes: %v", seen)
+	}
+}
+
 // task runs the cycles until the returned function is called.
 func (b *bench) task(program *reference.Block) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
