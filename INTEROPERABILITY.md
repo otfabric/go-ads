@@ -31,6 +31,7 @@ No TwinCAT runtime and no Beckhoff device was tested.
 | Cyclic notifications | 100 and 200 ms: samples come 109 and 209 ms apart |
 | Unknown symbol | `CodeSymbolNotFound` |
 | Notifications | Works with `client.WithCompatibility(client.DotNetNotificationLength)`. Without it they are dropped and counted, and the connection stays open |
+| `client.Session` after a lost connection | The subscription comes back after one gap. The server goes on sending the samples of the old subscriptions; they are dropped. Now and then it answers nothing on the new connection: the session then makes another one |
 | Method calls, with `client.AllowUndetectedOnlineChange` because this server has no counter | Works: mixed sizes, outputs between inputs, strings, a structure in and out, no parameters. A refused call is an unknown outcome with the code 1 |
 
 ## Our client's transactions
@@ -87,6 +88,8 @@ The route table over ADS was not tested against another implementation.
 | pyads (AdsLib) | What the adapter offers | |
 
 Value conversion covers every symbol of the fixture: elementary types, strings, a structure, an array, an enumeration and an alias. ads-client uses the type table of the server for it. The .NET client also asks for the parts of the structure and the array by name.
+
+Every client also asks two devices behind one `server.Router`, with the same NetID and different ports, and a third port without a device: it gets the information of each, and 0x6. ads-async does not look at the error code in the AMS header, and reports an empty answer as a success there.
 
 ### Values at their limits
 

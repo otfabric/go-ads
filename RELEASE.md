@@ -2,6 +2,24 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.11.0
+
+**Status:** draft
+**Previous release:** v0.10.0
+
+Several devices behind one address, and a session that reconnects ([ADR 0008](docs/adr/0008-router-and-reconnection.md)). No TwinCAT device was tested.
+
+### Added
+
+- `client.DialSession` and `client.Session`. A session makes one client after the other for one address, and waits longer after each attempt that fails. **It repeats nothing**: a request that was in flight ends with `ErrOutcomeUnknown`, and handles and types belong to one connection.
+- `Session.Subscribe` subscribes to a symbol by name and does it again after each loss. The handler gets a `Gap` first, with the time and the reason: samples may be missing. When the symbol has another type or size by then, or a structure and the program changed, the subscription ends with `ErrStaleTypes`.
+- `server.Router` has several devices behind one address, each a `server.Server`. They share its routes and limits. A request for a port without a device gets 0x6, for an unknown NetID 0x7. It does not forward to other machines, and does not register with a TwinCAT router.
+- `Router.Remove` ends the subscriptions at a device with the one sample without data that Beckhoff describes.
+- `server.Event.Target`: the device of the event.
+- `client.ErrInvalidated`, `server.ErrDevice`.
+
+---
+
 ## v0.10.0
 
 **Date:** 2026-12-26

@@ -14,7 +14,7 @@ Planned, not promised. The version numbers show the order.
 | v0.8.0 | Remote method calls ([ADR 0006](adr/0006-remote-method-calls.md)), experimental |
 | v0.9.0 | Correct values and an orderly end: subscriptions removed when a client closes, the encoding of strings, subranges, inherited types, and program changes that can be missed today |
 | v0.10.0 | More sum commands and notifications, times and attributes |
-| v0.11.0 | AMS router, reconnection |
+| v0.11.0 | Several devices behind one address, and a session that reconnects ([ADR 0008](adr/0008-router-and-reconnection.md)) |
 | v0.12.0 | File access and the system service |
 | v0.13.0 | Secure ADS, for the modes a real TwinCAT runtime confirms ([ADR 0005](adr/0005-secure-ads-tls.md)) |
 | v1.0.0 | Validated with TwinCAT, the gaps found there closed, a stable API |
@@ -25,6 +25,6 @@ Planned, not promised. The version numbers show the order.
 
 ADS over MQTT comes after v1.0.0, in a module of its own.
 
-The client and the server are tested against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop). Until v0.11.0 a client ends with its connection.
+The client and the server are tested against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop).
 
 Out of scope: EtherCAT, TwinCAT engineering, and changes to licences or boot projects.

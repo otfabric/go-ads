@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"maps"
 	"slices"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 // subscription is a device notification of one client.
 type subscription struct {
+	conn     *conn
 	handle   uint32
 	client   ams.Addr
 	reg      region
@@ -21,6 +23,7 @@ type subscription struct {
 	cycle    time.Duration
 	delay    time.Duration // how long a sample can wait for others
 	started  bool          // the client was sent the handle
+	told     bool          // and that it ended
 	due      time.Time
 	last     []byte // the value sampled last; nil before the first
 	reserved int64
@@ -91,23 +94,23 @@ func (c *conn) subscribe(h ams.Header, r adscodec.AddNotificationRequest) {
 	if code == adscodec.CodeOK && r.Mode != adscodec.TransCyclic && r.Mode != adscodec.TransOnChange {
 		code = adscodec.CodeTransModeNotSupported
 	}
-	if code == adscodec.CodeOK && uint64(reg.size)+adscodec.NotificationOverhead > uint64(c.s.cfg.limits.FrameData) {
+	if code == adscodec.CodeOK && uint64(reg.size)+adscodec.NotificationOverhead > uint64(c.h.cfg.limits.FrameData) {
 		code = adscodec.CodeInvalidSize // no frame can hold a sample
 	}
 	if code != adscodec.CodeOK {
 		c.answer(h, code, nil)
 		return
 	}
-	sub := &subscription{client: h.Source, reg: reg, version: r.Group == adscodec.GroupSymbolVersion, cyclic: r.Mode == adscodec.TransCyclic, cycle: max(r.Cycle, c.s.cfg.minCycle), delay: r.MaxDelay,
+	sub := &subscription{conn: c, client: h.Source, reg: reg, version: r.Group == adscodec.GroupSymbolVersion, cyclic: r.Mode == adscodec.TransCyclic, cycle: max(r.Cycle, c.s.cfg.minCycle), delay: r.MaxDelay,
 		reserved: subscriptionOverhead + int64(reg.size)}
-	if !c.s.reserve(sub.reserved) {
+	if !c.h.reserve(sub.reserved) {
 		c.answer(h, adscodec.CodeNoMemory, nil)
 		return
 	}
 	c.subMu.Lock()
-	if len(c.subs) >= c.s.cfg.limits.Subscriptions || c.subs == nil { // nil: the connection ended, and notify with it
+	if c.subs == nil || c.left() || !take(&c.link.subs, c.h.cfg.limits.Subscriptions) { // nil: the connection ended, or the device left the router
 		c.subMu.Unlock()
-		c.s.memory.Add(-sub.reserved)
+		c.h.memory.Add(-sub.reserved)
 		c.answer(h, adscodec.CodeNoMoreHandles, nil)
 		return
 	}
@@ -140,7 +143,8 @@ func (c *conn) unsubscribe(handle uint32, client ams.Addr) adscodec.ReturnCode {
 		return adscodec.CodeInvalidNotifyHandle
 	}
 	delete(c.subs, handle)
-	c.s.memory.Add(-sub.reserved)
+	c.link.subs.Add(-1)
+	c.h.memory.Add(-sub.reserved)
 	if b := c.batches[client]; b != nil {
 		b.samples = slices.DeleteFunc(b.samples, func(h held) bool {
 			if h.sub != sub {
@@ -157,21 +161,10 @@ func (c *conn) unsubscribe(handle uint32, client ams.Addr) adscodec.ReturnCode {
 	return adscodec.CodeOK
 }
 
-// notify sends the samples that are due until the connection ends.
+// notify sends the samples that are due until the connection ends, or the device
+// leaves its router.
 func (c *conn) notify() {
-	defer func() {
-		c.subMu.Lock()
-		defer c.subMu.Unlock()
-		for _, sub := range c.subs {
-			c.s.memory.Add(-sub.reserved)
-		}
-		for _, b := range c.batches {
-			for _, h := range b.samples {
-				c.release(h)
-			}
-		}
-		c.subs, c.batches = nil, nil
-	}()
+	defer c.end()
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	for {
@@ -179,10 +172,92 @@ func (c *conn) notify() {
 		select {
 		case <-timer.C:
 		case <-c.changed:
+		case <-c.gone:
+			c.farewell()
+			return
 		case <-c.ctx.Done():
 			return
 		}
 	}
+}
+
+// left reports whether the device has left its router.
+func (c *conn) left() bool {
+	select {
+	case <-c.gone:
+		return true
+	default:
+		return false
+	}
+}
+
+// end releases what the subscriptions and the handles hold.
+func (c *conn) end() {
+	c.subMu.Lock()
+	for _, sub := range c.subs {
+		c.h.memory.Add(-sub.reserved)
+	}
+	for _, b := range c.batches {
+		for _, h := range b.samples {
+			c.release(h)
+		}
+	}
+	c.link.subs.Add(-int32(len(c.subs)))
+	c.subs, c.batches = nil, nil
+	c.subMu.Unlock()
+
+	c.handleMu.Lock()
+	c.link.handles.Add(-int32(len(c.handles)))
+	c.handles = nil
+	c.handleMu.Unlock()
+}
+
+// farewell tells the clients that their subscriptions ended, with one sample
+// without data for each: "If your handle becomes invalid, one notification without
+// data will be send once as advice."
+// https://infosys.beckhoff.com/content/1033/tc3_ads_intro/115883019.html
+//
+// Unlike a value, it is not left out when the client is slow: nothing would come
+// after it. A client that does not know its handle yet gets it after the answer.
+func (c *conn) farewell() {
+	for {
+		c.subMu.Lock()
+		for client := range c.batches {
+			c.flush(client)
+		}
+		ended := map[ams.Addr][]adscodec.Sample{}
+		now := time.Now()
+		for _, sub := range c.subs {
+			if sub.started && !sub.told {
+				sub.told = true
+				ended[sub.client] = append(ended[sub.client], adscodec.Sample{Handle: sub.handle, Time: now})
+			}
+		}
+		waiting := slices.ContainsFunc(slices.Collect(maps.Values(c.subs)), func(sub *subscription) bool { return !sub.told })
+		c.subMu.Unlock()
+		for client, samples := range ended {
+			for part := range slices.Chunk(samples, batchSize/adscodec.NotificationOverhead) {
+				// It cannot fail: samples without data fit.
+				data, _ := adscodec.AppendNotification(make([]byte, ams.HeaderLen), part)
+				c.send(outFrame{b: c.notification(client, data), notification: true})
+			}
+		}
+		if !waiting {
+			return
+		}
+		select {
+		case <-c.changed:
+		case <-c.ctx.Done():
+			return
+		}
+	}
+}
+
+// notification writes the header in front of the samples in data.
+func (c *conn) notification(client ams.Addr, data []byte) []byte {
+	h := ams.Header{Target: client, Source: c.s.addr, Command: adscodec.CmdNotification, StateFlags: adscodec.FlagCommand, Length: uint32(len(data) - ams.HeaderLen)}
+	h.Append(data[:0])
+	return data
 }
 
 // sendDue takes the samples that are due at now, sends the batches that are, and
@@ -220,7 +295,7 @@ func (h held) size() int { return adscodec.NotificationOverhead + len(h.value) }
 // release gives back the memory of a sample that waits no longer.
 func (c *conn) release(h held) {
 	c.held -= h.reserved
-	c.s.memory.Add(-h.reserved)
+	c.h.memory.Add(-h.reserved)
 }
 
 // sample adds the value of sub to the batch of its client, if it has to. When
@@ -229,15 +304,15 @@ func (c *conn) release(h held) {
 func (c *conn) sample(sub *subscription, now time.Time) {
 	reserved := heldOverhead + int64(sub.reg.size)
 	alone := adscodec.NotificationOverhead+int64(sub.reg.size) >= batchSize // it never waits in a batch
-	ok := (alone || c.held+reserved <= batchMemory) && c.s.reserve(reserved)
+	ok := (alone || c.held+reserved <= batchMemory) && c.h.reserve(reserved)
 	if !ok {
 		for client := range c.batches {
 			c.flush(client)
 		}
-		ok = c.s.reserve(reserved)
+		ok = c.h.reserve(reserved)
 	}
 	if !ok {
-		c.s.stats.delayed.Add(1)
+		c.h.stats.delayed.Add(1)
 		return
 	}
 	var value []byte
@@ -247,12 +322,12 @@ func (c *conn) sample(sub *subscription, now time.Time) {
 		value = c.s.table.appendTo(make([]byte, 0, sub.reg.size), sub.reg)
 	}
 	if !sub.cyclic && sub.last != nil && bytes.Equal(value, sub.last) {
-		c.s.memory.Add(-reserved)
+		c.h.memory.Add(-reserved)
 		return
 	}
 	h := held{sub: sub, time: now, value: value, reserved: reserved}
 	b := c.batches[sub.client]
-	if b != nil && b.size+h.size() > min(batchSize, c.s.cfg.limits.FrameData) {
+	if b != nil && b.size+h.size() > min(batchSize, c.h.cfg.limits.FrameData) {
 		c.flush(sub.client)
 		b = nil
 	}
@@ -286,22 +361,20 @@ func (c *conn) flush(client ams.Addr) {
 		samples[i] = adscodec.Sample{Handle: h.sub.handle, Time: h.time, Data: h.value}
 	}
 	reserved := ams.HeaderLen + int64(b.size)
-	if c.s.reserve(reserved) {
+	if c.h.reserve(reserved) {
 		// It cannot fail: subscribe and sample have checked the size.
 		data, _ := adscodec.AppendNotification(make([]byte, ams.HeaderLen, reserved), samples)
-		h := ams.Header{Target: client, Source: c.s.addr, Command: adscodec.CmdNotification, StateFlags: adscodec.FlagCommand, Length: uint32(len(data) - ams.HeaderLen)}
-		h.Append(data[:0])
 		select {
-		case c.out <- outFrame{b: data, reserved: reserved, notification: true}:
+		case c.out <- outFrame{b: c.notification(client, data), reserved: reserved, notification: true}:
 			if c.ctx.Err() != nil {
 				c.drain()
 			}
 			return
 		default:
-			c.s.memory.Add(-reserved)
+			c.h.memory.Add(-reserved)
 		}
 	}
-	c.s.stats.delayed.Add(uint64(len(samples)))
+	c.h.stats.delayed.Add(uint64(len(samples)))
 	for _, h := range slices.Backward(b.samples) {
 		h.sub.last = h.before
 	}

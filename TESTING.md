@@ -55,7 +55,7 @@ Coverage counts every package except `e2e`, `interop`, `internal/pipe` and `inte
 
 ## Contract test matrix
 
-Rows of the lifecycle and concurrency standards of otfabric/engineering. Long-lived types: `client.Client`, `client.Subscription`, `server.Server`.
+Rows of the lifecycle and concurrency standards of otfabric/engineering. Long-lived types: `client.Client`, `client.Subscription`, `client.Session`, `client.SessionSubscription`, `server.Server`, `server.Router`.
 
 | Row | Client | Server |
 |---|---|---|
@@ -66,7 +66,7 @@ Rows of the lifecycle and concurrency standards of otfabric/engineering. Long-li
 | L5 Close during a handshake | n/a: ADS has none. Dial is cancelled in `TestDialFails` | n/a |
 | L6 Cancel a pending request | `TestCancelAndLateAnswer`, `TestCancelBetweenHandoverAndClaim`, `TestNotSentIsNeverSent` | n/a: the server sends no requests |
 | L7 Late answer | `TestCancelAndLateAnswer` | n/a |
-| L8 Answer after reconnect | n/a: no reconnection | n/a |
+| L8 Answer after reconnect | `TestSession`, `TestSessionRepeatsNothing`, and "session" in `TestInterop` for samples | n/a |
 | L9 Callback calls a method | `TestHandlers` | `TestReentrantAndRepeatedTimeouts` |
 | L10 Callback calls Close | `TestHandlers` | `TestCloseWithHandlers` |
 | L11 Slow callback | `TestDropOldestAlone`, `TestBlockedLogger` | `TestHandlers`, `TestBlockedEvents` |
@@ -74,7 +74,7 @@ Rows of the lifecycle and concurrency standards of otfabric/engineering. Long-li
 | L13 Concurrent sessions | n/a: one connection | `TestLoad` (e2e), `TestSlowClient` |
 | L14 Failure during start | `TestDialFails` | `TestNewRefused`, `TestAcceptErrors` |
 | L15 Shutdown | n/a: `Close` does not drain, `Wait` waits for application code | n/a, same |
-| L16 Close racing reconnect | n/a: no reconnection | n/a |
+| L16 Close racing reconnect | `TestSessionCloseInDial`, `TestSessionEnd` | n/a |
 | C1 Callback blocks | `TestCloseWithBlockedHandler`, `TestDropOldestAlone` | `TestHandlers` |
 | C2, C3 Callback calls the library | `TestHandlers` | `TestReentrantAndRepeatedTimeouts` |
 | C4 Callback calls Close | `TestHandlers` | `TestCloseWithHandlers` |

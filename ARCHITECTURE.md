@@ -4,8 +4,8 @@
 go-ads/
 ├── ams/                  AMS addresses and header
 ├── adscodec/             data of the ADS commands, symbols, types, notifications, values
-├── client/               one connection to a router; devices, handles, subscriptions
-├── server/               one device: symbols, handlers, notifications
+├── client/               one connection to a router; devices, handles, subscriptions; the session that reconnects
+├── server/               one device: symbols, handlers, notifications; the router for several
 ├── tmc/                  types and symbols from the .tmc file of a TwinCAT project
 ├── discovery/            UDP: finds devices, adds routes; the responder for both
 ├── internal/
@@ -29,7 +29,11 @@ One goroutine reads frames and one writes them. A request registers its invoke I
 
 Every subscription has a goroutine that calls its handler, and a queue bounded in samples and bytes. The reader never waits for a handler or the logger.
 
+A `Session` makes one `Client` after the other, and closes one before it makes the next. It has a goroutine that connects, and one for each subscription, which subscribes again. A `Client` knows nothing of it, so its handles, types and errors keep their meaning: they belong to one connection. What survives a loss is only the name of a symbol, with its type, its size and, unless the type is elementary, the revision of the program ([ADR 0008](docs/adr/0008-router-and-reconnection.md)).
+
 ## Server
+
+`Server` and `Router` have the same network side: listeners, routes, limits, handler slots, events. A `Router` finds the device of each request by its target address, after it checked the route. What a client has at a device, its handles and subscriptions, belongs to the pair of connection and device. The limits count for the connection or the whole router. A device that leaves its router ends its subscriptions with one sample without data for each, which is never left out for a slow client.
 
 Every connection has a goroutine that reads requests, one that writes answers, and one that sends notifications. Requests for symbols are answered by the reader. A request for application code runs on a goroutine of its own, with a time limit; the number of those is bounded for the whole server, and a handler that ignores its time limit keeps its place until it returns.
 

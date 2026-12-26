@@ -46,6 +46,9 @@
 // another ADS program on the same machine, can break the first one. Share a
 // Client between goroutines and devices.
 //
+// A Client ends with its connection. [DialSession] gives a [Session], which connects
+// again and brings its subscriptions back, for programs that run unattended.
+//
 // The device answers only when it has a route to the AMS NetID of the client;
 // without one, requests time out or the connection is closed.
 //

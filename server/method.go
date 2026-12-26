@@ -201,7 +201,7 @@ func (c *conn) call(h ams.Header, r adscodec.ReadWriteRequest, to *callee) bool 
 	}
 	// The request itself has its memory already.
 	memory := m.codec.Memory()
-	if !c.s.reserve(memory) {
+	if !c.h.reserve(memory) {
 		return refuse(adscodec.CodeNoMemory)
 	}
 	call := Call{Symbol: to.instance.Name, Method: to.method, Request: Request{ConnID: c.id, Remote: c.remote, Source: h.Source, Command: h.Command, Group: r.Group, Offset: r.Offset, ReadLength: c.readLength(r.ReadLength), Data: r.Data}}
@@ -213,7 +213,7 @@ func (c *conn) call(h ams.Header, r adscodec.ReadWriteRequest, to *callee) bool 
 		return code, data
 	})
 	if !taken {
-		c.s.memory.Add(-memory)
+		c.h.memory.Add(-memory)
 	}
 	return taken
 }

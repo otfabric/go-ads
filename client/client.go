@@ -33,10 +33,13 @@ const defaultAMSPort = 33000
 // is closed, and requests, handles and subscriptions end with an error; dial
 // again and set them up anew.
 type Client struct {
-	conn   transport.Conn
-	cfg    config
-	local  ams.Addr
-	remote string
+	accepted atomic.Bool // the router gave a valid answer: it has a route to this client
+	mute     sync.Once
+	silent   chan struct{} // closed when nothing was answered yet and a request waited its whole timeout
+	conn     transport.Conn
+	cfg      config
+	local    ams.Addr
+	remote   string
 
 	out  chan *call    // to the writer
 	dead chan struct{} // closed when the connection ended
@@ -93,7 +96,7 @@ type result struct {
 // It does not check that the router accepts the client: ADS has no handshake.
 // Use [Device.State] for that.
 func Dial(ctx context.Context, address string, opts ...Option) (*Client, error) {
-	cfg := config{timeout: 5 * time.Second, ioTimeout: 10 * time.Second}
+	cfg := config{timeout: defaultTimeout, ioTimeout: 10 * time.Second}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -136,7 +139,7 @@ func localFrom(a net.Addr) *ams.Addr {
 func start(conn transport.Conn, local ams.Addr, remote string, cfg config) *Client {
 	c := &Client{
 		conn: conn, cfg: cfg, local: local, remote: remote,
-		out: make(chan *call), dead: make(chan struct{}), done: make(chan struct{}),
+		out: make(chan *call), dead: make(chan struct{}), done: make(chan struct{}), silent: make(chan struct{}),
 		pending: map[uint32]*call{}, subs: map[subKey]*Subscription{},
 	}
 	c.running = 2
@@ -284,6 +287,7 @@ func raw(data []byte) payload {
 // request sends one request and waits for its answer, whose data after the
 // return code has at most maxAnswer bytes.
 func (c *Client) request(ctx context.Context, target ams.Addr, cmd uint16, data payload, maxAnswer uint32, sub *Subscription) ([]byte, error) {
+	began := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.timeout)
 	defer cancel()
 	notSent := func(err error) ([]byte, error) { return nil, fmt.Errorf("%w: %w", ErrNotSent, err) }
@@ -325,6 +329,9 @@ func (c *Client) request(ctx context.Context, target ams.Addr, cmd uint16, data 
 	case <-ctx.Done():
 	}
 	if c.forget(r) {
+		if !c.accepted.Load() && time.Since(began) >= c.cfg.timeout { // not a shorter limit of the caller
+			c.mute.Do(func() { close(c.silent) })
+		}
 		return nil, r.failed(contextError(ctx))
 	}
 	res := <-r.result // it came at the same time
@@ -562,6 +569,8 @@ func (c *Client) answer(h ams.Header) error {
 	}
 	if errors.Is(res.err, ErrInvalidAnswer) {
 		c.count(&c.stats.malformed, "malformed", res.err)
+	} else {
+		c.accepted.Store(true)
 	}
 	c.stats.answers.Add(1)
 	c.wasRead(r) // before the caller goes on

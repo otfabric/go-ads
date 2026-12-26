@@ -256,6 +256,7 @@ var differences = []struct {
 	{"ads-async", each("wstring negative grid outer inners", "first last"), `protocol-error`, "the library does not convert the type"},
 	{"ads-async", each("wstring negative grid outer inners", "write"), `protocol-error, nothing changed`, "the library does not convert the type"},
 	{"ads-async", []string{"string write"}, `protocol-error, nothing changed`, "the library writes ASCII only"},
+	{"ads-async", []string{"no device on the port"}, `\{"name":"","version":\{"major":0,"minor":0,"build":0\}\}`, "ignores the error code in the AMS header, and takes the empty answer for a success"},
 	{"ads-async", []string{"add-route-refused"}, `timeout`, "knows another layout of a refusal"},
 	{"ads-async", []string{"cyclic"}, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
 	{"ads-rs", []string{"cyclic"}, `every 1\d ms`, "sends milliseconds where the field has units of 100 ns"},
@@ -513,6 +514,8 @@ func testOperations(t *testing.T, r *report, p peer, can capabilities, d *client
 		{"info", "device-info", fmt.Sprintf(`{"name":%q,"version":{"major":%d,"minor":%d,"build":%d}}`, f.DeviceName, v.Major, v.Minor, v.Build), nil},
 		{"control", "write-control", `{}`, []string{"--ads-state", "6", "--device-state", "3"}},
 		{"state", "state", `{"adsState":6,"deviceState":3}`, nil},
+		{"second device", "device-info", `{"name":"Second","version":{"major":1,"minor":2,"build":3}}`, []string{"--target-port", fmt.Sprint(f.Port + 1)}},
+		{"no device on the port", "device-info", "ads-error 6", []string{"--target-port", fmt.Sprint(f.Port + 2)}},
 		{"read-write", "read-write", `{"data":"0080"}`, []string{"--index-group", "61444", "--index-offset", "0", "--length", "2", "--data", hex.EncodeToString([]byte("Types.int\x00"))}},
 		{"by name", "read-by-name", `{"data":"0080"}`, []string{"--symbol", "Types.int", "--length", "2"}},
 		{"by unknown name", "read-by-name", unknown, []string{"--symbol", "Types.nope", "--length", "2"}},
@@ -533,6 +536,9 @@ func testOperations(t *testing.T, r *report, p peer, can capabilities, d *client
 		{"sum notify", "sum-notify", unsupported, []string{"--items", at + ":2,1:0:2"}},
 		{"unknown", "subscribe", unknown, []string{"--symbol", "Types.nope", "--mode", "cyclic", "--cycle-ms", "50", "--max-delay-ms", "0", "--count", "1"}},
 	} {
+		if c.op == "device-info" && !slices.Contains(can.Client, c.op) {
+			t.Error("the adapter does not offer device-info: the devices of the router were not tested")
+		}
 		if !slices.Contains(can.Client, c.op) {
 			continue
 		}

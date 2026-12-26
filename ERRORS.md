@@ -28,6 +28,7 @@ The reason comes with the first two:
 | `client.ErrHandleClosed` | The symbol handle was closed |
 | `client.ErrStaleTypes` | The type table is from another device or client, or the program of the device has changed (`client.Revision`): read it again. A device without a counter of online changes does not cause it after one: see `Revision.HasOnlineChanges`. Once anything found that with a `Types`, with `Device.Revision` or when a table was read, everything that uses a table from before returns it: read them again and open the symbols again. A write returns it with `client.ErrNotSent`. The exception is a device that refused the write itself with `adscodec.CodeSymbolVersionInvalid`: then the write was sent, and the error has that code and not `client.ErrNotSent` |
 | `client.ErrProgramChanged` | The program of the device changed while `Device.Revision` read its revision: ask again. `Types` and `Types.Check` return it with `client.ErrStaleTypes` |
+| `client.ErrInvalidated` | Not an error of a request: the reason of a `Gap` when the device ended a subscription of a `Session` and the connection stayed |
 | `client.ErrNoOnlineChangeDetection` | A method was not opened, because the device does not tell about online changes; comes with `client.ErrNotSent`. See `client.AllowUndetectedOnlineChange` |
 
 `Subscription.Err` also gives:
@@ -36,6 +37,8 @@ The reason comes with the first two:
 |---|---|
 | `client.ErrOverflow` | its queue was full, with `FailOnOverflow` |
 | `client.ErrHandler` | its handler panicked or called `runtime.Goexit` |
+
+`SessionSubscription.Err` gives these, `client.ErrStaleTypes` when the symbol has another type or size, or `adscodec.CodeSymbolNotFound` when its name is gone. A lost connection does not end it. `Session.Client` fails with `client.ErrNotSent` and the reason while there is no connection.
 
 Typed reads and writes also return the errors of the [codecs](#codecs). Those found before the value is read or written come with `client.ErrNotSent`: the symbol was looked up, and its value was not touched. A write makes requests before it, to check the types and, for one of a `Device`, to open the symbol. When one of those fails, nothing was written: the error matches `client.ErrNotSent` and the cause, such as `client.ErrTimeout` or an `adscodec.ReturnCode`, but never `client.ErrOutcomeUnknown`. Its text says which step failed. So for a write, look at `ErrNotSent` before the return code.
 
@@ -71,6 +74,7 @@ A route handler answers with the `adscodec.ReturnCode` that its error wraps, and
 | Error | Returned when |
 |---|---|
 | `server.ErrClosed` | `Serve` or `ListenAndServe` ended because of `Close`, or was called after it |
+| `server.ErrDevice` | `Router.Add` cannot take the device, or `Router.Remove` does not have it |
 | `server.ErrSymbol` | A symbol cannot be added, does not exist, or has another size |
 | `server.ErrType` | A type cannot be added; none of the call was |
 

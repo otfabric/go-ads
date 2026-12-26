@@ -28,7 +28,7 @@ var errSumItems = errors.New("ads: too many items")
 // sumItems decodes a sum command. It returns the command each item stands for,
 // and the length of the longest answer.
 func (c *conn) sumItems(r adscodec.ReadWriteRequest) (cmd uint16, items []sumItem, length uint64, err error) {
-	if uint64(r.Offset) > uint64(c.s.cfg.limits.SumItems) {
+	if uint64(r.Offset) > uint64(c.h.cfg.limits.SumItems) {
 		return 0, nil, 0, errSumItems
 	}
 	add := func(i adscodec.ReadWriteRequest) {
@@ -95,15 +95,15 @@ func (c *conn) sumRequest(h ams.Header, r adscodec.ReadWriteRequest) bool {
 	cmd, items, length, err := c.sumItems(r)
 	if err != nil {
 		if errors.Is(err, adscodec.ErrMalformed) {
-			c.s.stats.malformed.Add(1)
+			c.h.stats.malformed.Add(1)
 		}
 		return refuse(adscodec.CodeInvalidSize)
 	}
-	if length > uint64(r.ReadLength) || length+8 > uint64(c.s.cfg.limits.FrameData) {
+	if length > uint64(r.ReadLength) || length+8 > uint64(c.h.cfg.limits.FrameData) {
 		return refuse(adscodec.CodeInvalidSize)
 	}
 	reserved := int64(length)
-	if !c.s.reserve(reserved) {
+	if !c.h.reserve(reserved) {
 		return refuse(adscodec.CodeNoMemory)
 	}
 	external := false
@@ -121,7 +121,7 @@ func (c *conn) sumRequest(h ams.Header, r adscodec.ReadWriteRequest) bool {
 		_, data := c.sum(c.ctx, r.Group, item, items, int(length))
 		c.counted(h, data, r.ReadLength)
 	}
-	c.s.memory.Add(-reserved)
+	c.h.memory.Add(-reserved)
 	return false
 }
 

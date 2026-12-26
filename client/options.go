@@ -59,6 +59,8 @@ const (
 	DotNetNotificationLength Compatibility = 1 << iota
 )
 
+const defaultTimeout = 5 * time.Second
+
 type config struct {
 	local      *ams.Addr
 	timeout    time.Duration

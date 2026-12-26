@@ -33,6 +33,9 @@ var (
 	// ErrOverflow reports a subscription that ended because its queue was
 	// full; see [FailOnOverflow].
 	ErrOverflow = errors.New("ads: notification queue overflow")
+	// ErrInvalidated reports that the device ended a subscription while the
+	// connection stayed. It is the reason of a [Gap].
+	ErrInvalidated = errors.New("ads: the device ended the subscription")
 	// ErrHandler reports a subscription that ended because its handler
 	// panicked or called runtime.Goexit.
 	ErrHandler = errors.New("ads: notification handler failed")
