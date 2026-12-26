@@ -19,11 +19,13 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `Device.ElementaryTypes` | `Types` with the elementary types and strings only, without reading the table of the device |
 | `Device.Revision`, `Types.Revision`, `Revision` | What tells one state of a PLC program from another: symbol version, count of online changes, compile time, and which of them the device has. A series of observations, not a snapshot |
 | `Types.List`, `Types.Lookup`, `Types.SizeOf`, `Types.EnumName`, `Types.Decode`, `Types.Encode` | Read it and convert with it, as with an `adscodec.Types` |
+| `Types.Method` | The description of a method, if it can be called. Sends nothing |
 | `Types.Check` | Whether the revision has changed since. Once anything found a change, the table is stale for all that use it |
 | `Device.OpenTyped`, `TypedHandle` | Repeated access to a symbol with its types. The symbol, the types and their revision belong together. `Read` and `Write` check the revision each time; `Check`, `Symbol`, `Types`, `Revision`, `Close`; `Raw` is the `Handle` below |
 | `Device.OpenMethod`, `MethodHandle` | **Experimental.** Calls of a method of a function block. `Call` takes the inputs by name, checks the revision before and after, and sends the call once; `Method`, `Check`, `Types`, `Revision`, `Close` |
 | `Device.CallMethod`, `MethodResult` | The same for one call; the return value and the outputs by name |
 | `AllowUndetectedOnlineChange`, `MethodOption` | Permits calls on a device without a counter of online changes |
+| `WithInputCheck` | A check of the application on the encoded inputs of each call, before it is sent. It gets the bytes that go out |
 | `Device.ReadTyped`, `Device.WriteTyped` | The same for one access |
 | `Device.Open`, `Handle` | Repeated access to the bytes of a symbol, without conversion and without checks |
 | `Device.SumOpen`, `OpenResult`, `Device.SumClose` | Open and close several symbols with sum commands |
@@ -37,6 +39,21 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 | `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrClosed`, `ErrConnectionLost`, `ErrLimit`, `ErrInvalidAnswer`, `ErrOverflow`, `ErrHandler`, `ErrNoHandle`, `ErrHandleClosed`, `ErrStaleTypes`, `ErrProgramChanged`, `ErrNoOnlineChangeDetection`, `ErrMethodResultUnavailable` | See [ERRORS.md](ERRORS.md) |
 
 A client does not reconnect and never repeats a request. `Close` and `Unsubscribe` do not wait for a notification handler; `Done` and `Wait` do.
+
+## Package `transaction`
+
+**Experimental**, with version 0 of a contract that no TwinCAT device was tried with ([ADR 0007](docs/adr/0007-plc-side-transactions.md)). The device needs a function block that follows it.
+
+| Identifier | Purpose |
+|---|---|
+| `Open`, `Block`, `Schema` | A function block instance that takes transactions. `Open` checks the contract, the schema of the values, and that the device tells about online changes |
+| `Block.Prepare`, `Receipt` | Makes a transaction for values and changes nothing. The receipt identifies it: store it as JSON before you submit. Its checksum finds accidental damage, and not a change made on purpose. `Device`, `Instance`, `String` |
+| `Block.Submit` | Sends the values once, after it compared their bytes with the digest of the receipt, and waits until the program has decided or the context ends |
+| `Status`, `Cancel` | Ask about a transaction, or make sure that it is not applied from now on. They need a connection and a receipt, also in another process and after an online change |
+| `Result`, `Outcome`, `Reason` | What is known: `Applied`, `Rejected` with `ReasonRevision`, `ReasonValues` or `ReasonRestart`, `Cancelled`, `Pending`, `NotSent`, `Unknown`; `Outcome.Final` |
+| `ErrPending`, `ErrIncompatible`, `ErrNoTransactions`, `ErrValuesChanged`, `ErrReceipt`, `ErrClosing`, `ErrFull`, `ErrGenerationEnded`, `ErrNoRecord`, `ErrOtherTransaction` | See [ERRORS.md](ERRORS.md#transactions) |
+
+Without an error the outcome is final. It can be `Rejected`, so look at it. A transaction is never submitted twice by the package, and there is no fallback to an ordinary write.
 
 ## Package `server`
 

@@ -53,6 +53,35 @@ After the last two, look at the state of the machine before you call again. `Dev
 
 `Device.OpenMethod` calls nothing. It also returns `adscodec.ErrNoMethod`, `adscodec.ErrUnsupportedType` for a method that cannot be called safely, and `adscodec.ErrMalformed` for a name with `#` or two methods with the same name. All come with `client.ErrNotSent`.
 
+## Transactions
+
+An error of `transaction.Block.Submit`, `transaction.Status` or `transaction.Cancel` says what is known about the transaction, and not about one request. It matches exactly one of these:
+
+| Error | What is known |
+|---|---|
+| `client.ErrNotSent` | Nothing was submitted with this receipt since `Prepare` made it. Another process that has a copy can have done so |
+| `transaction.ErrPending` | The program has it and can still apply it |
+| `client.ErrOutcomeUnknown` | Nothing. Ask with `Status`, or call `Cancel` for a final outcome |
+
+It also matches the cause. None of these is an outcome:
+
+| Error | Returned when |
+|---|---|
+| `transaction.ErrFull` | The program has no room for another record |
+| `transaction.ErrClosing` | The program accepts no new transactions until it begins a new generation |
+| `transaction.ErrGenerationEnded` | The program no longer has the memory that the receipt belongs to. The transaction can have been applied, and when the records are gone nobody can tell |
+| `transaction.ErrNoTransactions` | The program accepts none now, because it cannot show that its memory is new |
+| `transaction.ErrNoRecord` | The program does not know the transaction. A `Submit` can still be on its way |
+| `transaction.ErrOtherTransaction` | The identifier belongs to a transaction with another revision, digest, schema or version |
+| `transaction.ErrIncompatible` | The device does not have the contract, or has another version or schema |
+| an error of the client | No valid answer came: `client.ErrTimeout`, `client.ErrConnectionLost`, `client.ErrInvalidAnswer`, `client.ErrStaleTypes`, an `adscodec.ReturnCode` |
+
+A transaction that the program rejected is no error: look at `Result.Outcome`.
+
+`Submit` sends nothing when the receipt is empty or for another function block (`transaction.ErrReceipt`), or when the bytes of the values do not have the digest of the receipt (`transaction.ErrValuesChanged`). When that receipt was settled before, a `Submit` that ends before the values were compared still returns its error, next to the final outcome: these can be other values. That error matches none of the three above. To read a stored receipt that was changed or is not complete also gives `transaction.ErrReceipt`.
+
+`transaction.Open` and `Block.Prepare` change nothing. Their errors match `client.ErrNotSent` and the cause.
+
 ## Discovery
 
 The errors of package `discovery` have the same meaning as those of the client with the same name: `ErrNotSent`, `ErrOutcomeUnknown`, `ErrTimeout`, `ErrInvalidAnswer`, `ErrLimit`. They are values of their own.

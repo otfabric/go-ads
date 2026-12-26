@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/otfabric/go-ads/adscodec"
 )
@@ -21,6 +22,7 @@ import (
 type MethodHandle struct {
 	t     *TypedHandle // on "instance#method"
 	codec *adscodec.MethodCodec
+	check func(inputs []byte) error // or nil
 }
 
 // MethodResult is what a method returned.
@@ -32,7 +34,10 @@ type MethodResult struct {
 // MethodOption changes how a method is opened.
 type MethodOption func(*methodConfig)
 
-type methodConfig struct{ undetected bool }
+type methodConfig struct {
+	undetected bool
+	check      func(inputs []byte) error
+}
 
 // AllowUndetectedOnlineChange lets a method be opened on a device without
 // [Revision.HasOnlineChanges]. After an online change that nothing reports, a
@@ -40,6 +45,17 @@ type methodConfig struct{ undetected bool }
 // success.
 func AllowUndetectedOnlineChange() MethodOption {
 	return func(c *methodConfig) { c.undetected = true }
+}
+
+// WithInputCheck runs check for each call on the encoded inputs, before the call
+// is sent. They are the very bytes that go out: a value that the caller changes
+// meanwhile can no longer change them. When check returns an error, nothing is
+// sent, and the call fails with [ErrNotSent] and that error. It comes on top of
+// the checks of [MethodHandle.Call] and replaces none.
+//
+// check gets a copy. It must not use the handle.
+func WithInputCheck(check func(inputs []byte) error) MethodOption {
+	return func(c *methodConfig) { c.check = check }
 }
 
 // OpenMethod opens a method of a function block instance, such as "Main.pump"
@@ -94,19 +110,15 @@ func (d *Device) openMethod(ctx context.Context, types *Types, instance, method 
 	if err := types.describes(symbol); err != nil {
 		return nil, err
 	}
-	m, err := types.table.Method(symbol.Type, method)
+	codec, err := types.method(symbol.Type, method)
 	if err != nil {
 		return nil, fmt.Errorf("method %s: %w: %w", name, ErrNotSent, err)
 	}
-	codec, err := types.table.MethodCodec(m)
-	if err != nil {
-		return nil, fmt.Errorf("method %s: %w: %w", name, ErrNotSent, limit(err))
-	}
-	h, err := d.getHandle(ctx, instance+"#"+m.Name) // checked above
+	h, err := d.getHandle(ctx, instance+"#"+codec.Method().Name) // checked above
 	if err != nil {
 		return nil, types.seen(err)
 	}
-	return &MethodHandle{&TypedHandle{h: h, types: types}, codec}, nil
+	return &MethodHandle{&TypedHandle{h: h, types: types}, codec, cfg.check}, nil
 }
 
 func (m *MethodHandle) name() string { return m.t.h.symbol.Name }
@@ -168,6 +180,11 @@ func (m *MethodHandle) Call(ctx context.Context, inputs map[string]any) (MethodR
 	b, err := m.codec.EncodeInputs(inputs)
 	if err != nil {
 		return MethodResult{}, fmt.Errorf("call %s: %w: %w", m.name(), ErrNotSent, limit(err))
+	}
+	if m.check != nil {
+		if err := m.check(slices.Clone(b)); err != nil {
+			return MethodResult{}, fmt.Errorf("call %s: %w: %w", m.name(), ErrNotSent, err)
+		}
 	}
 	if err := m.Check(ctx); err != nil {
 		return MethodResult{}, &notDone{"call " + m.name(), "check the types", err}

@@ -1,6 +1,6 @@
 # ADR 0007: Transactions that the PLC program applies
 
-- Status: Accepted (maintainer, 2026-12-26), with the amendments of two reviews, and two corrections after the review of the model. Experimental: contract version 0, not validated with TwinCAT
+- Status: Accepted (maintainer, 2026-12-26), with the amendments of two reviews, two corrections after the review of the model, and the API of the client after its review. Experimental: contract version 0, not validated with TwinCAT
 - Date: 2026-12-26
 
 ## Context
@@ -82,7 +82,7 @@ So this record is about a contract between a client and code in the PLC program.
    | Revision of the program that the values were converted with | `Status` returns it, so that a mix-up shows |
    | Digest of the encoded values | That the values of `Submit` are those of `Prepare`. `Status` returns it too |
 
-   The library gives the receipt before it sends anything, in a form to store, and takes it back after a restart of the client. `Submit` compares the digest of the values it is given with that in the receipt, and sends nothing when they differ. A record whose complete identity is not that of the receipt is not taken as an answer about this transaction: the outcome is unknown.
+   The library gives the receipt before it submits anything, in a form to store, and takes it back after a restart of the client. The checksum of that form finds accidental damage, not a change made on purpose. `Submit` converts the values once, compares the digest of these bytes with that in the receipt, and sends the same bytes, or nothing when they differ. A record whose complete identity is not that of the receipt is not taken as an answer about this transaction: the outcome is unknown.
 
    `Status` and `Cancel` need no more than a receipt. They read the methods of the program as it is now, and send the original identity: the revision in it is not compared with that of the program, because asking about an old transaction has to work after an online change. When the device no longer has a version of the contract that can answer, the outcome stays unknown.
 
@@ -172,15 +172,15 @@ So this record is about a contract between a client and code in the PLC program.
 
 ### Client, server and evidence
 
-18. The client is a package `transaction` in this module, on the public API of `client`. It has no wire format of its own. A sketch, to show the outcomes:
+18. The client is a package `transaction` in this module, on the public API of `client`. It has no wire format of its own. `Open` takes the schema that the caller was written for (decision 5), and checks the whole contract, so that no receipt is made for a program that cannot take it:
 
     ```go
-    tx, err := transaction.Open(ctx, device, types, "Main.recipe")
-    receipt, err := tx.Prepare(values)       // sends nothing; store the receipt before you go on
-    r, err := tx.Submit(ctx, receipt, values) // waits for a final state, or until ctx ends
+    block, err := transaction.Open(ctx, device, types, "Main.recipe", schema)
+    receipt, err := block.Prepare(ctx, values)        // asks for the generation, changes nothing; store the receipt as JSON
+    r, err := block.Submit(ctx, receipt, values)      // waits for a final state, or until ctx ends
 
     // later, also from another process and after an online change:
-    r, err = transaction.Cancel(ctx, device, receipt) // the final state, or ErrUnknown
+    r, err = transaction.Cancel(ctx, client, receipt) // the receipt has the address of the device
     ```
 
 19. **Development and validation are separate steps.**

@@ -5,6 +5,8 @@ package transaction
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -442,4 +444,39 @@ func TestConcurrent(t *testing.T) {
 	wg.Wait()
 	close(stop)
 	<-task
+}
+
+// An answer has to fit the question, or it is none.
+func TestAnswers(t *testing.T) {
+	id := prepare(t, newProgram(t, nil), 1).Identity()
+	digest, generation, identifier := id, id, id
+	digest.Digest[0]++
+	generation.Generation[0]++
+	identifier.ID[0]++
+	all := []Request{RequestSubmit, RequestStatus, RequestCancel}
+	for _, c := range []struct {
+		name string
+		r    Reply
+		to   []Request
+	}{
+		{"record", Reply{AnswerRecord, Record{Identity: id, State: StateApplied}}, all},
+		{"pending", Reply{AnswerRecord, Record{Identity: id, State: StatePending}}, all[:2]},
+		{"pending, cancel requested", Reply{AnswerRecord, Record{Identity: id, State: StatePending, CancelRequested: true}}, all},
+		{"another record", Reply{AnswerRecord, Record{Identity: digest, State: StateApplied}}, nil},
+		{"other", Reply{RefusedOther, Record{Identity: digest, State: StateApplied}}, all},
+		{"other that is the same", Reply{RefusedOther, Record{Identity: id, State: StateApplied}}, nil},
+		{"other generation", Reply{RefusedOther, Record{Identity: generation, State: StateApplied}}, nil},
+		{"other identifier", Reply{RefusedOther, Record{Identity: identifier, State: StateApplied}}, nil},
+		{"no record", Reply{Answer: AnswerNoRecord}, all[1:2]},
+		{"generation", Reply{Answer: RefusedGeneration}, all},
+		{"no generation", Reply{Answer: RefusedNoGeneration}, all},
+		{"version", Reply{Answer: RefusedVersion}, []Request{RequestSubmit, RequestCancel}},
+		{"schema", Reply{Answer: RefusedSchema}, []Request{RequestSubmit, RequestCancel}},
+		{"closing", Reply{Answer: RefusedClosing}, all[:1]},
+		{"full", Reply{Answer: RefusedFull}, []Request{RequestSubmit, RequestCancel}},
+	} {
+		for _, q := range all {
+			want(t, fmt.Sprintf("%s to request %d", c.name, q), c.r.Answers(q, id), slices.Contains(c.to, q))
+		}
+	}
 }

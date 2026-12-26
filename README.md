@@ -13,6 +13,7 @@ A Go implementation of ADS (Automation Device Specification) and AMS, the protoc
 **Status: v0, the API may change.** The client and the server work over TCP. They are tested against five other implementations, Beckhoff's own among them, but not against a TwinCAT runtime or a real device: see [INTEROPERABILITY.md](INTEROPERABILITY.md). [LIMITATIONS.md](LIMITATIONS.md) lists what is missing.
 
 - `client`: device information and state, reads and writes by address or symbol name, several of them in one command, symbol table, structures and arrays, notifications, the route table, and calls of PLC methods (experimental)
+- `transaction` (experimental, never tried on a TwinCAT device): a set of values that the PLC program applies as a whole or not at all, and what became of it. The program needs a function block for that, which is not published yet
 - `discovery`: finds devices over UDP and adds routes to them
 - `server`: a device with symbols, handlers for index groups and methods, notifications, and an allow list of clients
 - `tmc`: reads the types and symbols of a TwinCAT project from its `.tmc` file

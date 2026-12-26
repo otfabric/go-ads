@@ -409,7 +409,8 @@ func (w *world) arrive(m *message) {
 		return
 	}
 	w.seen[m.kind+": "+r.Answer.String()]++
-	if !r.Valid() {
+	q := map[string]Request{"submit": RequestSubmit, "status": RequestStatus, "cancel": RequestCancel}[m.kind]
+	if !r.Valid() || !r.Answers(q, m.tx.id) {
 		w.failf("%s got a reply that a client refuses: %+v", m.kind, r)
 	}
 	w.checkReceipt(m, r)

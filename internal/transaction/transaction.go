@@ -167,3 +167,31 @@ func (d Description) Valid() bool {
 	}
 	return d.FreeForSubmit > 0 || d.FreeForCancel < d.Records
 }
+
+// Request is a method that is about one transaction.
+type Request uint8
+
+const (
+	RequestSubmit Request = iota + 1
+	RequestStatus
+	RequestCancel
+)
+
+// Answers tells whether a program that follows the contract can answer the
+// request with r. Without that, a client would believe a record that has
+// nothing to do with its question.
+func (r Reply) Answers(q Request, id Identity) bool {
+	switch r.Answer {
+	case AnswerRecord:
+		return r.Record.Identity == id && (q != RequestCancel || r.Record.State != StatePending || r.Record.CancelRequested)
+	case RefusedOther:
+		return r.Record.Identity != id && r.Record.Generation == id.Generation && r.Record.ID == id.ID
+	case RefusedGeneration, RefusedNoGeneration:
+		return true
+	case AnswerNoRecord:
+		return q == RequestStatus
+	case RefusedClosing:
+		return q == RequestSubmit
+	}
+	return q != RequestStatus
+}

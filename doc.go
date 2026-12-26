@@ -4,6 +4,7 @@
 // protocol that Beckhoff TwinCAT devices speak. It has no code of its own:
 //
 //   - package client talks to devices
+//   - package transaction hands values to a PLC program that applies all or none
 //   - package server is a device
 //   - package discovery finds devices and adds routes to them, over UDP
 //   - package adscodec has the data of the ADS commands
