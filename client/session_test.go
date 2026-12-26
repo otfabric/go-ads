@@ -776,3 +776,29 @@ func TestSessionRefuses(t *testing.T) {
 		t.Error(err, calls)
 	}
 }
+
+// Close ends a wait for a connection, also between two attempts to make one.
+func TestSessionWaitClientClose(t *testing.T) {
+	session(t, counter, func(t *testing.T, p *plant, s *client.Session) {
+		p.cut(errors.New("no route"))
+		time.Sleep(10 * time.Second)
+		waited := make(chan error, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+			defer cancel()
+			_, err := s.WaitClient(ctx)
+			waited <- err
+		}()
+		synctest.Wait()
+		_ = s.Close()
+		synctest.Wait()
+		select {
+		case err := <-waited:
+			if !errors.Is(err, client.ErrClosed) || !errors.Is(err, client.ErrNotSent) {
+				t.Error(err)
+			}
+		default:
+			t.Error("Close did not end the wait")
+		}
+	})
+}

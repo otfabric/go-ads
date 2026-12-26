@@ -121,6 +121,7 @@ func DialSession(ctx context.Context, address string, r Reconnect, opts ...Optio
 func (s *Session) run(c *Client) {
 	defer s.goroutineEnded()
 	defer close(s.ended)
+	defer s.set(nil, ErrClosed) // for who waits for a client
 	b := backoff{Reconnect: s.wait}
 	for {
 		s.watch(c)

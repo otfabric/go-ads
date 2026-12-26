@@ -2,6 +2,23 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.11.1
+
+**Status:** draft
+**Previous release:** v0.11.0
+
+No TwinCAT device was tested.
+
+### Fixed
+
+- `Session.WaitClient` returns `ErrClosed` when `Close` comes while there is no connection, as documented. It waited until its context ended.
+
+### Documentation
+
+- The [roadmap](docs/ROADMAP.md#evidence) no longer makes a test with a TwinCAT device a condition for v1.0.0. TwinCAT devices stay an unverified environment, and method calls, transactions and Secure ADS stay experimental.
+
+---
+
 ## v0.11.0
 
 **Date:** 2026-12-26

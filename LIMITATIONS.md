@@ -76,7 +76,7 @@
 
 - `tmc` was tested with files of public projects, three of them in this repository. No type table of a device was at hand for the same build, so whether a device gives every type the same name and layout was not tested.
 
-- No test ran against a TwinCAT runtime or a Beckhoff device. So `client.Session` was not tested with a PLC that stops, starts or gets a download. What happens to handles and types in an online change was not tested either, nor whether a device lets every client read the counter of online changes.
+- No test ran against a TwinCAT runtime or a Beckhoff device, and [none is planned](docs/ROADMAP.md#evidence). So `client.Session` was not tested with a PLC that stops, starts or gets a download. What happens to handles and types in an online change was not tested either, nor whether a device lets every client read the counter of online changes.
 - Types were tested with those of the ads-interop fixtures, and with a table that another project recorded from TwinCAT 3.1.4026. Unions, bit members and subranges were not read from another implementation.
 - The route table over ADS (`Routes`, `AddRoute`, `RemoveRoute` of `client.Device`) was tested only against handlers written here. Its layout comes from two open-source implementations.
 - Adding a route over UDP was tested against a server that checks the user but keeps no route. That shows that the messages are right, not that a TwinCAT device installs the route.
