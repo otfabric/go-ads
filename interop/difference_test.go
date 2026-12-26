@@ -29,6 +29,7 @@ func sameAnswers(b *recipeBench, seed uint64, saw func(request string, a model.A
 	revision := model.Revision{OnlineChanges: 3, Timestamp: 1766707200} // of the fixture
 	generationOff := false
 	active := make([]byte, 32)
+	submits, applied := uint64(0), uint64(0) // counted here, and by the program in Main.log
 	p, err := model.NewProgram(model.Config{Schema: model.Schema(recipeSchema), Revision: revision, Size: 32, Records: 8, Reserved: 2, Previous: 1,
 		NewGeneration: func() (g model.Generation, ok bool) {
 			_, _ = rand.Read(g[:])
@@ -38,7 +39,7 @@ func sameAnswers(b *recipeBench, seed uint64, saw func(request string, a model.A
 			speed := int32(binary.LittleEndian.Uint32(v[4:])) // #nosec G115 -- a DINT
 			return speed >= 0 && speed <= 1000
 		},
-		Assign: func(v []byte) bool { copy(active, v); return true }})
+		Assign: func(v []byte) bool { copy(active, v); applied++; return true }})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -109,9 +110,17 @@ func sameAnswers(b *recipeBench, seed uint64, saw func(request string, a model.A
 		r.Record.Generation = model.Generation{}
 		return fmt.Sprintf("answer %d, %+v, generation %d", r.Answer, r.Record, n)
 	}
+	// Every request that was made, also with a changed identity, once.
+	var asked []request
+	same := func(r request) func(request) bool {
+		return func(o request) bool { return o.Identity == r.Identity && o.generation == r.generation }
+	}
 	var log []string
 	compare := func(what string, r request) {
 		b.Helper()
+		if !slices.ContainsFunc(asked, same(r)) {
+			asked = append(asked, r)
+		}
 		inputs := map[string]any{contract.Identity: contract.FromIdentity(on(1, r))}
 		var mine model.Reply
 		switch what {
@@ -121,6 +130,7 @@ func sameAnswers(b *recipeBench, seed uint64, saw func(request string, a model.A
 				b.Fatal(err)
 			}
 			inputs[contract.Values] = r.values
+			submits++
 			mine, err = p.Submit(on(0, r), encoded)
 			if err != nil {
 				b.Fatal(err)
@@ -156,7 +166,7 @@ func sameAnswers(b *recipeBench, seed uint64, saw func(request string, a model.A
 			if err != nil {
 				b.Fatal(err)
 			}
-			for _, r := range pool {
+			for _, r := range asked {
 				id := on(1, r)
 				reply, err := contract.ToReply(call(contract.Status, map[string]any{contract.Identity: contract.FromIdentity(id)}))
 				if err != nil {
@@ -243,6 +253,10 @@ func sameAnswers(b *recipeBench, seed uint64, saw func(request string, a model.A
 		if d[0] != d[1] {
 			b.Fatalf("seed %d: the model describes %+v, the program %+v, after:\n%s", seed, d[0], d[1], strings.Join(log, "\n"))
 		}
+		// The same values twice would not show in the variables.
+		if l := b.read("Main.log").(map[string]any); l["submits"] != submits || l["applied"] != applied {
+			b.Fatalf("seed %d: %d submitted and %d applied, the program counts %v and %v, after:\n%s", seed, submits, applied, l["submits"], l["applied"], strings.Join(log, "\n"))
+		}
 		got, err := b.types.Encode("ST_Recipe", b.read("Main.active"))
 		if err != nil {
 			b.Fatal(err)
@@ -251,7 +265,7 @@ func sameAnswers(b *recipeBench, seed uint64, saw func(request string, a model.A
 			b.Fatalf("seed %d: the variables are % x and % x, after:\n%s", seed, active, got, strings.Join(log, "\n"))
 		}
 	}
-	for _, r := range pool { // what is remembered in the end
+	for _, r := range slices.Clone(asked) { // what is remembered in the end
 		compare(contract.Status, r)
 	}
 }

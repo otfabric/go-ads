@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -387,9 +389,19 @@ func testTransactions(t *testing.T, net string) {
 				})
 			}
 		})
-		for request, n := range map[string]int{contract.Submit: 8, contract.Status: 5, contract.Cancel: 7} { // all that ADR 0007 has
-			if len(seen[request]) != n {
-				t.Errorf("%s got %v, which are not %d kinds of answers", request, seen[request], n)
+		// All that decision 11 of ADR 0007 has for each request, and no other.
+		all := []model.Answer{model.AnswerRecord, model.RefusedOther, model.RefusedGeneration, model.RefusedNoGeneration}
+		for request, more := range map[string][]model.Answer{
+			contract.Submit: {model.RefusedVersion, model.RefusedSchema, model.RefusedClosing, model.RefusedFull},
+			contract.Status: {model.AnswerNoRecord},
+			contract.Cancel: {model.RefusedVersion, model.RefusedSchema, model.RefusedFull},
+		} {
+			want := map[model.Answer]bool{}
+			for _, a := range slices.Concat(all, more) {
+				want[a] = true
+			}
+			if !maps.Equal(seen[request], want) {
+				t.Errorf("%s got the answers %v, want %v", request, seen[request], want)
 			}
 		}
 	})
