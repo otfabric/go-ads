@@ -482,9 +482,15 @@ func TestNewRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"name":     func(_ *server.Server, c *reference.Config) { c.Name = "Main.active" },
-		"values":   func(_ *server.Server, c *reference.Config) { c.Values = "ST_None" },
-		"no input": func(_ *server.Server, c *reference.Config) { c.Values = "ARRAY [0..1] OF DINT" }, // for a method
+		"name":   func(_ *server.Server, c *reference.Config) { c.Name = "Main.active" },
+		"values": func(_ *server.Server, c *reference.Config) { c.Values = "ST_None" },
+		"address": func(s *server.Server, c *reference.Config) { // no method takes one
+			c.Values = "ST_Address"
+			if err := s.AddTypes(adscodec.DataType{Name: "ST_Address", DataType: 65, Size: 8, Members: []adscodec.DataType{
+				{Name: "p", Type: "POINTER TO DINT", DataType: 65, Size: 8}}}); err != nil {
+				t.Fatal(err)
+			}
+		},
 	} {
 		s, cfg := newServer(t), config
 		change(s, &cfg)
