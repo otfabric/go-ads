@@ -36,7 +36,9 @@ func TestTimes(t *testing.T) {
 		{[]string{"DT", "DATE_AND_TIME"}, math.MaxUint32, date(2106, 2, 7, 6, 28, 15, 0)},
 		{[]string{"LDATE"}, 1798243200e9, date(2026, 12, 26, 0, 0, 0, 0)},
 		{[]string{"LDT", "LDATE_AND_TIME"}, 1798243200000000001, date(2026, 12, 26, 0, 0, 0, 1)},
-		{[]string{"LDT"}, math.MaxUint64, date(2554, 7, 21, 23, 34, 33, 709551615)},
+		{[]string{"LDT"}, math.MaxInt64, date(2262, 4, 11, 23, 47, 16, 854775807)},
+		{[]string{"LDT", "LDATE"}, math.MaxInt64 + 1, uint64(math.MaxInt64 + 1)}, // 2262 or 1677
+		{[]string{"LDT"}, math.MaxUint64, uint64(math.MaxUint64)},
 	} {
 		for _, typ := range c.types {
 			b, err := EncodeValue(typ, c.n)
@@ -61,7 +63,7 @@ func TestTimes(t *testing.T) {
 		"DATE":  {date(2026, 12, 26, 1, 0, 0, 0), date(2026, 12, 26, 0, 0, 0, 1), time.Hour, date(2107, 1, 1, 0, 0, 0, 0)},
 		"DT":    {date(2026, 12, 26, 1, 0, 0, 1000), date(1969, 12, 31, 23, 59, 59, 0)},
 		"LDATE": {date(2026, 12, 26, 1, 0, 0, 0)},
-		"LDT":   {date(2554, 7, 21, 23, 34, 33, 709551616), date(2554, 7, 21, 23, 34, 34, 0), date(9999, 1, 1, 0, 0, 0, 0), date(1969, 12, 31, 0, 0, 0, 0)},
+		"LDT":   {date(2262, 4, 11, 23, 47, 16, 854775808), date(2554, 7, 21, 23, 34, 34, 0), date(9999, 1, 1, 0, 0, 0, 0), date(1969, 12, 31, 0, 0, 0, 0)},
 		"DINT":  {time.Second},
 		"UDINT": {time.Second, date(2026, 1, 1, 0, 0, 0, 0)},
 	} {

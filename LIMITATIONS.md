@@ -45,7 +45,7 @@
 - The server refuses a subscription whose sample does not fit one frame: `server.Limits.FrameData` less 28 bytes.
 - `SumRead` does not say how many bytes the device had for an item. A value shorter than asked for is filled up, so ask for the size of the symbol, or use `SumReadEx` or `SumReadEx2`. No independent server has 0xF084.
 - `SumReadAll` sends several commands for a long list, so its values are not all from one moment. There is no such function for writes: a part of them could succeed.
-- A date or a time has no time zone on the wire: a `time.Time` here is in UTC and shows the clock of the device. What is no such value is given as its number, a `uint64`: an `LTIME` of more than 292 years, a time of day of 24 hours or more, and a `DATE` that is not at midnight.
+- A date or a time has no time zone on the wire: a `time.Time` here is in UTC and shows the clock of the device. What is no such value is given as its number, a `uint64`: an `LTIME` of more than 292 years, a time of day of 24 hours or more, a `DATE` that is not at midnight, and an `LDATE` or `LDT` with the highest bit set. Beckhoff has two ranges for these, 1677 to 2262 and 1970 to 2554, so such a number can be a date before 1970 or after 2262; a write of such a date is refused.
 - A sum write is not atomic: an item that fails does not undo the others.
 - `SumWrite` with the index groups and offsets of symbols can write to other symbols after an online change. `SumWriteHandles` uses handles, which the device can refuse then. Neither protects a structure whose layout changed.
 - `SumOpen`, `SumReadHandles`, `SumWriteHandles` and `SumClose` do not fall back to single requests on a device without sum commands.

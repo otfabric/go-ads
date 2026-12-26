@@ -8,8 +8,10 @@ import (
 	"time"
 )
 
-// The dates and times of TwinCAT are unsigned numbers of a unit. A date counts from
-// 1970, and has no time zone: it is what the clock of the device shows.
+// The dates and times of TwinCAT are numbers of a unit. A date counts from 1970, and
+// has no time zone: it is what the clock of the device shows. Beckhoff has two ranges
+// for LDATE and LDT, 1677 to 2262 on one page and 1970 to 2554 on another, so a number
+// with the highest bit is not taken for a date.
 
 // decodeTime converts the number of a date or a time. A number stays one when it
 // does not fit a time.Duration, or is no date or no time of day.
@@ -20,7 +22,7 @@ func (t valueType) decodeTime(n uint64) any {
 		}
 		return time.Duration(n) * t.unit
 	}
-	if t.day && n%uint64(24*time.Hour/t.unit) != 0 {
+	if n > math.MaxInt64 || t.day && n%uint64(24*time.Hour/t.unit) != 0 {
 		return n
 	}
 	second := uint64(time.Second / t.unit)
@@ -51,7 +53,7 @@ func (t valueType) timeNumber(v any) (uint64, bool) {
 		}
 		high, low := bits.Mul64(uint64(seconds), uint64(time.Second/t.unit))
 		n, carry := bits.Add64(low, uint64(v.Nanosecond())/uint64(t.unit), 0)
-		return n, high|carry == 0
+		return n, high|carry == 0 && n <= math.MaxInt64
 	}
 	return 0, false
 }

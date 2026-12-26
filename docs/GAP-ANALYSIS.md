@@ -116,7 +116,7 @@ Proposed as the condition for v1.0.0. The order is by the damage a wrong assumpt
 | D3 | What happens to subscriptions when a connection ends | G1 |
 | D4 | Layout of method calls | RPC leaves experimental |
 | D5 | The transaction contract | Version 1 of it |
-| D6 | Type table: base types, `TcEncoding`, unions, bit fields, packing | G2, G4, T5 |
+| D6 | Type table: base types, `TcEncoding`, unions, bit fields, packing. Whether `LDATE` and `LDT` are signed | G2, G4, T5 |
 | D7 | Sum commands: a failing item, the limit of 500, 0xF084 to 0xF086 | G6, G7, G19 |
 | D8 | Adding and removing routes, and which address is stored | Recommendation for production |
 | D9 | WriteControl: states and data that a runtime takes | `adsctl control` |

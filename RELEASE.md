@@ -11,7 +11,7 @@ More sum commands and notifications, dates and times, and requests by name. No T
 
 ### Breaking
 
-- **Dates and times are no numbers any more.** `TIME`, `LTIME`, `TIME_OF_DAY` and `LTIME_OF_DAY` are read as `time.Duration`; `DATE`, `DATE_AND_TIME`, `LDATE` and `LDATE_AND_TIME` as `time.Time`. ADS sends no time zone: the `time.Time` is in UTC and shows the clock of the device. A write takes these types, and numbers as before. It fails with `adscodec.ErrValue` when the type cannot hold the value exactly, such as half a millisecond in a `TIME`. Migrate code that expects a `uint64`, also in structures and arrays. What does not fit is still given as its number: an `LTIME` of more than 292 years, a time of day of 24 hours or more, and a `DATE` that is not at midnight.
+- **Dates and times are no numbers any more.** `TIME`, `LTIME`, `TIME_OF_DAY` and `LTIME_OF_DAY` are read as `time.Duration`; `DATE`, `DATE_AND_TIME`, `LDATE` and `LDATE_AND_TIME` as `time.Time`. ADS sends no time zone: the `time.Time` is in UTC and shows the clock of the device. A write takes these types, and numbers as before. It fails with `adscodec.ErrValue` when the type cannot hold the value exactly, such as half a millisecond in a `TIME`. Migrate code that expects a `uint64`, also in structures and arrays. What does not fit is still given as its number: an `LTIME` of more than 292 years, a time of day of 24 hours or more, a `DATE` that is not at midnight, and an `LDATE` or `LDT` after 2262, for which the pages of Beckhoff have two ranges.
 - `Append` of `adscodec.DataType` and `Symbol` writes the GUID, when it is not zero.
 - The server collects samples for the maximum delay that a client asks for, up to 4 KiB in a frame. It sent each at once before.
 

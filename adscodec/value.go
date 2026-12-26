@@ -107,7 +107,8 @@ func DataTypeID(typ string) (uint32, error) {
 // UTC, and says what the clock of the device shows. An LTIME of more than 292 years
 // does not fit a time.Duration, and gives its number of nanoseconds as uint64. So
 // does a time of day of 24 hours or more, and a DATE that is not at midnight: the
-// number of its unit.
+// number of its unit. An LDATE or LDT with the highest bit set is a number too, as
+// Beckhoff has two ranges for them.
 func DecodeValue(typ string, b []byte) (any, error) {
 	t, err := lookup(typ)
 	if err != nil {
