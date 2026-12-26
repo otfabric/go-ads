@@ -33,7 +33,7 @@ const (
 type Config struct {
 	Name   string // of the function block instance, such as "Main.recipe"
 	Values string // type of the values: a structure that the server has
-	Target string // symbol of that type that the values are assigned to; clients should not write it
+	Target string // symbol that the values are assigned to. New adds it, with that type; clients cannot write it
 	Schema transaction.Schema
 
 	Revision                    transaction.Revision
@@ -61,15 +61,18 @@ type Block struct {
 	revision transaction.Revision
 }
 
-// New adds a function block to s, with the types of the contract and the
-// variables that tell the revision of the program. A server can have one. After
+// New adds a function block to s, with the types of the contract, the variable
+// that the values are assigned to, and the variables that tell the revision of
+// the program. A server can have one. After
 // an error, s may have a part of it and should not be used.
 func New(s *server.Server, cfg Config) (*Block, error) {
 	fail := func(err error) (*Block, error) { return nil, fmt.Errorf("transactions of %q: %w", cfg.Name, err) }
-	now, err := s.Value(cfg.Target)
-	if err != nil {
+	// A symbol of its own has the type of the values for certain. The server
+	// never removes or changes one, or gives its name to something else.
+	if err := s.AddSymbol(server.Symbol{Name: cfg.Target, Type: cfg.Values}); err != nil {
 		return fail(err)
 	}
+	now, _ := s.Value(cfg.Target) // exists now
 	b := &Block{cfg: cfg, server: s, revision: cfg.Revision}
 	if cfg.Check == nil {
 		cfg.Check = func([]byte) bool { return true }
@@ -77,13 +80,14 @@ func New(s *server.Server, cfg Config) (*Block, error) {
 	if cfg.NewGeneration == nil {
 		cfg.NewGeneration = random
 	}
+	var err error
 	b.program, err = transaction.NewProgram(transaction.Config{
 		Schema: cfg.Schema, Revision: cfg.Revision, Size: len(now),
 		Records: cfg.Records, Reserved: cfg.Reserved, Previous: cfg.Previous,
 		NewGeneration: cfg.NewGeneration, Check: cfg.Check,
 		// All values change under one lock of the server, so no client reads a
-		// part of them. The symbol exists and has this size.
-		Assign: func(values []byte) { _ = s.SetValue(cfg.Target, values) },
+		// part of them.
+		Assign: func(values []byte) bool { return s.SetValue(cfg.Target, values) == nil },
 	})
 	if err != nil {
 		return fail(err)

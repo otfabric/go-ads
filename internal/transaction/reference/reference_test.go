@@ -41,9 +41,6 @@ func newServer(t *testing.T) *server.Server {
 		{Name: "speed", Type: "DINT", DataType: 3, Size: 4}, {Name: "limit", Type: "DINT", DataType: 3, Size: 4, Offset: 4}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddSymbol(server.Symbol{Name: "Main.active", Type: "ST_Recipe"}); err != nil {
-		t.Fatal(err)
-	}
 	return s
 }
 
@@ -390,6 +387,41 @@ func TestRefused(t *testing.T) {
 	})
 }
 
+// A target that was a part of a structure could be hidden by a symbol that was
+// added later under its name. The values then went nowhere, with an outcome
+// applied.
+func TestTargetIsFixed(t *testing.T) {
+	run(t, func(c *reference.Config) { c.Target = "Main.plant.recipe" }, func(t *testing.T, b *bench) {
+		p := b.dial()
+		if err := b.s.AddTypes(adscodec.DataType{Name: "ST_Plant", DataType: 65, Size: 8, Members: []adscodec.DataType{
+			{Name: "recipe", Type: "ST_Recipe", DataType: 65, Size: 8}}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.s.AddSymbol(server.Symbol{Name: "Main.plant", Type: "ST_Plant"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.s.AddSymbol(server.Symbol{Name: "main.PLANT.recipe", Type: "DINT"}); !errors.Is(err, server.ErrSymbol) {
+			t.Error(err)
+		}
+		p.read()
+		tr := p.prepare(10)
+		p.mustSubmit(tr, 10)
+		b.Cycle()
+		p.ask(contract.Status, tr)
+		want(t, "outcome", tr.Outcome(), transaction.Applied)
+		v, err := b.s.Value("Main.plant.recipe")
+		if err != nil || string(v) != string(encoded(10)) {
+			t.Errorf("the target holds % x, %v", v, err)
+		}
+		// Clients cannot write it past the transactions.
+		h, err := p.d.OpenTyped(t.Context(), p.types, "Main.plant.recipe")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want(t, "write", errors.Is(h.Write(t.Context(), recipe(1)), adscodec.CodeInvalidAccess), true)
+	})
+}
+
 // Several clients at once with a running task. Each finds out what happened to
 // its own transaction, and the variables hold the values of one of them.
 func TestRun(t *testing.T) {
@@ -438,7 +470,12 @@ func TestRun(t *testing.T) {
 
 func TestNewRefused(t *testing.T) {
 	for name, change := range map[string]func(*server.Server, *reference.Config){
-		"target":  func(_ *server.Server, c *reference.Config) { c.Target = "Main.none" },
+		// It has the size of the values, and not their type.
+		"target": func(s *server.Server, _ *reference.Config) {
+			if err := s.AddSymbol(server.Symbol{Name: "Main.active", Type: "LREAL"}); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"records": func(_ *server.Server, c *reference.Config) { c.Records = 0 },
 		"types": func(s *server.Server, _ *reference.Config) {
 			if err := s.AddTypes(contract.Types()...); err != nil {

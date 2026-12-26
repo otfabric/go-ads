@@ -124,12 +124,16 @@ type Reply struct {
 }
 
 // Valid tells whether a program that follows the contract can give the reply. A
-// client gets it from a device, so it can be anything.
+// client gets it from a device, so it can be anything. A program makes records
+// only of its own version, and only while it has a generation.
 func (r Reply) Valid() bool {
 	switch r.Answer {
 	case AnswerRecord, RefusedOther:
 	default:
 		return r.Answer >= AnswerNoRecord && r.Answer <= RefusedFull && r.Record == Record{}
+	}
+	if r.Record.Version != Version || r.Record.Generation == (Generation{}) {
+		return false
 	}
 	switch r.Record.State {
 	case StatePending:
@@ -149,4 +153,17 @@ type Description struct {
 	Records       int        // that fit in a generation
 	FreeForSubmit int
 	FreeForCancel int
+}
+
+// Valid tells whether a program that follows the contract can say this. Without
+// a generation it has no room and none to end. With one, it has room for a
+// Submit until there are records, because not all room is reserved for Cancel.
+func (d Description) Valid() bool {
+	switch {
+	case d.Records < 1 || d.FreeForSubmit < 0 || d.FreeForSubmit > d.FreeForCancel || d.FreeForCancel > d.Records:
+		return false
+	case d.Generation == Generation{}:
+		return !d.Closing && d.FreeForCancel == 0
+	}
+	return d.FreeForSubmit > 0 || d.FreeForCancel < d.Records
 }

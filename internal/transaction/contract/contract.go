@@ -149,7 +149,8 @@ func ToReply(v any) (transaction.Reply, error) {
 		return transaction.Reply{}, inner.err
 	}
 	if reserved != 0 || flags[0]&^flagCancelRequested != 0 || !p.Valid() {
-		return transaction.Reply{}, fmt.Errorf("%w: a reply with answer %d, state %d, reason %d, flags %d", ErrInvalid, answer[0], state[0], reason[0], flags[0])
+		return transaction.Reply{}, fmt.Errorf("%w: a reply with answer %d, state %d, reason %d, flags %d, version %d, generation %x", ErrInvalid,
+			answer[0], state[0], reason[0], flags[0], p.Record.Version, p.Record.Generation)
 	}
 	return p, nil
 }
@@ -166,7 +167,8 @@ func FromDescription(d transaction.Description) map[string]any {
 	}
 }
 
-// ToDescription reads the value of a description.
+// ToDescription reads the value of a description. It refuses one that
+// contradicts itself.
 func ToDescription(v any) (transaction.Description, error) {
 	r := reader{m: asMap(v)}
 	d := transaction.Description{Version: r.uint("version")}
@@ -175,14 +177,14 @@ func ToDescription(v any) (transaction.Description, error) {
 	flags := r.uint("flags")
 	records, submit, cancel := r.uint("records"), r.uint("freeForSubmit"), r.uint("freeForCancel")
 	const most = 1<<31 - 1 // fits an int everywhere
-	if r.err == nil && (flags&^flagClosing != 0 || records > most || cancel > records || submit > cancel) {
-		r.err = fmt.Errorf("%w: a description with flags %#x and %d, %d and %d records", ErrInvalid, flags, records, submit, cancel)
+	d.Closing = flags&flagClosing != 0
+	d.Records, d.FreeForSubmit, d.FreeForCancel = int(min(records, most)), int(min(submit, most)), int(min(cancel, most))
+	if r.err == nil && (flags&^flagClosing != 0 || max(records, submit, cancel) > most || !d.Valid()) {
+		r.err = fmt.Errorf("%w: a description with generation %x, flags %#x, and %d records, of which %d and %d are free", ErrInvalid, d.Generation, flags, records, submit, cancel)
 	}
 	if r.err != nil {
 		return transaction.Description{}, r.err
 	}
-	d.Closing = flags&flagClosing != 0
-	d.Records, d.FreeForSubmit, d.FreeForCancel = int(records), int(submit), int(cancel)
 	return d, nil
 }
 

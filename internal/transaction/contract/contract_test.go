@@ -25,7 +25,7 @@ func table(t testing.TB) *adscodec.Types {
 	return types
 }
 
-var identity = transaction.Identity{Version: 1, Schema: transaction.Schema{2}, Generation: transaction.Generation{3}, ID: transaction.ID{4, 255},
+var identity = transaction.Identity{Version: transaction.Version, Schema: transaction.Schema{2}, Generation: transaction.Generation{3}, ID: transaction.ID{4, 255},
 	Revision: transaction.Revision{OnlineChanges: 5, Timestamp: 1<<32 - 1}, Digest: transaction.DigestOf(nil)}
 
 // The layout is that of the sizes: no padding, and the values behind the identity.
@@ -43,7 +43,7 @@ func TestLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b) != contract.IdentitySize+4 || b[0] != 1 || b[4] != 2 || b[20] != 3 || b[36] != 4 || b[37] != 255 || b[52] != 5 || b[56] != 255 ||
+	if len(b) != contract.IdentitySize+4 || b[0] != 0 || b[4] != 2 || b[20] != 3 || b[36] != 4 || b[37] != 255 || b[52] != 5 || b[56] != 255 ||
 		[32]byte(b[60:92]) != identity.Digest || b[92] != 7 {
 		t.Errorf("% x", b)
 	}
@@ -73,7 +73,13 @@ func TestReplies(t *testing.T) {
 			t.Errorf("%+v: %+v, %v", r, got, err)
 		}
 	}
+	// The program makes no record of another version, or without a generation.
+	version, none := record(transaction.StateApplied, 0, false), record(transaction.StateApplied, 0, false)
+	version.Version++
+	none.Generation = transaction.Generation{}
 	for _, r := range []transaction.Reply{
+		{Answer: transaction.AnswerRecord, Record: version}, {Answer: transaction.RefusedOther, Record: version},
+		{Answer: transaction.AnswerRecord, Record: none}, {Answer: transaction.RefusedOther, Record: none},
 		{}, {Answer: transaction.RefusedFull + 1}, {Answer: transaction.AnswerRecord},
 		{Answer: transaction.RefusedFull, Record: record(transaction.StateApplied, 0, false)},
 		{Answer: transaction.AnswerRecord, Record: record(transaction.StateCancelled+1, 0, false)},
@@ -92,12 +98,35 @@ func TestReplies(t *testing.T) {
 }
 
 func TestDescription(t *testing.T) {
-	d := transaction.Description{Version: 1, Schema: transaction.Schema{2}, Generation: transaction.Generation{3}, Closing: true, Records: 9, FreeForSubmit: 3, FreeForCancel: 5}
-	if got, err := contract.ToDescription(contract.FromDescription(d)); err != nil || got != d {
-		t.Error(got, err)
+	describe := func(g byte, closing bool, records, submit, cancel int) transaction.Description {
+		return transaction.Description{Version: 1, Schema: transaction.Schema{2}, Generation: transaction.Generation{g}, Closing: closing,
+			Records: records, FreeForSubmit: submit, FreeForCancel: cancel}
 	}
-	spoil(t, contract.FromDescription(d), func(v any) error { _, err := contract.ToDescription(v); return err }, map[string]any{
-		"flags": uint64(2), "records": uint64(4), "freeForSubmit": uint64(6), "generation": []any{uint64(1)}})
+	good := []transaction.Description{
+		describe(3, true, 9, 3, 5), describe(3, false, 9, 9, 9), describe(3, false, 9, 8, 9), describe(3, false, 9, 0, 8),
+		describe(3, true, 1, 0, 0), describe(0, false, 9, 0, 0), describe(3, false, 1<<31-1, 1, 1<<31-1),
+	}
+	for _, d := range good {
+		if got, err := contract.ToDescription(contract.FromDescription(d)); err != nil || got != d {
+			t.Errorf("%+v: %+v, %v", d, got, err)
+		}
+	}
+	for name, d := range map[string]transaction.Description{
+		"no records":                     describe(3, false, 0, 0, 0),
+		"no records, no generation":      describe(0, false, 0, 0, 0),
+		"more free than records":         describe(3, false, 4, 3, 5),
+		"more for submit than cancel":    describe(3, false, 9, 6, 5),
+		"unused, and no room for submit": describe(3, false, 9, 0, 9),
+		"no generation that ends":        describe(0, true, 9, 0, 0),
+		"no generation with room":        describe(0, false, 9, 3, 5),
+		"no generation, room for cancel": describe(0, false, 9, 0, 5),
+	} {
+		if got, err := contract.ToDescription(contract.FromDescription(d)); !errors.Is(err, contract.ErrInvalid) || got != (transaction.Description{}) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+	spoil(t, contract.FromDescription(good[0]), func(v any) error { _, err := contract.ToDescription(v); return err }, map[string]any{
+		"flags": uint64(2), "generation": []any{uint64(1)}, "records": uint64(1 << 31)})
 }
 
 // spoil replaces members with values that must be refused, and leaves out each.

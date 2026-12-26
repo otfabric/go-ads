@@ -15,7 +15,7 @@ func newProgram(t *testing.T, change func(*Config)) *Program {
 	n := byte(0)
 	cfg := Config{Size: 1, Records: 3, Reserved: 1, Previous: 1,
 		NewGeneration: func() (Generation, bool) { n++; return Generation{n}, true },
-		Check:         func([]byte) bool { return true }, Assign: func([]byte) {}}
+		Check:         func([]byte) bool { return true }, Assign: func([]byte) bool { return true }}
 	if change != nil {
 		change(&cfg)
 	}
@@ -60,7 +60,7 @@ func want[T comparable](t *testing.T, what string, got, want T) {
 
 func TestNewProgram(t *testing.T) {
 	good := Config{Records: 1, NewGeneration: func() (Generation, bool) { return Generation{1}, true },
-		Check: func([]byte) bool { return true }, Assign: func([]byte) {}}
+		Check: func([]byte) bool { return true }, Assign: func([]byte) bool { return true }}
 	for name, change := range map[string]func(*Config){
 		"size":       func(c *Config) { c.Size = -1 },
 		"records":    func(c *Config) { c.Records = 0 },
@@ -144,7 +144,7 @@ func TestCompleteReceipt(t *testing.T) {
 // where the refusal left no record and the copy was applied.
 func TestObsoleteRevision(t *testing.T) {
 	applied := 0
-	p := newProgram(t, func(c *Config) { c.Assign = func([]byte) { applied++ } })
+	p := newProgram(t, func(c *Config) { c.Assign = func([]byte) bool { applied++; return true } })
 	tr := prepare(t, p, 1)
 	stored := tr.Identity()
 	p.OnlineChange(Revision{OnlineChanges: 1}, true)
@@ -159,6 +159,26 @@ func TestObsoleteRevision(t *testing.T) {
 	p.Cycle()
 	want(t, "outcome of the copy", restored.Outcome(), Rejected)
 	want(t, "assignments", applied, 0)
+}
+
+// Values that could not be assigned never have the outcome applied. Found in
+// review, where the error was dropped.
+func TestAssignmentFails(t *testing.T) {
+	for _, kept := range []bool{true, false} {
+		p := newProgram(t, func(c *Config) { c.Assign = func([]byte) bool { return false } })
+		tr := prepare(t, p, 1)
+		tr.Answered(submit(t, p, tr, 1))
+		p.Cycle()
+		_, err := p.Status(tr.Identity())
+		want(t, "after the cycle", err, ErrStopped)
+		tr.Lost()
+		p.Restart(Revision{}, kept)
+		p.Cycle()
+		r, _ := p.Status(tr.Identity())
+		want(t, "status", r.Answer, RefusedGeneration)
+		tr.Answered(r)
+		want(t, "outcome", tr.Outcome(), Unknown)
+	}
 }
 
 // A refused request is no outcome, also when it was the only one.
@@ -362,7 +382,7 @@ func TestConcurrent(t *testing.T) {
 			binary.BigEndian.PutUint64(g[:], names.Add(1))
 			return g, true
 		}
-		c.Assign = func(v []byte) { applied[binary.BigEndian.Uint64(v)].Add(1) }
+		c.Assign = func(v []byte) bool { applied[binary.BigEndian.Uint64(v)].Add(1); return true }
 	})
 
 	stop, task := make(chan struct{}), make(chan struct{})
