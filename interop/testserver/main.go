@@ -4,17 +4,20 @@
 // interoperability tests: every symbol whose name has "scratch" or "watched"
 // in it is writable, and so are those of the fixture "types". It takes the state
 // that a WriteControl asks for. A method answers the calls that the fixture lists, and any
-// other with 0x706. With -udp it also identifies itself and answers route
+// other with 0x706. There is a second device
+// on the next port, behind the same [server.Router]. With -udp it also identifies itself and answers route
 // requests: it accepts the user Administrator with the password 1.
 package main
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/otfabric/go-ads/adscodec"
@@ -34,7 +37,7 @@ func main() {
 func run() error {
 	fixture := flag.String("fixture", "", "fixture file")
 	listen := flag.String("listen", "", "TCP address")
-	var opts []server.Option
+	var opts, device []server.Option // of the router, and of the device
 	flag.Func("route", "NETID=IP of a client, repeatable", func(s string) error {
 		id, ip, _ := strings.Cut(s, "=")
 		netID, err := ams.ParseNetID(id)
@@ -46,7 +49,7 @@ func run() error {
 		return err
 	})
 	flag.BoolFunc("dotnet", "accept what the .NET client sends", func(string) error {
-		opts = append(opts, server.WithCompatibility(server.DotNetAddNotification))
+		device = append(device, server.WithCompatibility(server.DotNetAddNotification))
 		return nil
 	})
 	declared := flag.Bool("declarations", false, "add symbols whose value depends on more than their type")
@@ -65,10 +68,15 @@ func run() error {
 		return err
 	}
 	v := f.DeviceVersion
-	opts = append(opts, server.WithInfo(adscodec.DeviceInfo{Name: f.DeviceName, Major: v.Major, Minor: v.Minor, Build: v.Build}),
-		server.WithEvents(func(e server.Event) { fmt.Printf("%+v\n", e) }))
-	s, err := server.New(addr, opts...)
+	router, err := server.NewRouter(append(opts, server.WithEvents(func(e server.Event) { fmt.Printf("%+v\n", e) }))...)
 	if err != nil {
+		return err
+	}
+	s, err := server.New(addr, append(device, server.WithInfo(adscodec.DeviceInfo{Name: f.DeviceName, Major: v.Major, Minor: v.Minor, Build: v.Build}))...)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(router.Add(s), addSecond(router, addr, device)); err != nil {
 		return err
 	}
 	s.SetState(adscodec.DeviceState{ADS: adscodec.State(f.ADSState), Device: f.DeviceState})
@@ -104,7 +112,18 @@ func run() error {
 		}
 		go func() { fmt.Fprintln(os.Stderr, "testserver:", r.ListenAndServe(*udp)) }()
 	}
-	return s.ListenAndServe(*listen)
+	return router.ListenAndServe(*listen)
+}
+
+// addSecond adds a device with the same NetID on the next port. It has another
+// state and one symbol of its own.
+func addSecond(r *server.Router, first ams.Addr, opts []server.Option) error {
+	s, err := server.New(ams.Addr{NetID: first.NetID, Port: first.Port + 1}, append(slices.Clone(opts), server.WithInfo(adscodec.DeviceInfo{Name: "Second", Major: 1, Minor: 2, Build: 3}))...)
+	if err != nil {
+		return err
+	}
+	s.SetState(adscodec.DeviceState{ADS: adscodec.StateStop, Device: 9})
+	return errors.Join(r.Add(s), s.AddSymbol(server.Symbol{Name: "Second.value", Type: "INT", Writable: true, Data: []byte{0xD2, 0x04}}))
 }
 
 // addDeclarations adds strings with an encoding, and a structure that extends

@@ -10,13 +10,20 @@
 - The sum commands 0xF085 and 0xF086, which add and remove notifications. The published sources contradict each other about them, see [docs/STANDARDS.md](docs/STANDARDS.md#sum-commands). The server refuses them with 0x701.
 - Notifications "in context" in the server: it refuses these modes. `Device.Subscribe` sends them, and no device was tested.
 - Parts of a symbol that are bits, by name, in the server.
-- Reconnection. A client ends with its connection.
 - Removing a route over UDP, and route requests with an encrypted password ([docs/STANDARDS.md](docs/STANDARDS.md#discovery-and-routes)). Over ADS, `client.Device.RemoveRoute` removes a route.
-- An AMS router, file access, ADS over MQTT and Secure ADS. See [docs/ROADMAP.md](docs/ROADMAP.md).
+- Registration with the AMS router of a local TwinCAT. Beckhoff does not specify it on the wire, see [ADR 0008](docs/adr/0008-router-and-reconnection.md).
+- In `server.Router`: forwarding to devices on other machines, the services of a router on AMS port 1, and the assignment of ports.
+- File access, ADS over MQTT and Secure ADS. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Behaviour to know about
 
 - An AMS router keeps one connection for each IP address. A client on a machine that already runs an AMS router, such as TwinCAT, can break that router's connection to the device.
+- A `client.Session` repeats no request, not even a read. After `ErrOutcomeUnknown` the application decides.
+- When a subscription of a `client.Session` to a structure, an array or an enumeration comes back, the session reads the definition of the type and of every type in it, with one request for each, or the whole table when the device has no single types. That takes up to 16 requests more for the revision. The subscription ends with `ErrStaleTypes` when anything in them differs, and also when the device does not describe one of them, such as an enumeration for which it gives only the data type ID. A change right between that and the subscription can go unnoticed.
+- When a device ended a subscription and the connection stayed, a `client.Session` does not release the old symbol handle: its number may belong to another one by then. If the device did keep it, it has one handle more until the connection ends.
+- A `client.Session` gives up a connection on which nothing was ever answered, when the request timeout has passed since the first request was sent. One that has answered before, and then breaks without a word, is noticed by the operating system only, which can take minutes. Until then requests time out and no sample comes. Use a cyclic subscription where that has to be noticed sooner.
+- After a loss, a `client.Session` can receive samples of its old subscriptions: a device may keep them. They are dropped and counted as `unmatched`.
+- `Session.Subscribe` notices a stopped PLC from the notification without data that Beckhoff describes. Whether a device sends it in each case was not tested. When the client has no memory for that frame, or the network loses the connection with it, only the loss of the connection is noticed.
 - The symbol table has to fit one frame: `client.Limits.FrameData`, 16 MiB by default.
 - `TypedHandle.Write` and `Device.WriteTyped` write the whole symbol. If you read a structure, change a member and write it back, you also write back the other members, which the PLC may have changed in between. To change one member, write that: `Main.motor.speed`.
 - They refuse what they could damage: pointers, `PVOID` and references, unions, function blocks and other types with methods, types without a description, and structures with bytes that no member explains. Write their members one by one. A flag of the type or of the symbol counts too. For a member it looks at the structure around it as well. `Device.WriteValue` reads no type table, so it does not notice when only the structure says that a member is an address. Whether a TwinCAT device does that was not tested.
@@ -69,7 +76,7 @@
 
 - `tmc` was tested with files of public projects, three of them in this repository. No type table of a device was at hand for the same build, so whether a device gives every type the same name and layout was not tested.
 
-- No test ran against a TwinCAT runtime or a Beckhoff device. So what happens to handles and types in an online change was not tested, nor whether a device lets every client read the counter of online changes.
+- No test ran against a TwinCAT runtime or a Beckhoff device. So `client.Session` was not tested with a PLC that stops, starts or gets a download. What happens to handles and types in an online change was not tested either, nor whether a device lets every client read the counter of online changes.
 - Types were tested with those of the ads-interop fixtures, and with a table that another project recorded from TwinCAT 3.1.4026. Unions, bit members and subranges were not read from another implementation.
 - The route table over ADS (`Routes`, `AddRoute`, `RemoveRoute` of `client.Device`) was tested only against handlers written here. Its layout comes from two open-source implementations.
 - Adding a route over UDP was tested against a server that checks the user but keeps no route. That shows that the messages are right, not that a TwinCAT device installs the route.

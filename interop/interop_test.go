@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,6 +256,17 @@ func testUDP(t *testing.T, net string, f Fixture, target ams.Addr, raw []byte) {
 
 // testClient runs package client against the ADS server of Beckhoff's .NET
 // packages. The host reaches it from the gateway address of the network.
+// dialAnd is a dialer that tells about each connection.
+func dialAnd(made func(io.Closer)) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		c, err := new(net.Dialer).DialContext(ctx, network, address)
+		if err == nil {
+			made(c)
+		}
+		return c, err
+	}
+}
+
 func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 	local := ams.Addr{NetID: ams.NetID{192, 0, 2, 30, 1, 1}, Port: 33000}
 	id := container(t, "--network", net, "--ip", subnet+"10", "-p", "127.0.0.1::48898", image("beckhoff-dotnet"),
@@ -565,6 +578,103 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 		eventually(t, "the others go on", func() bool { return counts[0].Load() > first+5 && counts[2].Load() > last+5 })
 		if n := counts[1].Load(); n != ended || c.Err() != nil {
 			t.Errorf("%d samples after the end, %v", n-ended, c.Err())
+		}
+	})
+	t.Run("session", func(t *testing.T) {
+		probe, _, ctx := connect(t)
+		_ = probe.Close() // the server has one connection for a NetID
+		var mu sync.Mutex
+		var conn io.Closer
+		s, err := client.DialSession(ctx, address, client.Reconnect{MinWait: 200 * time.Millisecond}, client.WithLocalAddr(ams.Addr{NetID: local.NetID, Port: 33001}),
+			client.WithCompatibility(client.DotNetNotificationLength), client.WithDialer(dialAnd(func(c io.Closer) {
+				mu.Lock()
+				defer mu.Unlock()
+				conn = c
+			})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		updates := make(chan client.Update, 1000)
+		// Not the variable of the other tests: while the server has a subscription of
+		// a connection before, it sends the samples of all that have its variable.
+		want, err := f.Data(f.symbol(t, "Main.int1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var u *client.SessionSubscription
+		eventually(t, "the server answers", func() bool {
+			once, stop := context.WithTimeout(ctx, time.Second)
+			defer stop()
+			c, err := s.WaitClient(once)
+			if err != nil {
+				return false
+			}
+			_, err = c.Device(target).State(once)
+			return err == nil
+		})
+		if u, err = s.Subscribe(ctx, target, "Main.int1", client.SubscribeRequest{Mode: adscodec.TransCyclic, Cycle: 50 * time.Millisecond}, func(got client.Update) { updates <- got }); err != nil {
+			t.Fatal(err)
+		}
+		// A structure comes back when its definition, read from the server each time, is
+		// the same.
+		var gaps, after atomic.Int64
+		structure, err := s.Subscribe(ctx, target, "Main.struct1", client.SubscribeRequest{Mode: adscodec.TransCyclic, Cycle: 50 * time.Millisecond}, func(got client.Update) {
+			if got.Gap != nil {
+				gaps.Add(1)
+				after.Store(0)
+			} else {
+				after.Add(1)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := func(what string) client.Update {
+			t.Helper()
+			select {
+			case got := <-updates:
+				return got
+			case <-time.After(20 * time.Second):
+				t.Fatalf("no %s: %v", what, u.Err())
+				return client.Update{}
+			}
+		}
+		for range 3 { // interruptions
+			for range 3 {
+				if got := next("sample"); got.Gap != nil || !bytes.Equal(got.Sample.Data, want) {
+					t.Fatalf("%+v", got)
+				}
+			}
+			mu.Lock()
+			_ = conn.Close()
+			mu.Unlock()
+			got := next("gap")
+			for ; got.Gap == nil; got = next("gap") {
+			}
+			if !errors.Is(got.Gap.Reason, client.ErrConnectionLost) {
+				t.Errorf("%+v", got.Gap)
+			}
+		}
+		if got := next("sample"); got.Gap != nil {
+			t.Errorf("a second gap: %+v", got.Gap)
+		}
+		c, err := s.WaitClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// This server keeps the subscriptions of the connections before. Their samples
+		// arrive on the new one, and are dropped.
+		eventually(t, "a sample of an old subscription", func() bool { return c.Stats().Unmatched > 0 })
+		eventually(t, "the structure is back", func() bool { return structure.Err() != nil || gaps.Load() >= 3 && after.Load() > 0 })
+		if structure.Err() != nil {
+			t.Error(structure.Err())
+		}
+		if st := s.Stats(); st.Connections < 4 || st.Subscriptions != 2 {
+			t.Errorf("%+v", st)
+		}
+		if err := s.Shutdown(ctx); err != nil {
+			t.Error(err)
 		}
 	})
 	t.Run("notifications/compatible", func(t *testing.T) {
@@ -1043,6 +1153,19 @@ func testServer(t *testing.T, net string, f Fixture, raw []byte) {
 			var now struct{ Data string }
 			_ = json.Unmarshal(before.Result, &now)
 			check("notify", fmt.Sprintf(`{"samples":[%q,%q]}`, now.Data, after), "--symbol", "Main.watched", "--data", after)
+			// The second device behind the same address, and one that is not there.
+			first := p.target
+			at2 := func(port uint16) { p.target = append(slices.Clone(first), "--target-port", fmt.Sprint(port)) }
+			at2(f.Port + 1)
+			check("state", `{"adsState":6,"deviceState":9}`)
+			check("read", `{"data":"d204"}`, "--symbol", "Second.value", "--length", "2")
+			check("write", `{}`, "--symbol", "Second.value", "--data", "0100")
+			check("read", `{"data":"0100"}`, "--symbol", "Second.value", "--length", "2")
+			refused("read", adscodec.CodeSymbolNotFound, "--symbol", "Main.int1", "--length", "2")
+			at2(f.Port + 2)
+			t.Logf("no device on the port: %s", run("state"))
+			p.target = first
+			refused("read", adscodec.CodeSymbolNotFound, "--symbol", "Second.value", "--length", "2")
 			if out := docker(t, "inspect", "-f", "{{.State.Running}}", id); out != "true" {
 				t.Error("the server ended")
 			}

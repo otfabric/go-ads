@@ -4,7 +4,7 @@ Nothing is logged or reported unless the application asks for it.
 
 ## Counters
 
-`Client.Stats` and `Server.Stats` return a snapshot with JSON names. It has no labels; the application adds its own.
+`Stats` of a client, a server and a router returns a snapshot with JSON names. It has no labels; the application adds its own.
 
 | Client | Meaning |
 |---|---|
@@ -15,6 +15,8 @@ Nothing is logged or reported unless the application asks for it.
 | `compatibility` | Frames accepted because of `WithCompatibility` |
 | `logDropped` | Log records lost because the logger was slow |
 | `pending`, `subscriptions`, `handles`, `memory` | Now |
+
+`client.Session.Stats` has `connections` (made, the first included), `failedAttempts` and `subscriptions`. The counters of a `Client` begin again with each connection.
 
 | Server | Meaning |
 |---|---|
@@ -41,6 +43,6 @@ Nothing is logged or reported unless the application asks for it.
 
 ## Events of the server
 
-`server.WithEvents` takes a function that gets the security-relevant facts, in order: `ConnectionAccepted`, `ConnectionRefused`, `ConnectionClosed`, `ChangeDone` and `ChangeRefused`. An event names the connection, the addresses, the command, the index group and offset, and the return code. It never has the data. A method call is a change, also one without inputs; it has the index group 0xF005 and the handle as offset. When its handler returned something that does not fit, the event has a reason. A sum command gives one event for each item that changes something, or one with the index group of the command when it is refused or fails as a whole. A change that a handler finishes after `Close` is reported too: wait for `Server.Done` to have every event.
+`server.WithEvents` takes a function that gets the security-relevant facts, in order: `ConnectionAccepted`, `ConnectionRefused`, `ConnectionClosed`, `ChangeDone` and `ChangeRefused`. A `server.Router` has the counters and events for all its devices. An event names the connection, the addresses of the client and the device, the command, the index group and offset, and the return code. It never has the data. A method call is a change, also one without inputs; it has the index group 0xF005 and the handle as offset. When its handler returned something that does not fit, the event has a reason. A sum command gives one event for each item that changes something, or one with the index group of the command when it is refused or fails as a whole. A change that a handler finishes after `Close` is reported too: wait for `Done` of the server or router to have every event.
 
 The logger and the event function run on goroutines of their own behind a bounded queue. A slow one loses records and delays nothing else.

@@ -38,6 +38,7 @@ type Symbol struct {
 // table holds the symbols and their memory.
 type table struct {
 	mu      sync.RWMutex
+	frame   int // the limit of the server or its router
 	entries []entry
 	byName  map[string]int // lower case
 	mem     []byte
@@ -81,7 +82,7 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	case err != nil:
 		size = sym.Size
 	}
-	if size <= 0 || size > s.cfg.limits.FrameData/2 {
+	if size <= 0 || size > t.frame/2 {
 		return fail("size %d", size)
 	}
 	if sym.Data != nil && len(sym.Data) != size {
@@ -104,7 +105,7 @@ func (s *Server) AddSymbol(sym Symbol) error {
 	if err != nil {
 		return fail("%v", err)
 	}
-	if len(upload) > s.cfg.limits.FrameData/2 {
+	if len(upload) > t.frame/2 {
 		return fail("the symbol table is too large for a frame")
 	}
 	if t.byName == nil {
@@ -206,7 +207,7 @@ func (s *Server) AddTypes(types ...adscodec.DataType) error {
 			return fmt.Errorf("%w %q: %w", ErrType, e.Name, err)
 		}
 	}
-	if len(upload) > s.cfg.limits.FrameData/2 {
+	if len(upload) > t.frame/2 {
 		return fmt.Errorf("%w: the type table is too large for a frame", ErrType)
 	}
 	list, err := adscodec.ParseDataTypes(upload, uint32(len(t.types.List())+len(types)))

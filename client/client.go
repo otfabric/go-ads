@@ -33,10 +33,14 @@ const defaultAMSPort = 33000
 // is closed, and requests, handles and subscriptions end with an error; dial
 // again and set them up anew.
 type Client struct {
-	conn   transport.Conn
-	cfg    config
-	local  ams.Addr
-	remote string
+	accepted atomic.Bool // the router gave a valid answer: it has a route to this client
+	heard    atomic.Bool // an answer came, also one that nobody waited for any more
+	once     sync.Once
+	sent     chan struct{} // closed when the first request is on the connection as a whole
+	conn     transport.Conn
+	cfg      config
+	local    ams.Addr
+	remote   string
 
 	out  chan *call    // to the writer
 	dead chan struct{} // closed when the connection ended
@@ -93,7 +97,7 @@ type result struct {
 // It does not check that the router accepts the client: ADS has no handshake.
 // Use [Device.State] for that.
 func Dial(ctx context.Context, address string, opts ...Option) (*Client, error) {
-	cfg := config{timeout: 5 * time.Second, ioTimeout: 10 * time.Second}
+	cfg := config{timeout: defaultTimeout, ioTimeout: 10 * time.Second}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -136,7 +140,7 @@ func localFrom(a net.Addr) *ams.Addr {
 func start(conn transport.Conn, local ams.Addr, remote string, cfg config) *Client {
 	c := &Client{
 		conn: conn, cfg: cfg, local: local, remote: remote,
-		out: make(chan *call), dead: make(chan struct{}), done: make(chan struct{}),
+		out: make(chan *call), dead: make(chan struct{}), done: make(chan struct{}), sent: make(chan struct{}),
 		pending: map[uint32]*call{}, subs: map[subKey]*Subscription{},
 	}
 	c.running = 2
@@ -423,6 +427,7 @@ func (c *Client) transmit(r *call) error {
 		return err
 	}
 	c.stats.requests.Add(1)
+	c.once.Do(func() { close(c.sent) })
 	return nil
 }
 
@@ -451,6 +456,7 @@ func (c *Client) frame(h ams.Header) error {
 		c.count(&c.stats.unmatched, "unmatched", errors.New("frame for another address"))
 		return nil
 	case h.StateFlags&adscodec.FlagResponse != 0:
+		c.heard.Store(true)
 		return c.answer(h)
 	case h.Command != adscodec.CmdNotification:
 		c.count(&c.stats.unmatched, "unmatched", errors.New("request sent to a client"))
@@ -562,6 +568,8 @@ func (c *Client) answer(h ams.Header) error {
 	}
 	if errors.Is(res.err, ErrInvalidAnswer) {
 		c.count(&c.stats.malformed, "malformed", res.err)
+	} else {
+		c.accepted.Store(true)
 	}
 	c.stats.answers.Add(1)
 	c.wasRead(r) // before the caller goes on

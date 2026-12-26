@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/otfabric/go-ads/adscodec"
 )
@@ -169,6 +170,7 @@ func TestSumReadAll(t *testing.T) {
 				}
 			}
 		}
+		synctest.Wait() // the writer counts a request behind its answer
 		sent := c.Stats().Requests
 		_, err := dev.SumReadAll(ctx, lengths(1, frame-11))
 		if !errors.Is(err, ErrLimit) || !errors.Is(err, ErrNotSent) || c.Stats().Requests != sent {

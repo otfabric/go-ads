@@ -59,6 +59,8 @@ type config struct {
 	minCycle       time.Duration
 	events         func(Event)
 	compatible     Compatibility
+
+	ofHost, ofDevice []string // options that were given, for [Router]
 }
 
 // Compatibility names a known deviation from the published protocol that a
@@ -73,45 +75,64 @@ const (
 	DotNetAddNotification Compatibility = 1 << iota
 )
 
-// Option configures [New].
+// Option configures [New] and [NewRouter].
 type Option func(*config)
 
 // WithInfo sets what the server says about itself. The default name is
 // "go-ads".
-func WithInfo(i adscodec.DeviceInfo) Option { return func(c *config) { c.info = i } }
+func WithInfo(i adscodec.DeviceInfo) Option {
+	return func(c *config) { c.info, c.ofDevice = i, append(c.ofDevice, "WithInfo") }
+}
 
 // WithRoute lets a client in: its AMS NetID, and the IP address it connects
 // from.
 func WithRoute(client ams.NetID, from netip.Addr) Option {
-	return func(c *config) { c.routes[route{client, from.Unmap()}] = true }
+	return func(c *config) {
+		c.routes[route{client, from.Unmap()}] = true
+		c.ofHost = append(c.ofHost, "WithRoute")
+	}
 }
 
 // InsecureAllowAnyClient lets every client in that can reach the server.
-func InsecureAllowAnyClient() Option { return func(c *config) { c.anyClient = true } }
+func InsecureAllowAnyClient() Option {
+	return func(c *config) { c.anyClient, c.ofHost = true, append(c.ofHost, "InsecureAllowAnyClient") }
+}
 
 // WithLimits changes the limits of the server.
-func WithLimits(l Limits) Option { return func(c *config) { c.limits = l } }
+func WithLimits(l Limits) Option {
+	return func(c *config) { c.limits, c.ofHost = l, append(c.ofHost, "WithLimits") }
+}
 
 // WithHandlerTimeout sets how long a request waits for its [Handler]; 3 s by
 // default.
-func WithHandlerTimeout(d time.Duration) Option { return func(c *config) { c.handlerTimeout = d } }
+func WithHandlerTimeout(d time.Duration) Option {
+	return func(c *config) { c.handlerTimeout, c.ofDevice = d, append(c.ofDevice, "WithHandlerTimeout") }
+}
 
 // WithFrameTimeout sets how long one frame may take to arrive once it began,
 // and to leave; 10 s by default. The connection is closed after that.
-func WithFrameTimeout(d time.Duration) Option { return func(c *config) { c.ioTimeout = d } }
+func WithFrameTimeout(d time.Duration) Option {
+	return func(c *config) { c.ioTimeout, c.ofHost = d, append(c.ofHost, "WithFrameTimeout") }
+}
 
 // WithCompatibility accepts known deviations; see [Compatibility].
-func WithCompatibility(m Compatibility) Option { return func(c *config) { c.compatible |= m } }
+func WithCompatibility(m Compatibility) Option {
+	return func(c *config) { c.compatible, c.ofDevice = c.compatible|m, append(c.ofDevice, "WithCompatibility") }
+}
 
 // WithMinCycle sets the shortest cycle of a notification; 10 ms by default. A
 // client that asks for a shorter one gets this one.
-func WithMinCycle(d time.Duration) Option { return func(c *config) { c.minCycle = d } }
+func WithMinCycle(d time.Duration) Option {
+	return func(c *config) { c.minCycle, c.ofDevice = d, append(c.ofDevice, "WithMinCycle") }
+}
 
 // WithEvents sets a function that gets the security-relevant events. It is
 // called on a goroutine of its own, one event at a time and in order, through a
 // queue of 1024. When it is slow, events are dropped and counted in
 // [Stats].EventsDropped; it cannot delay or change an answer.
-func WithEvents(fn func(Event)) Option { return func(c *config) { c.events = fn } }
+func WithEvents(fn func(Event)) Option {
+	return func(c *config) { c.events, c.ofHost = fn, append(c.ofHost, "WithEvents") }
+}
 
 // EventKind is the kind of an [Event].
 type EventKind int
@@ -154,6 +175,7 @@ type Event struct {
 
 	// Of a request.
 	Source        ams.Addr // claimed by the client
+	Target        ams.Addr // the device
 	InvokeID      uint32
 	Command       uint16
 	Group, Offset uint32

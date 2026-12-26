@@ -10,6 +10,12 @@ import (
 	"github.com/otfabric/go-ads/ams"
 )
 
+func testConn(s *Server, ctx context.Context, out chan outFrame, subs map[uint32]*subscription) *conn {
+	c := newConn(&link{h: s.host, ctx: ctx, out: out}, s)
+	c.subs = subs
+	return c
+}
+
 // When the connection ends while a batch is queued, write can have emptied the
 // queue before: the batch gives back its memory all the same.
 func TestFlushAfterEnd(t *testing.T) {
@@ -23,7 +29,7 @@ func TestFlushAfterEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	sub := &subscription{handle: 1, reg: region{0, 2}, cyclic: true, delay: time.Second}
-	c := &conn{s: s, ctx: ctx, out: make(chan outFrame, 1), subs: map[uint32]*subscription{1: sub}, batches: map[ams.Addr]*batch{}}
+	c := testConn(s, ctx, make(chan outFrame, 1), map[uint32]*subscription{1: sub})
 	before := s.memory.Load()
 	c.sample(sub, time.Now())
 	if held := s.memory.Load() - before; held != heldOverhead+2 {
@@ -46,7 +52,7 @@ func TestBatchMemory(t *testing.T) {
 	if err := s.AddSymbol(Symbol{Name: "x", Type: "BLOB", Size: size}); err != nil {
 		t.Fatal(err)
 	}
-	c := &conn{s: s, ctx: t.Context(), out: make(chan outFrame, 1000), subs: map[uint32]*subscription{}, batches: map[ams.Addr]*batch{}}
+	c := testConn(s, t.Context(), make(chan outFrame, 1000), map[uint32]*subscription{})
 	before := s.memory.Load()
 	const count = 300
 	for i := range uint32(count) {
@@ -83,7 +89,7 @@ func TestUnsubscribeInBatch(t *testing.T) {
 	}
 	one := &subscription{handle: 1, reg: region{0, 2}, cyclic: true, delay: time.Hour}
 	two := &subscription{handle: 2, reg: region{0, 2}, cyclic: true, delay: time.Hour}
-	c := &conn{s: s, ctx: t.Context(), out: make(chan outFrame, 1), subs: map[uint32]*subscription{1: one, 2: two}, batches: map[ams.Addr]*batch{}}
+	c := testConn(s, t.Context(), make(chan outFrame, 1), map[uint32]*subscription{1: one, 2: two})
 	for range 3 {
 		c.sample(one, time.Now())
 		c.sample(two, time.Now())
@@ -106,7 +112,7 @@ func TestSampleWithoutMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub := &subscription{handle: 1, reg: region{0, 2}, cyclic: true, delay: time.Hour}
-	c := &conn{s: s, ctx: t.Context(), out: make(chan outFrame, 2), subs: map[uint32]*subscription{1: sub}, batches: map[ams.Addr]*batch{}}
+	c := testConn(s, t.Context(), make(chan outFrame, 2), map[uint32]*subscription{1: sub})
 	c.sample(sub, time.Now())
 	others := 4096 - s.memory.Load()
 	if !s.reserve(others) {
@@ -129,7 +135,7 @@ func TestLargeUnchanged(t *testing.T) {
 	}
 	small := &subscription{handle: 1, reg: region{0, 2}, cyclic: true, delay: time.Hour}
 	large := &subscription{handle: 2, reg: region{0, batchMemory}, delay: time.Hour, last: make([]byte, batchMemory)}
-	c := &conn{s: s, ctx: t.Context(), out: make(chan outFrame, 2), subs: map[uint32]*subscription{1: small, 2: large}, batches: map[ams.Addr]*batch{}}
+	c := testConn(s, t.Context(), make(chan outFrame, 2), map[uint32]*subscription{1: small, 2: large})
 	c.sample(small, time.Now())
 	c.sample(large, time.Now())
 	if len(c.out) != 0 || len(c.batches) != 1 || c.held != heldOverhead+2 {
@@ -148,7 +154,7 @@ func TestLargeSample(t *testing.T) {
 	}
 	small := &subscription{handle: 1, reg: region{0, 2}, cyclic: true, delay: time.Hour}
 	large := &subscription{handle: 2, reg: region{0, 2 * batchSize}, cyclic: true, delay: time.Hour}
-	c := &conn{s: s, ctx: t.Context(), out: make(chan outFrame, 2), subs: map[uint32]*subscription{1: small, 2: large}, batches: map[ams.Addr]*batch{}}
+	c := testConn(s, t.Context(), make(chan outFrame, 2), map[uint32]*subscription{1: small, 2: large})
 	c.sample(small, time.Now())
 	c.sample(large, time.Now())
 	if len(c.out) != 2 || len(c.batches) != 0 || c.held != 0 {

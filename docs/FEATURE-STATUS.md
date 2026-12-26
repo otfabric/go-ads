@@ -29,7 +29,9 @@ Levels: **tested** (in this repository), **independently verified** (against an 
 | Parts of a symbol by name, such as `Main.motor.speed` | independently verified: the device finds them | independently verified |
 | Method calls, experimental | independently verified, methods of the fixture | independently verified, same |
 | Transactions applied by the PLC program, experimental, contract version 0 | tested, with the reference server and a program of ads-interop, not with TwinCAT | internal reference server, for tests |
-| Reconnection | not implemented | n/a |
+| Reconnection, with subscriptions by name | independently verified for a lost connection; a program that stops or changes: tested, not with TwinCAT | n/a |
+| Several devices behind one address | independently verified | independently verified |
+| Registration with a local TwinCAT router | not implemented | n/a |
 | Identification (UDP) | independently verified | independently verified |
 | Search by broadcast (UDP) | tested on loopback | tested on loopback |
 | Adding a route with a password (UDP) | independently verified, refusal too | independently verified, refusal too |

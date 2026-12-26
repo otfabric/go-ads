@@ -18,10 +18,10 @@ import (
 	"github.com/otfabric/go-ads/internal/transport"
 )
 
-// conn is one connection. read answers its requests one after the other, write
-// sends, and notify looks after the subscriptions.
-type conn struct {
-	s      *Server
+// link is one connection. read answers its requests one after the other, and
+// write sends.
+type link struct {
+	h      *host
 	id     uint64
 	remote netip.AddrPort
 	t      transport.Conn
@@ -30,16 +30,30 @@ type conn struct {
 	once   sync.Once
 	out    chan outFrame
 
-	handleMu   sync.Mutex
-	handles    map[uint32]target
-	nextHandle uint32
+	conns         map[*Server]*conn // h.mu guards it
+	handles, subs atomic.Int32      // of all devices, for the limits
+
+	// The numbers of the last symbol and notification handle. They go on when a
+	// device leaves and another one comes, so what a client kept from the first
+	// one is not a handle of the second.
+	lastHandle, lastSub atomic.Uint32
+}
+
+// conn is what one device keeps for one connection. notify looks after its
+// subscriptions.
+type conn struct {
+	*link
+	s    *Server
+	gone chan struct{} // closed when the device leaves its Router
+
+	handleMu sync.Mutex
+	handles  map[uint32]target
 
 	changed chan struct{} // capacity 1: wakes notify
 	subMu   sync.Mutex
 	subs    map[uint32]*subscription
 	batches map[ams.Addr]*batch // of samples to send, by client
 	held    int64               // memory of the samples in them
-	nextSub uint32
 }
 
 // target is what a handle stands for: the bytes of a symbol, or a method.
@@ -71,29 +85,29 @@ func (s *slot) release() {
 }
 
 // drop releases what a frame holds that is not sent.
-func (c *conn) drop(f outFrame) {
-	c.s.memory.Add(-f.reserved)
+func (c *link) drop(f outFrame) {
+	c.h.memory.Add(-f.reserved)
 	c.freeSlot(f)
 }
 
-func (c *conn) freeSlot(f outFrame) {
+func (c *link) freeSlot(f outFrame) {
 	if f.slot != nil {
 		f.slot.release()
 	}
 }
 
-func (c *conn) close(reason error) {
+func (c *link) close(reason error) {
 	c.once.Do(func() {
 		c.cancel()
 		_ = c.t.Close()
-		c.s.mu.Lock()
-		delete(c.s.conns, c)
-		c.s.mu.Unlock()
-		c.s.event(Event{Kind: ConnectionClosed, ConnID: c.id, Remote: c.remote, Reason: reason.Error()})
+		c.h.mu.Lock()
+		delete(c.h.links, c)
+		c.h.mu.Unlock()
+		c.h.event(Event{Kind: ConnectionClosed, ConnID: c.id, Remote: c.remote, Reason: reason.Error()})
 	})
 }
 
-func (c *conn) write() {
+func (c *link) write() {
 	for {
 		select {
 		case f := <-c.out:
@@ -102,16 +116,16 @@ func (c *conn) write() {
 			// would otherwise make any number of handlers wait for room in it.
 			c.freeSlot(f)
 			_, err := c.t.Write(f.b)
-			c.s.memory.Add(-f.reserved)
+			c.h.memory.Add(-f.reserved)
 			if err != nil {
 				c.close(fmt.Errorf("send: %w", err))
 				continue // ctx has ended: release what is queued
 			}
 			if f.notification {
-				c.s.stats.notifications.Add(1)
+				c.h.stats.notifications.Add(1)
 			}
 			if f.starts != nil {
-				c.start(f.starts)
+				f.starts.conn.start(f.starts)
 			}
 		case <-c.ctx.Done():
 			c.drain()
@@ -123,7 +137,7 @@ func (c *conn) write() {
 // drain releases the queued frames of a connection that ended. Whoever queues
 // a frame calls it when the connection has ended by then: write may have
 // drained the queue before.
-func (c *conn) drain() {
+func (c *link) drain() {
 	for {
 		select {
 		case f := <-c.out:
@@ -135,7 +149,7 @@ func (c *conn) drain() {
 }
 
 // send queues a frame and waits for room.
-func (c *conn) send(f outFrame) {
+func (c *link) send(f outFrame) {
 	select {
 	case c.out <- f:
 		if c.ctx.Err() != nil {
@@ -148,7 +162,7 @@ func (c *conn) send(f outFrame) {
 
 // answer sends the answer to a request: a return code, and data after it for
 // CodeOK.
-func (c *conn) answer(h ams.Header, code adscodec.ReturnCode, data []byte) {
+func (c *link) answer(h ams.Header, code adscodec.ReturnCode, data []byte) {
 	c.send(answerFrame(h, code, data))
 }
 
@@ -175,7 +189,7 @@ func fixedFields(command uint16) int {
 }
 
 // refuseFrame answers with an error in the AMS header and no data.
-func (c *conn) refuseFrame(h ams.Header, code adscodec.ReturnCode) {
+func (c *link) refuseFrame(h ams.Header, code adscodec.ReturnCode) {
 	c.send(outFrame{b: answerHeader(h, code, 0)})
 }
 
@@ -189,15 +203,15 @@ func answerHeader(req ams.Header, code adscodec.ReturnCode, n int) []byte {
 // data answers a Read or ReadWrite with size bytes, which add appends to the
 // frame. They must fit what the client asked for, limit. The memory is reserved
 // before it is allocated, and copied once.
-func (c *conn) data(h ams.Header, size int, limit uint32, add func(b []byte) []byte) {
+func (c *link) data(h ams.Header, size int, limit uint32, add func(b []byte) []byte) {
 	c.send(c.dataFrame(h, size, limit, add))
 }
 
-func (c *conn) dataFrame(h ams.Header, size int, limit uint32, add func(b []byte) []byte) outFrame {
-	if uint64(size) > uint64(limit) || size+8 > c.s.cfg.limits.FrameData {
+func (c *link) dataFrame(h ams.Header, size int, limit uint32, add func(b []byte) []byte) outFrame {
+	if uint64(size) > uint64(limit) || size+8 > c.h.cfg.limits.FrameData {
 		return answerFrame(h, adscodec.CodeInvalidSize, nil)
 	}
-	if !c.s.reserve(int64(size)) {
+	if !c.h.reserve(int64(size)) {
 		return answerFrame(h, adscodec.CodeNoMemory, nil)
 	}
 	b := adscodec.AppendResult(answerHeader(h, 0, size+8), adscodec.CodeOK)
@@ -205,7 +219,7 @@ func (c *conn) dataFrame(h ams.Header, size int, limit uint32, add func(b []byte
 	return outFrame{b: add(b), reserved: int64(size)}
 }
 
-func (c *conn) counted(h ams.Header, data []byte, limit uint32) {
+func (c *link) counted(h ams.Header, data []byte, limit uint32) {
 	c.data(h, len(data), limit, appendTo(data))
 }
 
@@ -213,7 +227,7 @@ func appendTo(data []byte) func([]byte) []byte {
 	return func(b []byte) []byte { return append(b, data...) }
 }
 
-func (c *conn) read() {
+func (c *link) read() {
 	for {
 		h, err := c.t.Next()
 		if err == nil {
@@ -221,7 +235,7 @@ func (c *conn) read() {
 		}
 		if err != nil {
 			if errors.Is(err, transport.ErrFraming) {
-				c.s.stats.malformed.Add(1)
+				c.h.stats.malformed.Add(1)
 			}
 			c.close(err)
 			return
@@ -230,38 +244,72 @@ func (c *conn) read() {
 }
 
 // request handles one frame. An error ends the connection.
-func (c *conn) request(h ams.Header) error {
-	if !c.s.allowed(h.Source.NetID, c.remote.Addr()) {
+func (c *link) request(h ams.Header) error {
+	if !c.h.allowed(h.Source.NetID, c.remote.Addr()) {
 		return fmt.Errorf("no route for AMS NetID %s", h.Source.NetID)
 	}
 	if h.StateFlags&adscodec.FlagResponse != 0 || h.StateFlags&adscodec.FlagCommand == 0 {
-		c.s.stats.malformed.Add(1)
+		c.h.stats.malformed.Add(1)
 		return nil
 	}
-	c.s.stats.requests.Add(1)
-	switch {
-	case h.Target.NetID != c.s.addr.NetID:
-		c.refuseFrame(h, adscodec.CodeTargetMachineNotFound)
-		return nil
-	case h.Target.Port != c.s.addr.Port:
-		c.refuseFrame(h, adscodec.CodeTargetPortNotFound)
+	c.h.stats.requests.Add(1)
+	d, code := c.device(h.Target)
+	if d == nil {
+		c.refuseFrame(h, code)
 		return nil
 	}
 	reserved := int64(h.Length)
-	if !c.s.reserve(reserved) {
+	if !c.h.reserve(reserved) {
 		c.answer(h, adscodec.CodeNoMemory, nil)
 		return nil
 	}
 	body, err := c.t.Body()
 	if err != nil {
-		c.s.memory.Add(-reserved)
+		c.h.memory.Add(-reserved)
 		return err
 	}
-	if c.command(h, body) { // a handler has the body now
+	if d.command(h, body) { // a handler has the body now
 		return nil
 	}
-	c.s.memory.Add(-reserved)
+	c.h.memory.Add(-reserved)
 	return nil
+}
+
+// device returns what the device at addr keeps for this connection, or why there
+// is none. The two codes are those that Beckhoff documents for a router: the
+// machine was not found, or the port on it was not.
+func (c *link) device(addr ams.Addr) (*conn, adscodec.ReturnCode) {
+	c.h.mu.Lock()
+	defer c.h.mu.Unlock()
+	s := c.h.devices[addr]
+	if s == nil {
+		for a := range c.h.devices {
+			if a.NetID == addr.NetID {
+				return nil, adscodec.CodeTargetPortNotFound
+			}
+		}
+		return nil, adscodec.CodeTargetMachineNotFound
+	}
+	d := c.conns[s]
+	if d == nil {
+		d = newConn(c, s)
+		c.conns[s] = d
+		c.h.goLocked(true, d.notify)
+	}
+	return d, adscodec.CodeOK
+}
+
+func newConn(l *link, s *Server) *conn {
+	return &conn{link: l, s: s, gone: make(chan struct{}), changed: make(chan struct{}, 1), handles: map[uint32]target{}, subs: map[uint32]*subscription{}, batches: map[ams.Addr]*batch{}}
+}
+
+// take counts one more of n, unless there are limit already.
+func take(n *atomic.Int32, limit int) bool {
+	if int(n.Add(1)) > limit {
+		n.Add(-1)
+		return false
+	}
+	return true
 }
 
 // command carries out one request. It returns true when a handler took over
@@ -298,16 +346,16 @@ func (c *conn) command(h ams.Header, body []byte) bool {
 	case adscodec.CmdWriteControl:
 		var r adscodec.WriteControlRequest
 		if r, err = adscodec.ParseWriteControlRequest(body); err == nil {
-			c.s.mu.Lock()
+			c.s.deviceMu.Lock()
 			handler := c.s.control
-			c.s.mu.Unlock()
+			c.s.deviceMu.Unlock()
 			return c.handle(h, handler, adscodec.CodeServiceNotSupported, true, Request{ADSState: r.ADSState, DeviceState: r.DeviceState, Data: r.Data})
 		}
 	case adscodec.CmdAddNotification:
 		var r adscodec.AddNotificationRequest
 		if r, err = adscodec.ParseAddNotificationRequest(body, c.s.cfg.compatible&DotNetAddNotification != 0); err == nil {
 			if len(body) < adscodec.AddNotificationLen {
-				c.s.stats.compatibility.Add(1)
+				c.h.stats.compatibility.Add(1)
 			}
 			c.subscribe(h, r)
 		}
@@ -320,7 +368,7 @@ func (c *conn) command(h ams.Header, body []byte) bool {
 		c.answer(h, adscodec.CodeServiceNotSupported, nil)
 	}
 	if err != nil {
-		c.s.stats.malformed.Add(1)
+		c.h.stats.malformed.Add(1)
 		c.answer(h, adscodec.CodeInvalidSize, nil)
 	}
 	return false
@@ -362,7 +410,7 @@ func (c *conn) readRequest(h ams.Header, r adscodec.ReadRequest) bool {
 }
 
 // readLength is what a handler may return for a request of n bytes.
-func (c *conn) readLength(n uint32) int { return int(min(n, uint32(c.s.cfg.limits.FrameData))) }
+func (c *conn) readLength(n uint32) int { return int(min(n, uint32(c.h.cfg.limits.FrameData))) }
 
 // readOwn reads from an index group of the server. It returns false for any
 // other.
@@ -437,6 +485,7 @@ func (c *conn) writeOwn(h ams.Header, r adscodec.WriteRequest) (adscodec.ReturnC
 		defer c.handleMu.Unlock()
 		if _, ok := c.handles[handle]; err == nil && ok {
 			delete(c.handles, handle)
+			c.link.handles.Add(-1)
 			code = adscodec.CodeOK
 		}
 		return code, true
@@ -452,7 +501,7 @@ func (c *conn) changeEvent(h ams.Header, group, offset uint32, code adscodec.Ret
 	if code != adscodec.CodeOK {
 		kind = ChangeRefused
 	}
-	c.s.event(Event{Kind: kind, ConnID: c.id, Remote: c.remote, Source: h.Source, InvokeID: h.InvokeID, Command: h.Command, Group: group, Offset: offset, Code: code, Reason: reason})
+	c.h.event(Event{Kind: kind, ConnID: c.id, Remote: c.remote, Source: h.Source, Target: h.Target, InvokeID: h.InvokeID, Command: h.Command, Group: group, Offset: offset, Code: code, Reason: reason})
 }
 
 func (c *conn) readWriteRequest(h ams.Header, r adscodec.ReadWriteRequest) bool {
@@ -516,16 +565,23 @@ func (c *conn) readWriteOwn(r adscodec.ReadWriteRequest) (outcome, bool) {
 	}
 	c.handleMu.Lock()
 	defer c.handleMu.Unlock()
-	if len(c.handles) >= c.s.cfg.limits.Handles {
+	if c.handles == nil || !take(&c.link.handles, c.h.cfg.limits.Handles) { // nil: the device left the router
 		return failed(adscodec.CodeNoMoreHandles), true
 	}
-	for c.nextHandle++; ; c.nextHandle++ {
-		if _, used := c.handles[c.nextHandle]; !used && c.nextHandle != 0 {
-			break
+	handle := unused(&c.lastHandle, c.handles)
+	c.handles[handle] = target{region{e.Offset, e.Size}, method}
+	return bytesOutcome(adscodec.AppendHandle(nil, handle)), true
+}
+
+// unused returns the next number that is not 0 and not in use. A number comes
+// back only after all others were given out.
+func unused[T any](last *atomic.Uint32, used map[uint32]T) uint32 {
+	for {
+		n := last.Add(1)
+		if _, taken := used[n]; !taken && n != 0 {
+			return n
 		}
 	}
-	c.handles[c.nextHandle] = target{region{e.Offset, e.Size}, method}
-	return bytesOutcome(adscodec.AppendHandle(nil, c.nextHandle)), true
 }
 
 func decodeName(b []byte) string {
@@ -582,7 +638,7 @@ func (c *conn) handle(h ams.Header, fn Handler, none adscodec.ReturnCode, change
 // over. event gets the return code of the request, and a reason when fn
 // returned after the request had ended.
 func (c *conn) run(h ams.Header, limit int, held int64, event func(adscodec.ReturnCode, string), fn func(context.Context) (adscodec.ReturnCode, []byte)) bool {
-	s := c.s
+	s := c.h
 	select {
 	case s.handlers <- struct{}{}:
 	default:
@@ -625,7 +681,7 @@ func (c *conn) run(h ams.Header, limit int, held int64, event func(adscodec.Retu
 		return false
 	}
 	s.goLocked(true, func() { // the time limit of the wait
-		timer := time.NewTimer(s.cfg.handlerTimeout)
+		timer := time.NewTimer(c.s.cfg.handlerTimeout)
 		defer timer.Stop()
 		select {
 		case <-timer.C:

@@ -15,6 +15,15 @@
 //	defer s.Close()
 //	return s.ListenAndServe("192.0.2.10:48898")
 //
+// A [Router] has several of them behind one address, as TwinCAT has. They share its
+// routes and limits:
+//
+//	r, err := server.NewRouter(server.WithRoute(clientNetID, clientIP))
+//	if err != nil {
+//		return err
+//	}
+//	err = errors.Join(r.Add(plc), r.Add(motion))
+//
 // # Security
 //
 // ADS has no encryption and no authentication. The server is closed by
