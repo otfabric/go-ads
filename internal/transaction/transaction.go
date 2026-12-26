@@ -1,197 +1,280 @@
 // SPDX-License-Identifier: MIT
 
-// Package transaction is a model of the transactions of ADR 0007: the rules of
-// the PLC program in [Program], and what a client may conclude in [Tracker].
-// It sends nothing and has no wire format.
-//
-// It shows that the rules fit together. It does not show that a TwinCAT
-// runtime can follow them: no part of this was tried on a device.
 package transaction
 
 import (
-	"crypto/sha256"
+	"context"
+	"errors"
 	"fmt"
+	"time"
+
+	"github.com/otfabric/go-ads/client"
+	"github.com/otfabric/go-ads/internal/transaction/contract"
+	"github.com/otfabric/go-ads/internal/transaction/model"
 )
 
-// Version is that of the contract. It stays 0 until the contract was validated
-// on a device, and nothing is kept compatible with it.
-const Version = 0
+// Schema identifies the structure of the values. The author of the PLC program
+// declares it with that structure, and changes it with it. The caller gives the
+// one it was written for.
+type Schema [16]byte
 
-type (
-	// Generation names one unbroken memory of a program for records. Zero is none.
-	Generation [16]byte
-	// ID is what the caller makes for one transaction, at random.
-	ID [16]byte
-	// Schema identifies the structure of the values.
-	Schema [16]byte
-	// Digest is SHA-256 over the encoded values, made by the client. It ties a
-	// receipt to its values. The program stores and compares it, and does not
-	// check that the values it got have this digest.
-	Digest [sha256.Size]byte
-)
-
-// Revision tells one state of the program from another.
-type Revision struct {
-	OnlineChanges uint32
-	Timestamp     uint32
+// Block is a function block instance that takes transactions, with the types
+// its values are converted with. Any number of goroutines may use it. It keeps
+// nothing open on the device.
+type Block struct {
+	d      *client.Device
+	types  *client.Types
+	name   string
+	values string // type
+	schema Schema
 }
 
-// DigestOf returns the digest of encoded values.
-func DigestOf(values []byte) Digest { return sha256.Sum256(values) }
-
-// Identity is the complete identity of a transaction, without the address of
-// the program. It never changes: another generation or identifier is another
-// transaction.
-type Identity struct {
-	Version    uint32
-	Schema     Schema
-	Generation Generation
-	ID         ID
-	Revision   Revision // that the values were converted with
-	Digest     Digest
-}
-
-// State is that of a record.
-type State uint8
-
-const (
-	StatePending   State = iota + 1
-	StateApplied         // all values were assigned, in one cycle
-	StateRejected        // nothing was applied and nothing will be
-	StateCancelled       // the same, because of a Cancel
-)
-
-// Final tells whether the state can no longer change.
-func (s State) Final() bool { return s > StatePending && s <= StateCancelled }
-
-// Reason tells why a transaction was rejected.
-type Reason uint8
-
-const (
-	ReasonRevision Reason = iota + 1 // the program has another revision, on receipt or when it was to be applied
-	ReasonValues                     // a value is not acceptable
-	ReasonRestart                    // the program restarted before it was applied
-)
-
-// Record is what the program remembers and tells about a transaction. It is
-// found by generation and identifier. It is about the transaction of a receipt
-// only when the whole identity is equal.
-type Record struct {
-	Identity
-	State           State
-	Reason          Reason // of StateRejected
-	CancelRequested bool   // while StatePending: the task has not decided yet
-}
-
-// Answer is that to one request. It is not the state of the transaction.
-type Answer uint8
-
-const (
-	// AnswerRecord comes with the record. No other answer gives a state.
-	AnswerRecord Answer = iota + 1
-	// AnswerNoRecord is for Status only. A Submit can still be on its way.
-	AnswerNoRecord
-	// RefusedOther: the identifier has a record with another identity, which
-	// comes with it.
-	RefusedOther
-	// RefusedGeneration says nothing about the transaction: it can have been
-	// applied in the generation that ended.
-	RefusedGeneration
-
-	// With those below this request did nothing, and there was no record. That
-	// is no outcome: it does not say what another request did or will do.
-
-	RefusedNoGeneration
-	RefusedVersion
-	RefusedSchema
-	RefusedClosing
-	RefusedFull
-)
-
-func (a Answer) String() string {
-	names := [...]string{"no answer", "record", "no record", "refused: other identity", "refused: generation",
-		"refused: no generation", "refused: version", "refused: schema", "refused: closing", "refused: full"}
-	if int(a) < len(names) {
-		return names[a]
+// Open checks that the function block name of the device has the contract and
+// the schema, and that the device tells about online changes. types is that of
+// the same device and client; see [client.Device.Types].
+//
+// An error matches [client.ErrNotSent] and the cause: [ErrIncompatible],
+// [client.ErrNoOnlineChangeDetection], [client.ErrStaleTypes] or that of a
+// request. No option makes up for a device that lacks something.
+//
+// After an online change the block is of no use: Prepare and Submit fail with
+// [client.ErrStaleTypes]. Read the types and open it again.
+func Open(ctx context.Context, d *client.Device, types *client.Types, name string, schema Schema) (*Block, error) {
+	fail := func(err error) (*Block, error) {
+		return nil, &failure{fmt.Sprintf("open %q", name), NotSent, err}
 	}
-	return fmt.Sprintf("answer %d", uint8(a))
-}
-
-// Reply answers a request. Record is set with AnswerRecord and RefusedOther.
-type Reply struct {
-	Answer Answer
-	Record Record
-}
-
-// Valid tells whether a program that follows the contract can give the reply. A
-// client gets it from a device, so it can be anything. A program makes records
-// only of its own version, and only while it has a generation.
-func (r Reply) Valid() bool {
-	switch r.Answer {
-	case AnswerRecord, RefusedOther:
-	default:
-		return r.Answer >= AnswerNoRecord && r.Answer <= RefusedFull && r.Record == Record{}
+	if err := types.Check(ctx); err != nil {
+		return fail(err)
 	}
-	if r.Record.Version != Version || r.Record.Generation == (Generation{}) {
-		return false
+	if r := types.Revision(); !r.HasOnlineChanges || !r.HasTimestamp {
+		return fail(fmt.Errorf("%w: %v", client.ErrNoOnlineChangeDetection, r))
 	}
-	switch r.Record.State {
-	case StatePending:
-		return r.Record.Reason == 0
-	case StateRejected:
-		return r.Record.Reason >= ReasonRevision && r.Record.Reason <= ReasonRestart && !r.Record.CancelRequested
+	values, err := check(ctx, d, types, name)
+	if err != nil {
+		return fail(err)
 	}
-	return r.Record.State.Final() && r.Record.Reason == 0 && !r.Record.CancelRequested
+	b := &Block{d: d, types: types, name: name, values: values, schema: schema}
+	if _, err := b.describe(ctx); err != nil {
+		return fail(err)
+	}
+	return b, nil
 }
 
-// Description is the answer to Describe.
-type Description struct {
-	Version       uint32
-	Schema        Schema
-	Generation    Generation // zero: no transactions
-	Closing       bool       // the generation is about to end
-	Records       int        // that fit in a generation
-	FreeForSubmit int
-	FreeForCancel int
+// check returns the type of the values of a function block with the contract.
+func check(ctx context.Context, d *client.Device, types *client.Types, name string) (string, error) {
+	symbol, err := d.Symbol(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	return contract.Check(types, symbol.Type)
 }
 
-// Valid tells whether a program that follows the contract can say this. Without
-// a generation it has no room and none to end. With one, it has room for a
-// Submit until there are records, because not all room is reserved for Cancel.
-func (d Description) Valid() bool {
+func (b *Block) describe(ctx context.Context) (model.Description, error) {
+	r, err := b.d.CallMethod(ctx, b.types, b.name, contract.Describe, nil)
+	if err != nil {
+		return model.Description{}, err
+	}
+	d, err := contract.ToDescription(r.Return)
+	if err != nil {
+		return d, fmt.Errorf("%w: %w", client.ErrInvalidAnswer, err)
+	}
+	if d.Version != model.Version || d.Schema != model.Schema(b.schema) {
+		return d, fmt.Errorf("%w: version %d, schema %x", ErrIncompatible, d.Version, d.Schema)
+	}
+	return d, nil
+}
+
+// Prepare converts the values and makes a transaction for them. It asks the
+// program for its generation and changes nothing. Store the receipt before you
+// submit it.
+//
+// An error matches [client.ErrNotSent] and the cause, such as [ErrNoTransactions].
+// Every call makes a new transaction. To try the same one again, submit its
+// receipt again.
+func (b *Block) Prepare(ctx context.Context, values any) (Receipt, error) {
+	fail := func(err error) (Receipt, error) {
+		return Receipt{}, &failure{fmt.Sprintf("prepare for %q", b.name), NotSent, err}
+	}
+	encoded, err := b.types.Encode(b.values, values)
+	if err != nil {
+		return fail(err)
+	}
+	d, err := b.describe(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	r := b.types.Revision()
+	t, err := model.Prepare(d, model.Schema(b.schema), model.Revision{OnlineChanges: r.OnlineChanges, Timestamp: r.Timestamp}, encoded)
+	if err != nil {
+		return fail(err)
+	}
+	return newReceipt(b.d.Addr(), b.name, t), nil
+}
+
+// Submit hands the values to the program once, and waits until it has decided
+// or ctx ends. values has to be what the receipt was prepared with, or nothing
+// is sent and the error matches [ErrValuesChanged]. The digest of the receipt is
+// compared with the bytes that are sent.
+//
+// Without an error the outcome is final. It can be [Rejected]: look at it. With
+// an error, the package documentation says what is known. When no valid answer to
+// the Submit came back, the program is asked for the status, once. The Submit is
+// never repeated.
+//
+// To submit the same receipt again is safe: the program applies a transaction at
+// most once, and answers with what it has.
+func (b *Block) Submit(ctx context.Context, receipt Receipt, values any) (Result, error) {
+	const action = "submit"
+	s := receipt.s
 	switch {
-	case d.Records < 1 || d.FreeForSubmit < 0 || d.FreeForSubmit > d.FreeForCancel || d.FreeForCancel > d.Records:
-		return false
-	case d.Generation == Generation{}:
-		return !d.Closing && d.FreeForCancel == 0
+	case s == nil:
+		return Result{Outcome: NotSent}, &failure{action, NotSent, ErrReceipt}
+	case !s.is(b.d.Addr(), b.name) || s.id.Schema != model.Schema(b.schema):
+		return s.refused(action, fmt.Errorf("%w: the block is %q on %v", ErrReceipt, b.name, b.d.Addr()))
 	}
-	return d.FreeForSubmit > 0 || d.FreeForCancel < d.Records
+	// The values are converted once, by the call. What the receipt is compared
+	// with are the bytes that go out: the program does not check the digest.
+	compared := false
+	r, err := b.d.CallMethod(ctx, b.types, b.name, contract.Submit, map[string]any{
+		contract.Identity: contract.FromIdentity(s.id), contract.Values: values,
+	}, client.WithInputCheck(func(inputs []byte) error {
+		err := s.submitting(inputs[contract.IdentitySize:])
+		compared = err == nil
+		return err
+	}))
+	switch {
+	case !compared: // so nothing was sent, and the values can be others
+		return s.refused(action, err)
+	case errors.Is(err, client.ErrNotSent):
+		s.notSent()
+		return s.result(action, err)
+	}
+	a := &asker{d: b.d, types: b.types, s: s}
+	return s.result(action, a.finish(ctx, model.RequestSubmit, r.Return, err))
 }
 
-// Request is a method that is about one transaction.
-type Request uint8
+// Status asks the program once what became of a transaction, and changes
+// nothing. c is a connection to the router of the device. It reads the types of
+// the device, so it works in another process and after an online change.
+//
+// Without an error the outcome is final. That the program has no record is
+// [ErrNoRecord], and proves nothing: only [Cancel] does.
+func Status(ctx context.Context, c *client.Client, receipt Receipt) (Result, error) {
+	return ask(ctx, c, receipt, model.RequestStatus)
+}
 
+// Cancel makes sure that a transaction is not applied from now on, and waits
+// until the program has decided or ctx ends. Without an error the outcome is
+// final, and it can be [Applied]: the program was faster. A Submit that arrives
+// later is not applied.
+//
+// The cancellation is sent once. When no valid answer comes back, the program is
+// asked for the status, once.
+func Cancel(ctx context.Context, c *client.Client, receipt Receipt) (Result, error) {
+	return ask(ctx, c, receipt, model.RequestCancel)
+}
+
+func ask(ctx context.Context, c *client.Client, receipt Receipt, q model.Request) (Result, error) {
+	action := methods[q]
+	s := receipt.s
+	if s == nil {
+		return Result{}, &failure{action, Unknown, ErrReceipt}
+	}
+	a := &asker{d: c.Device(s.device), s: s}
+	v, err := a.call(ctx, q)
+	if q == model.RequestStatus {
+		_, err = s.learn(q, v, err)
+		if err == nil && s.outcome() == Pending {
+			err = errNotDecided
+		}
+		return s.result(action, err)
+	}
+	return s.result(action, a.finish(ctx, q, v, err))
+}
+
+var methods = map[model.Request]string{model.RequestSubmit: contract.Submit, model.RequestStatus: contract.Status, model.RequestCancel: contract.Cancel}
+
+var errNotDecided = errors.New("the program has not decided yet")
+
+// The time between two questions for the status, which doubles from the first
+// to the last.
 const (
-	RequestSubmit Request = iota + 1
-	RequestStatus
-	RequestCancel
+	pollFirst = 20 * time.Millisecond
+	pollLast  = 500 * time.Millisecond
 )
 
-// Answers tells whether a program that follows the contract can answer the
-// request with r. Without that, a client would believe a record that has
-// nothing to do with its question.
-func (r Reply) Answers(q Request, id Identity) bool {
-	switch r.Answer {
-	case AnswerRecord:
-		return r.Record.Identity == id && (q != RequestCancel || r.Record.State != StatePending || r.Record.CancelRequested)
-	case RefusedOther:
-		return r.Record.Identity != id && r.Record.Generation == id.Generation && r.Record.ID == id.ID
-	case RefusedGeneration, RefusedNoGeneration:
-		return true
-	case AnswerNoRecord:
-		return q == RequestStatus
-	case RefusedClosing:
-		return q == RequestSubmit
+// asker asks about one transaction. It reads the types again when they are
+// stale, because the question does not depend on the program.
+type asker struct {
+	d     *client.Device
+	types *client.Types // nil: to be read
+	s     *state
+}
+
+// call calls Status or Cancel. A Cancel is sent at most once.
+func (a *asker) call(ctx context.Context, q model.Request) (v any, err error) {
+	for range 3 { // a program that changes all the time gets no answer
+		if v, err = a.try(ctx, q); !errors.Is(err, client.ErrStaleTypes) || q == model.RequestCancel && !errors.Is(err, client.ErrNotSent) {
+			break
+		}
+		a.types = nil
 	}
-	return q != RequestStatus
+	return v, err
+}
+
+func (a *asker) try(ctx context.Context, q model.Request) (any, error) {
+	if a.types == nil {
+		types, err := a.d.Types(ctx)
+		if err == nil {
+			_, err = check(ctx, a.d, types, a.s.instance)
+		}
+		if err != nil {
+			return nil, &failure{"read the methods", NotSent, err}
+		}
+		a.types = types
+	}
+	r, err := a.d.CallMethod(ctx, a.types, a.s.instance, methods[q], map[string]any{contract.Identity: contract.FromIdentity(a.s.id)})
+	return r.Return, err
+}
+
+// finish takes the answer to a Submit or a Cancel, and waits for a final state.
+func (a *asker) finish(ctx context.Context, q model.Request, v any, err error) error {
+	sent := !errors.Is(err, client.ErrNotSent)
+	answered, err := a.s.learn(q, v, err)
+	if !answered && sent && ctx.Err() == nil {
+		// The program can have it all the same.
+		v, again := a.call(ctx, model.RequestStatus)
+		if _, again = a.s.learn(model.RequestStatus, v, again); again != nil {
+			return fmt.Errorf("%w; and then the status: %w", err, again)
+		}
+		err = nil
+	}
+	if err != nil {
+		return err
+	}
+	for wait := pollFirst; a.s.outcome() == Pending; wait = min(2*wait, pollLast) {
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ended(ctx)
+		case <-timer.C:
+		}
+		v, err := a.call(ctx, model.RequestStatus)
+		if err != nil && ctx.Err() != nil {
+			return ended(ctx) // the last answer still holds
+		}
+		if _, err := a.s.learn(model.RequestStatus, v, err); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ended(ctx context.Context) error {
+	err := ctx.Err()
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %w", client.ErrTimeout, err)
+	}
+	return err
 }

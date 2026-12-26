@@ -40,21 +40,6 @@ The reference with every signature is on [pkg.go.dev](https://pkg.go.dev/github.
 
 A client does not reconnect and never repeats a request. `Close` and `Unsubscribe` do not wait for a notification handler; `Done` and `Wait` do.
 
-## Package `transaction`
-
-**Experimental**, with version 0 of a contract that no TwinCAT device was tried with ([ADR 0007](docs/adr/0007-plc-side-transactions.md)). The device needs a function block that follows it.
-
-| Identifier | Purpose |
-|---|---|
-| `Open`, `Block`, `Schema` | A function block instance that takes transactions. `Open` checks the contract, the schema of the values, and that the device tells about online changes |
-| `Block.Prepare`, `Receipt` | Makes a transaction for values and changes nothing. The receipt identifies it: store it as JSON before you submit. Its checksum finds accidental damage, and not a change made on purpose. `Device`, `Instance`, `String` |
-| `Block.Submit` | Sends the values once, after it compared their bytes with the digest of the receipt, and waits until the program has decided or the context ends |
-| `Status`, `Cancel` | Ask about a transaction, or make sure that it is not applied from now on. They need a connection and a receipt, also in another process and after an online change |
-| `Result`, `Outcome`, `Reason` | What is known: `Applied`, `Rejected` with `ReasonRevision`, `ReasonValues` or `ReasonRestart`, `Cancelled`, `Pending`, `NotSent`, `Unknown`; `Outcome.Final` |
-| `ErrPending`, `ErrIncompatible`, `ErrNoTransactions`, `ErrValuesChanged`, `ErrReceipt`, `ErrClosing`, `ErrFull`, `ErrGenerationEnded`, `ErrNoRecord`, `ErrOtherTransaction` | See [ERRORS.md](ERRORS.md#transactions) |
-
-Without an error the outcome is final. It can be `Rejected`, so look at it. A transaction is never submitted twice by the package, and there is no fallback to an ordinary write.
-
 ## Package `server`
 
 | Identifier | Purpose |

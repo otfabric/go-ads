@@ -35,7 +35,7 @@ No TwinCAT runtime and no Beckhoff device was tested.
 
 ## Our client's transactions
 
-Package `transaction` against a program in C# of [ads-interop](https://github.com/otfabric/ads-interop/blob/main/docs/TRANSACTIONS.md), behind the .NET server. It is a second implementation of the rules in [ADR 0007](docs/adr/0007-plc-side-transactions.md), written from that record without code of this module. It has the same maintainer. The contract is experimental and not from Beckhoff, and **this is no evidence that it works with TwinCAT**.
+The package `internal/transaction`, which is [not released](docs/TRANSACTIONS.md), against a program in C# of [ads-interop](https://github.com/otfabric/ads-interop/blob/main/docs/TRANSACTIONS.md), behind the .NET server. It is a second implementation of the rules in [ADR 0007](docs/adr/0007-plc-side-transactions.md), written from that record without code of this module. It has the same maintainer. The contract is experimental and not from Beckhoff, and **this is no evidence that it works with TwinCAT**.
 
 | What | Result |
 |---|---|
@@ -45,7 +45,7 @@ Package `transaction` against a program in C# of [ads-interop](https://github.co
 | Online change before the submission, and while pending | Not sent, and rejected. The change is a counter that goes up: no type changes |
 | Restarts with and without records, a new generation, no free records | Works, and stays unknown where the record is lost |
 | Contradictory answers, and contracts that do not fit | Refused: an unknown outcome, or an error of `Open` |
-| The model in `internal/transaction`, given the same random requests and events | The same answers, and each kind of answer occurs |
+| The model in `internal/transaction/model`, given the same random requests and events | The same answers, and each kind of answer occurs |
 
 ## Our client's sum commands
 

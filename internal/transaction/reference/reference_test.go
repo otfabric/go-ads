@@ -18,17 +18,17 @@ import (
 	"github.com/otfabric/go-ads/ams"
 	"github.com/otfabric/go-ads/client"
 	"github.com/otfabric/go-ads/internal/pipe"
-	"github.com/otfabric/go-ads/internal/transaction"
 	"github.com/otfabric/go-ads/internal/transaction/contract"
+	"github.com/otfabric/go-ads/internal/transaction/model"
 	"github.com/otfabric/go-ads/internal/transaction/reference"
 	"github.com/otfabric/go-ads/server"
 )
 
 var (
 	plc    = ams.Addr{NetID: ams.NetID{192, 0, 2, 10, 1, 1}, Port: 851}
-	schema = transaction.Schema{1, 2, 3}
+	schema = model.Schema{1, 2, 3}
 	config = reference.Config{Name: "Main.recipe", Values: "ST_Recipe", Target: "Main.active", Schema: schema,
-		Revision: transaction.Revision{OnlineChanges: 3, Timestamp: 1700000000}, Records: 4, Reserved: 1, Previous: 1}
+		Revision: model.Revision{OnlineChanges: 3, Timestamp: 1700000000}, Records: 4, Reserved: 1, Previous: 1}
 )
 
 func newServer(t *testing.T) *server.Server {
@@ -141,7 +141,7 @@ func (p *peer) call(method string, in map[string]any) (any, error) {
 	return r.Return, err
 }
 
-func (p *peer) describe() transaction.Description {
+func (p *peer) describe() model.Description {
 	p.t.Helper()
 	v, err := p.call(contract.Describe, nil)
 	if err != nil {
@@ -161,10 +161,10 @@ func encoded(speed int) []byte {
 	return binary.LittleEndian.AppendUint32(b, uint32(2*speed))
 }
 
-func (p *peer) prepare(speed int) *transaction.Tracker {
+func (p *peer) prepare(speed int) *model.Tracker {
 	p.t.Helper()
 	r := p.types.Revision()
-	tr, err := transaction.Prepare(p.describe(), schema, transaction.Revision{OnlineChanges: r.OnlineChanges, Timestamp: r.Timestamp}, encoded(speed))
+	tr, err := model.Prepare(p.describe(), schema, model.Revision{OnlineChanges: r.OnlineChanges, Timestamp: r.Timestamp}, encoded(speed))
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func (p *peer) prepare(speed int) *transaction.Tracker {
 }
 
 // tell passes the answer to the tracker, or that there is none.
-func (p *peer) tell(tr *transaction.Tracker, v any, err error) (transaction.Reply, error) {
+func (p *peer) tell(tr *model.Tracker, v any, err error) (model.Reply, error) {
 	p.t.Helper()
 	if err != nil {
 		if errors.Is(err, client.ErrNotSent) {
@@ -180,7 +180,7 @@ func (p *peer) tell(tr *transaction.Tracker, v any, err error) (transaction.Repl
 		} else {
 			tr.Lost()
 		}
-		return transaction.Reply{}, err
+		return model.Reply{}, err
 	}
 	r, err := contract.ToReply(v)
 	if err != nil {
@@ -190,7 +190,7 @@ func (p *peer) tell(tr *transaction.Tracker, v any, err error) (transaction.Repl
 	return r, nil
 }
 
-func (p *peer) submit(tr *transaction.Tracker, speed int) (transaction.Reply, error) {
+func (p *peer) submit(tr *model.Tracker, speed int) (model.Reply, error) {
 	p.t.Helper()
 	if err := tr.Submitting(encoded(speed)); err != nil {
 		p.t.Fatal(err)
@@ -199,7 +199,7 @@ func (p *peer) submit(tr *transaction.Tracker, speed int) (transaction.Reply, er
 	return p.tell(tr, v, err)
 }
 
-func (p *peer) mustSubmit(tr *transaction.Tracker, speed int) transaction.Reply {
+func (p *peer) mustSubmit(tr *model.Tracker, speed int) model.Reply {
 	p.t.Helper()
 	r, err := p.submit(tr, speed)
 	if err != nil {
@@ -208,7 +208,7 @@ func (p *peer) mustSubmit(tr *transaction.Tracker, speed int) transaction.Reply 
 	return r
 }
 
-func (p *peer) ask(method string, tr *transaction.Tracker) transaction.Reply {
+func (p *peer) ask(method string, tr *model.Tracker) model.Reply {
 	p.t.Helper()
 	v, err := p.call(method, map[string]any{contract.Identity: contract.FromIdentity(tr.Identity())})
 	if err != nil {
@@ -241,14 +241,14 @@ func TestApplyAndCancel(t *testing.T) {
 		first, second := p.prepare(10), p.prepare(20)
 		p.mustSubmit(first, 10)
 		p.mustSubmit(second, 20)
-		want(t, "before the cycle", first.Outcome(), transaction.Pending)
+		want(t, "before the cycle", first.Outcome(), model.Pending)
 		b.active(0)
 		want(t, "cancel requested", p.ask(contract.Cancel, second).Record.CancelRequested, true)
 		b.Cycle()
 		p.ask(contract.Status, first)
 		p.ask(contract.Status, second)
-		want(t, "first", first.Outcome(), transaction.Applied)
-		want(t, "second", second.Outcome(), transaction.Cancelled)
+		want(t, "first", first.Outcome(), model.Applied)
+		want(t, "second", second.Outcome(), model.Cancelled)
 		b.active(10)
 
 		// A cancellation that comes first keeps out the Submit after it.
@@ -256,11 +256,11 @@ func TestApplyAndCancel(t *testing.T) {
 		p.ask(contract.Cancel, late)
 		p.mustSubmit(late, 30)
 		b.Cycle()
-		want(t, "late", p.ask(contract.Status, late).Record.State, transaction.StateCancelled)
+		want(t, "late", p.ask(contract.Status, late).Record.State, model.StateCancelled)
 		b.active(10)
 		other := first.Identity()
 		other.Schema[0]++
-		want(t, "another receipt", p.ask(contract.Cancel, transaction.Restore(other)).Answer, transaction.RefusedOther)
+		want(t, "another receipt", p.ask(contract.Cancel, model.Restore(other)).Answer, model.RefusedOther)
 	})
 }
 
@@ -274,18 +274,18 @@ func TestLostAnswer(t *testing.T) {
 		if _, err := p.submit(tr, 10); !errors.Is(err, client.ErrOutcomeUnknown) {
 			t.Fatal(err)
 		}
-		want(t, "after the loss", tr.Outcome(), transaction.Unknown)
+		want(t, "after the loss", tr.Outcome(), model.Unknown)
 
 		q := b.dial()
-		restored := transaction.Restore(tr.Identity())
+		restored := model.Restore(tr.Identity())
 		q.ask(contract.Status, restored)
-		want(t, "restored", restored.Outcome(), transaction.Pending)
+		want(t, "restored", restored.Outcome(), model.Pending)
 		q.mustSubmit(restored, 10) // applies nothing twice
 		b.Cycle()
 		b.Cycle()
 		q.ask(contract.Status, restored)
-		want(t, "restored", restored.Outcome(), transaction.Applied)
-		want(t, "submit again", q.mustSubmit(restored, 10).Record.State, transaction.StateApplied)
+		want(t, "restored", restored.Outcome(), model.Applied)
+		want(t, "submit again", q.mustSubmit(restored, 10).Record.State, model.StateApplied)
 		want(t, "used records", 3-q.describe().FreeForSubmit, 1)
 		b.active(10)
 	})
@@ -301,23 +301,23 @@ func TestOnlineChange(t *testing.T) {
 		if _, err := p.submit(old, 20); !errors.Is(err, client.ErrStaleTypes) {
 			t.Fatal(err)
 		}
-		want(t, "old types", old.Outcome(), transaction.NotSent)
+		want(t, "old types", old.Outcome(), model.NotSent)
 
 		p.read()
 		r := p.mustSubmit(old, 20)
-		want(t, "old revision", old.Outcome(), transaction.Rejected)
-		want(t, "reason", r.Record.Reason, transaction.ReasonRevision)
+		want(t, "old revision", old.Outcome(), model.Rejected)
+		want(t, "reason", r.Record.Reason, model.ReasonRevision)
 		b.Cycle()
 		p.ask(contract.Status, pending) // the receipt works after the change
-		want(t, "pending at the change", pending.Outcome(), transaction.Rejected)
+		want(t, "pending at the change", pending.Outcome(), model.Rejected)
 		b.active(0)
 
 		tr := p.prepare(30)
 		p.mustSubmit(tr, 30)
 		b.OnlineChange(false)
 		p.read()
-		want(t, "records initialized", p.ask(contract.Cancel, tr).Answer, transaction.RefusedGeneration)
-		want(t, "records initialized", tr.Outcome(), transaction.Unknown)
+		want(t, "records initialized", p.ask(contract.Cancel, tr).Answer, model.RefusedGeneration)
+		want(t, "records initialized", tr.Outcome(), model.Unknown)
 		b.Cycle()
 		b.active(0)
 	})
@@ -335,7 +335,7 @@ func TestRestart(t *testing.T) {
 		want(t, "stopped", errors.Is(err, client.ErrOutcomeUnknown), true)
 		b.Restart(true)
 		p.ask(contract.Status, tr)
-		want(t, "with records", tr.Outcome(), transaction.Rejected)
+		want(t, "with records", tr.Outcome(), model.Rejected)
 
 		tr = p.prepare(20)
 		p.mustSubmit(tr, 20)
@@ -343,7 +343,7 @@ func TestRestart(t *testing.T) {
 		b.Stop()
 		b.Restart(false)
 		want(t, "another generation", p.describe().Generation != before, true)
-		want(t, "without records", p.ask(contract.Status, tr).Answer, transaction.RefusedGeneration)
+		want(t, "without records", p.ask(contract.Status, tr).Answer, model.RefusedGeneration)
 
 		b.Download(1700000001)
 		p.read()
@@ -361,27 +361,27 @@ func TestRefused(t *testing.T) {
 	run(t, func(c *reference.Config) {
 		c.EndWhenFull = true
 		c.Check = func(v []byte) bool { return v[0] != 99 }
-		c.NewGeneration = func() (transaction.Generation, bool) { names++; return transaction.Generation{names}, names != 2 }
+		c.NewGeneration = func() (model.Generation, bool) { names++; return model.Generation{names}, names != 2 }
 	}, func(t *testing.T, b *bench) {
 		p := b.dial()
 		bad := p.prepare(99)
 		p.mustSubmit(bad, 99)
 		b.Cycle()
-		want(t, "values", p.ask(contract.Status, bad).Record.Reason, transaction.ReasonValues)
+		want(t, "values", p.ask(contract.Status, bad).Record.Reason, model.ReasonValues)
 		b.active(0)
-		want(t, "no record", p.ask(contract.Status, p.prepare(1)).Answer, transaction.AnswerNoRecord)
+		want(t, "no record", p.ask(contract.Status, p.prepare(1)).Answer, model.AnswerNoRecord)
 
 		p.mustSubmit(p.prepare(10), 10)
 		p.mustSubmit(p.prepare(20), 20)
-		want(t, "full", p.mustSubmit(p.prepare(30), 30).Answer, transaction.RefusedFull)
+		want(t, "full", p.mustSubmit(p.prepare(30), 30).Answer, model.RefusedFull)
 		b.Cycle()
 		want(t, "closing", p.describe().Closing, true)
-		want(t, "closing", p.mustSubmit(p.prepare(30), 30).Answer, transaction.RefusedClosing)
+		want(t, "closing", p.mustSubmit(p.prepare(30), 30).Answer, model.RefusedClosing)
 		b.Cycle() // decides the last one, and gets no new generation
-		want(t, "generation", p.describe().Generation, transaction.Generation{1})
+		want(t, "generation", p.describe().Generation, model.Generation{1})
 		b.active(20)
 		b.Cycle()
-		want(t, "generation", p.describe().Generation, transaction.Generation{3})
+		want(t, "generation", p.describe().Generation, model.Generation{3})
 		b.EndGeneration()
 		want(t, "closing", p.describe().Closing, true)
 	})
@@ -408,7 +408,7 @@ func TestTargetIsFixed(t *testing.T) {
 		p.mustSubmit(tr, 10)
 		b.Cycle()
 		p.ask(contract.Status, tr)
-		want(t, "outcome", tr.Outcome(), transaction.Applied)
+		want(t, "outcome", tr.Outcome(), model.Applied)
 		v, err := b.s.Value("Main.plant.recipe")
 		if err != nil || string(v) != string(encoded(10)) {
 			t.Errorf("the target holds % x, %v", v, err)
@@ -438,15 +438,15 @@ func TestRun(t *testing.T) {
 					speed := 100*c + i + 1
 					tr := p.prepare(speed)
 					r, err := p.submit(tr, speed)
-					for ; err == nil && tr.Outcome() == transaction.Pending; time.Sleep(3 * time.Millisecond) {
+					for ; err == nil && tr.Outcome() == model.Pending; time.Sleep(3 * time.Millisecond) {
 						p.ask(contract.Status, tr)
 					}
 					switch {
 					case err != nil:
 						t.Error(err)
-					case tr.Outcome() == transaction.Applied:
+					case tr.Outcome() == model.Applied:
 						applied.Add(1)
-					case r.Answer == transaction.RefusedFull || r.Answer == transaction.RefusedClosing || r.Answer == transaction.RefusedGeneration:
+					case r.Answer == model.RefusedFull || r.Answer == model.RefusedClosing || r.Answer == model.RefusedGeneration:
 						refused.Add(1)
 						time.Sleep(10 * time.Millisecond)
 					default:

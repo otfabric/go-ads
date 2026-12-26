@@ -13,8 +13,8 @@ import (
 
 	"github.com/otfabric/go-ads/ams"
 	"github.com/otfabric/go-ads/client"
-	model "github.com/otfabric/go-ads/internal/transaction"
 	"github.com/otfabric/go-ads/internal/transaction/contract"
+	"github.com/otfabric/go-ads/internal/transaction/model"
 )
 
 // Receipt identifies one transaction: the device and the function block, and
