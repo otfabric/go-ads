@@ -1,6 +1,6 @@
 # ADR 0007: Transactions that the PLC program applies
 
-- Status: Proposed. No code depends on it until the maintainer accepts it
+- Status: Proposed. The maintainer accepted the architecture in principle on 2026-12-26 and asked for the amendments that are in this text
 - Date: 2026-12-26
 
 ## Context
@@ -25,9 +25,10 @@ So this record is about a contract between a client and code in the PLC program.
 | Term | Meaning |
 |---|---|
 | Transaction | One set of values that the program applies as a whole or not at all |
-| Identifier | 128 random bits that the caller makes for one transaction, and keeps |
-| Record | What the program remembers about a transaction: its identifier and its state |
-| Start | A number that the program changes each time it loses or drops records, and never uses again |
+| Identifier | 128 random bits that the caller makes for one transaction |
+| Generation | 128 bits that name one unbroken memory of the program for records. The program makes a new one each time it can have lost records, or is about to drop some, and never uses one again |
+| Record | What the program remembers about a transaction: its identifier, its state, the revision, and a copy or a digest of the values |
+| Receipt | What the caller keeps to find a transaction again: see decision 8 |
 
 ### Who does what
 
@@ -37,7 +38,9 @@ So this record is about a contract between a client and code in the PLC program.
 
 3. **The program applies all values in one cycle of the task that owns the variables**, after it has checked all of them. When a value is not acceptable, it applies none. Between the first assignment and the last there is nothing that can fail or wait.
 
-   Whether other tasks see a mix is up to the program: it has to give the values one owner, or protect them. The documentation has to say this, because the library cannot check it.
+   **What "atomic" means here, and no more:** the task that owns the variables never runs its logic with a part of the values. Any other reader, such as another task, an HMI or an ADS client that reads the variables, needs synchronization that the program provides, or can see a mix. The library cannot check that, so the documentation has to say it.
+
+   It does not mean that a transaction survives a power failure, that outputs or drives change at the same moment, or that several tasks or devices change together.
 
 ### The contract
 
@@ -45,94 +48,162 @@ So this record is about a contract between a client and code in the PLC program.
 
    | Method | Purpose | Changes |
    |---|---|---|
-   | `Describe` | Version of the contract, the current start, how many records are kept | Nothing |
-   | `Submit` | Hands over a transaction: a header and the values | Makes a record; the values follow in the task |
+   | `Describe` | Version of the contract, identity of the schema of the values, the current generation, how many records are kept and are free | Nothing |
+   | `Submit` | Hands over a transaction: a header and the values | Makes a record, or refuses the request; the values follow in the task |
    | `Status` | The record for an identifier | Nothing |
-   | `Cancel` | Makes sure that a transaction is not applied from now on | Makes or changes a record, never a value |
+   | `Cancel` | Makes sure that a transaction is not applied from now on | Makes a record, or changes one that is `Pending`; never a value |
 
    The names, the types and the version are fixed when an implementation has run on a device, not before.
 
-5. **The header comes first in `Submit`, and its layout never changes** within a version of the contract. It has the version, the identifier, the start, and the revision of the program that the client converted the values with: the count of online changes and the time the program was compiled.
+5. **`Submit` is a versioned contract of its own.** Its signature is fixed for a version of the contract, and is never edited: a change is a new version, with a method of another name next to the old one. Its first input is a header with the version, the identifier, the generation, the identity of the schema, and the revision of the program that the client converted the values with: the count of online changes and the time the program was compiled.
+
+   - The identity of the schema is a constant that the program declares with the structure of the values, and that its author changes with it. The client compares it with the one it was made for, and the program with its own. It finds an author's change that the revision does not explain, not a forgotten constant, so it does not replace the revision.
+   - A header in a fixed place does not prove that the TwinCAT runtime hands over the original bytes when an online change comes between the call and the method. **This is an assumption until a device shows it.** One alternative to try there: the method takes the values as bytes in a structure of fixed size with their length, so that its signature stays the same when the values change, and the program converts them after it has compared the header.
 
 6. **The program compares the revision with its own**, twice: when it receives the transaction, before it looks at the values, and in the cycle in which it applies them, before the first assignment. When it differs, nothing is applied. This closes the gap of ADR 0006 for the values, provided that the program sees its new counter whenever it runs with a new layout. That is the first question for a device.
 
-7. **An identifier is applied at most once.** When `Submit` comes with one that has a record, the program does not apply anything: it answers with the state in the record, or refuses when the values are not the same as before.
+7. **An identifier is applied at most once.** When `Submit` comes with one that has a record, the program applies nothing because of it. With the same values and revision it answers with the record. With others it refuses the request, and the record stays what it was.
 
-   The program keeps a fixed number of records, so it has to drop some. **Before it drops any, it changes its start**, and from then on it refuses each `Submit` and `Cancel` with a start whose records it no longer has in full. Without this rule, a repeated or late `Submit` could be applied after its record was dropped. To let running transactions finish, a program can keep the records of the current start and the one before, and accept both.
+8. **A transaction has a complete identity, the receipt**, and the caller stores it before `Submit` is sent:
+
+   | Part | Why |
+   |---|---|
+   | AMS address of the device, and the name of the function block instance | Where to ask |
+   | Version of the contract, and identity of the schema | What the program was asked with |
+   | Generation | Whose memory can answer |
+   | Identifier | Which transaction |
+   | Revision of the program at `Submit` | What the values were converted with. `Status` returns it, so that a mix-up shows |
+
+   The library gives the receipt before it sends anything, in a form to store, and takes it back after a restart of the client. `Status` and `Cancel` need no more than a receipt. They read the methods of the program as it is now, and send the original identity: the revision in it is not compared with that of the program, because asking about an old transaction has to work after an online change. When the device no longer has a version of the contract that can answer, the outcome stays unknown.
+
+   A NetID can be given to another device. The generation is random, so the other device does not know it.
+
+### Records, generations and restarts
+
+9. **A record is never forgotten while its identifier can still be accepted.** Both are tied to the generation: the program accepts a `Submit` or a `Cancel` only for the generation it is in, and drops records only together with their generation.
+
+   - The number of records is fixed. `Submit` and `Cancel` for an identifier without a record both need a free one.
+   - **When none is free, the program refuses the request with "full"**, and changes nothing. It does not drop an old record to make room, also not a cancelled one: that record is what keeps a late `Submit` out.
+   - A `Cancel` that is refused because of that settles nothing. To make this rare, the program keeps a part of the records for `Cancel` only, and `Describe` says how many are free.
+   - The program ends a generation when it decides to, for example when the records are nearly full. It does so only while none is `Pending`: it stops accepting new transactions, waits until those it has are final, and then makes a new generation. It keeps the records of the previous one as long as it can, for `Status` only.
+   - `Submit` with a generation that ended is refused, also when its record is still there. That is about the request: see decision 11.
+
+10. **A generation must be new after everything that can lose records**: a cold start, a download, a reset of the variables, a restore of an older state of persistent variables, and an online change that initializes the function block again.
+
+    - A counter in a normal or a persistent variable is not enough, because each of these can set it back. Neither is the clock alone, which can be set back too.
+    - The program must be able to show, from what the runtime gives it, that its generation is new. **When it cannot, it has no generation, and refuses every `Submit` and `Cancel`** until one is made in a way that is known to be new. How it does that is a question for a device.
+    - Letting a client hand random bits to a program that has no generation is **not enough by itself**. When that message comes late or twice, a program that restarted again takes bits that it used before, and cannot know it. A contract that does this has to rule that case out first.
+    - After a warm restart with persistent records, a transaction that was `Pending` is not applied. When the program can tell that none of its values was assigned, it becomes `Rejected`. Otherwise the generation ends, and the outcome is unknown.
 
 ### States and outcomes
 
-8. The states of a record:
+11. **The answer to a request and the state of a transaction are two things**, and the contract returns them in separate fields.
 
-   | State | Meaning | Final |
-   |---|---|---|
-   | `Pending` | Received and not applied yet | No |
-   | `Applied` | All values were assigned, in one cycle | Yes |
-   | `Rejected`, with a reason | Nothing was applied and nothing will be: another revision, a value that is not acceptable, busy, other values for the same identifier | Yes |
-   | `Cancelled` | Nothing was applied and nothing will be, also when `Submit` arrives after this | Yes |
+    The state of a record:
 
-   A refusal because the values differ from those of the record leaves that record as it is.
+    | State | Meaning | Final |
+    |---|---|---|
+    | `Pending` | Received and not applied yet | No |
+    | `Applied` | All values were assigned, in one cycle | Yes |
+    | `Rejected`, with a reason | Nothing was applied and nothing will be: another revision when it was to be applied, or a value that is not acceptable | Yes |
+    | `Cancelled` | Nothing was applied and nothing will be, also when `Submit` arrives after this | Yes |
 
-9. **What the client reports is one of these**, and never something in between:
+    **A final state never changes.** What a request can be answered with:
 
-   | Outcome | What is known | Based on |
-   |---|---|---|
-   | Applied | All values were assigned together | The record |
-   | Rejected | Nothing was applied | The record, or the answer of the program to `Submit` |
-   | Cancelled | Nothing was applied and nothing will be | The record |
-   | Not sent | The program did not get the transaction | `ErrNotSent` |
-   | Pending | The program has it, and can still apply it | The record. The caller stopped waiting |
-   | Unknown | Any of the above can be true | No valid answer, any ADS error after `Submit` was sent, or records that are gone |
+    | Answer | To | What it says about the transaction |
+    |---|---|---|
+    | Record | All | Its state. The only answer that gives one |
+    | No record | `Status` | That there is none in this generation. `Submit` can still be on its way |
+    | Refused: other values | `Submit` | The identifier has a record made with other values. The answer includes its state, which stays: `Applied` stays `Applied` |
+    | Refused: generation | All | **Nothing.** The transaction can have been applied in that generation |
+    | Refused: full, version, schema, revision, or no generation | `Submit`, `Cancel` | This request did nothing, and there is no record of the identifier in this generation |
 
-   - "Rejected" is new: ADR 0006 has no such outcome, because an ADS error does not say that a method did not run. Here the program itself says it. An ADS error still does not.
-   - "Applied" is about variables. It does not say that a machine did something, or that the variables still have these values.
-   - "Pending" and "Unknown" are errors in Go, and errors with an outcome in adsctl. They are never reported as a success or as a failure.
+    So the program looks for a record first, and gives a refusal of the last row only when there is none.
 
-10. **An unknown outcome can be resolved**, and that is the point of the record. The caller asks for it with the identifier:
+12. **Cancelling and applying exclude each other.** The step from `Pending` to `Applied` with the assignments, and the step from `Pending` to `Cancelled`, are each indivisible with respect to the other. `Cancel` changes a record only when it is `Pending`, and makes one when there is none. It leaves `Applied`, `Rejected` and `Cancelled` as they are and returns them.
 
-    - `Status` returns the state of the record. That there is none is no proof: `Submit` can still be on its way.
-    - `Cancel` settles that. The program notes the identifier, and refuses a `Submit` that arrives later. The answer is either `Applied`, when it was too late, or `Cancelled`.
-    - When the program no longer has the records of that start, because it was started or downloaded, or dropped them, the outcome stays unknown, and only the variables can tell.
+    A way to do this without a lock: only the task that owns the variables changes the state of a record. The methods put requests in a queue, and `Cancel` answers "Pending, cancel requested" until the task has decided. The client asks again with `Status`. Where a method can interrupt the task, or the other way round, the queue itself needs the means of the runtime for this.
 
-      A `Submit` with such a start is refused. So one that is late cannot be applied after that either.
+13. **What the client reports about a transaction is one of these**, and never something in between:
 
-11. **The library does not submit twice by itself**, although decision 7 would make that safe. The rule of ADR 0002 has no exceptions, and the caller decides. Asking for the status changes nothing, and may be repeated while the caller waits.
+    | Outcome | What is known | Based on |
+    |---|---|---|
+    | Applied | All values were assigned together, once | The record |
+    | Rejected | Nothing was applied and nothing will be | The record |
+    | Cancelled | Nothing was applied and nothing will be | The record |
+    | Not sent | The program did not get the transaction | `ErrNotSent`, for a receipt whose `Submit` was never sent |
+    | Not accepted | The program refused this first and only `Submit`, and nothing was applied | A refusal of the last row in decision 11, to the only `Submit` that was sent for the receipt |
+    | Pending | The program has it, and can still apply it | The record. The caller stopped waiting |
+    | Unknown | Any of the above can be true | No valid answer, any ADS error after `Submit` was sent, a refusal because of the generation, or records that are gone |
+
+    - The library knows that a `Submit` was the only one just when it sent it itself, in the same call. For a receipt that was stored and read back, a refusal says nothing about earlier requests, and the outcome is unknown.
+    - **Lost evidence is never turned into "rejected".** That a request is refused now does not say what happened before.
+    - "Rejected" is new: ADR 0006 has no such outcome, because an ADS error does not say that a method did not run. Here the program itself says it. An ADS error still does not.
+    - "Applied" is about variables at one moment. It does not say that a machine did something, or that the variables still have these values.
+    - "Pending" and "Unknown" are errors in Go, and errors with an outcome in adsctl. They are never reported as a success or as a failure.
+
+14. **An unknown outcome can be resolved as long as the records of its generation are there**, and that is their point:
+
+    - `Status` returns the record. That there is none is no proof.
+    - `Cancel` settles that, unless it is refused: the program notes the identifier, and does not apply a `Submit` that arrives later. The answer is the final state, whichever it is.
+    - When the records are gone, **the outcome stays unknown for good.** Reading the variables does not change that: they show what they hold now, which another client or the program can have written since, before or after. A person can decide with that, and the library does not.
+    - What is certain then is that a late `Submit` of that generation is refused.
+
+15. **The library does not submit twice by itself**, although decision 7 would make that safe. The rule of ADR 0002 has no exceptions, and the caller decides. Asking for the status changes nothing, and may be repeated while the caller waits.
 
 ### No fallback
 
-12. **A transaction is applied by the PLC program, or it fails.** When the device does not have the contract, has another version, or does not tell about online changes, the call fails before anything is sent, with an error of its own and `ErrNotSent`. There is no option, in the library or in adsctl, that turns a transaction into a sum write, into separate writes or into a write of the structure.
+16. **A transaction is applied by the PLC program, or it fails.** When the device does not have the contract, has another version, or does not tell about online changes, the call fails before anything is sent, with an error of its own and `ErrNotSent`. There is no option, in the library or in adsctl, that turns a transaction into a sum write, into separate writes or into a write of the structure.
 
     `AllowUndetectedOnlineChange` of ADR 0006 does not apply here: without the counter the program cannot do decision 6.
 
-13. The words are kept apart. A sum write is never called a transaction in the documentation, and nothing else has an outcome "applied".
+17. The words are kept apart. A sum write is never called a transaction in the documentation, and nothing else has an outcome "applied".
 
 ### Client, server and evidence
 
-14. The client is a package `transaction` in this module, on the public API of `client`. It has no wire format of its own. A sketch, to show the outcomes:
+18. The client is a package `transaction` in this module, on the public API of `client`. It has no wire format of its own. A sketch, to show the outcomes:
 
     ```go
     tx, err := transaction.Open(ctx, device, types, "Main.recipe")
-    id := transaction.NewID()                      // keep it before you submit
-    r, err := tx.Submit(ctx, id, values)           // waits for a final state, or until ctx ends
-    if errors.Is(err, transaction.ErrUnknown) {
-        r, err = tx.Cancel(ctx, id)                // Applied, or Cancelled for good
-    }
+    receipt, err := tx.Prepare(values)       // sends nothing; store the receipt before you go on
+    r, err := tx.Submit(ctx, receipt, values) // waits for a final state, or until ctx ends
+
+    // later, also from another process and after an online change:
+    r, err = transaction.Cancel(ctx, device, receipt) // the final state, or ErrUnknown
     ```
 
-15. A reference server in Go behaves as the contract says. Tests lose, delay and repeat every message, change the program between any two steps, restart it, and make it drop records. The property to test: whatever happens, values are applied wholly or not at all, at most once, and a final outcome agrees with what the server did.
+19. **Development and validation are separate steps.**
 
-16. The reference code for the PLC is Structured Text, in this repository. **It is published only after it was compiled and tested with a TwinCAT runtime.** Until then there is a description, and the package is experimental, as method calls are.
+    | Step | What | Needs a TwinCAT device |
+    |---|---|---|
+    | 1 | The states as a model in Go, with a reference server and the client, experimental and unreleased or marked as such | No |
+    | 2 | Fixtures for this contract in ads-interop | No |
+    | 3 | Experiments with the questions below | Yes |
+    | 4 | The contract is frozen: names, types and version 1 | After 3 |
+    | 5 | Reference code for the PLC in Structured Text is published | After it was compiled and tested there |
 
-17. `adsctl transaction apply`, `status` and `cancel` follow after the library. `apply` prints the identifier before it submits, so that it is known when the process is killed.
+    Until step 4 the version of the contract is 0. A client of a later version refuses it, and nothing is kept compatible with it. Until step 5 nothing says that transactions work with TwinCAT: a server made with go-ads shows that the client and the rules agree, and not what a PLC does.
+
+20. The tests lose, delay, reorder and repeat every message, change the program between any two steps, restart it with and without its records, fill the records, and end generations. The properties to test:
+
+    - Values are applied wholly or not at all, and at most once for an identifier, over all generations.
+    - A final state never changes, whatever arrives later.
+    - Of `Cancel` and applying, exactly one wins.
+    - What the client reports is true for what the server did, or it is unknown.
+    - A receipt that was stored and read back gives the same answers.
+
+21. `adsctl transaction apply`, `status` and `cancel` follow after the library. `apply` writes the receipt to a file before it submits, and refuses to submit when it cannot. `status` and `cancel` take that file.
 
 ## Consequences
 
 - The program has to be changed before anyone can use this. That is the price of a promise that holds.
 - It needs TwinCAT 3: the counter of online changes, and methods that can be called through ADS.
 - An array has to be in a structure, and the values must be of types that `Types.MethodCodec` accepts (ADR 0006, decision 6).
-- After an online change every transaction with the old revision is rejected, also when the layout of its values did not change. The caller reads the types again. This refuses more than needed, and never less.
+- After an online change every transaction with the old revision is refused or rejected, also when the layout of its values did not change. The caller reads the types again. This refuses more than needed, and never less.
 - It is no protection against an attacker. ADS has no authentication, and whoever may call the methods may change the values (ADR 0003).
-- Several function blocks or several devices in one transaction are not possible.
+- Several function blocks, tasks or devices in one transaction are not possible.
+- A program that cannot make sure that its generation is new offers no transactions after a restart. That is meant: the other choice is one that can be applied twice.
+- A caller that does not store the receipt cannot find out what happened after a crash.
 
 ## Alternatives
 
@@ -142,21 +213,24 @@ So this record is about a contract between a client and code in the PLC program.
 - **Apply the values in the method itself.** Simpler, with no pending state. The method runs in the time left in the cycle, not in the task that owns the variables, and a long one can exceed the cycle.
 - **A structure for the values and a flag, written with ordinary writes.** Needs no methods. Two clients can mix their values, the flag can arrive when only a part of them is there, and there is nothing to ask after a lost answer. To be looked at again if method calls turn out not to work with TwinCAT.
 - **A number that counts up, in place of random bits.** Smaller, and the program could remember only the last one. Two clients would need to agree on it, and a client that restarts would have to know where it was.
+- **Drop the oldest record when there is no room.** Never refuses for lack of room. A late `Submit` for the dropped identifier would be applied, a second time or after it was cancelled.
 - **Compare only a checksum of the layout of the values.** Would accept more after an online change. The program would need code that works out its own layout, and nothing we know gives it that.
 - **An expiry time instead of `Cancel`.** The program cannot know how long a message was on its way, and the clocks differ.
 
 ## Questions for a device
 
 1. Does the program see the new count of online changes, and the new compile time, in the first cycle in which it runs with a new layout? Decision 6 depends on it. Whether an online change changes the compile time is [not documented](../STANDARDS.md) either.
-2. What does a method get when the call was sent before an online change that changes its inputs, and arrives after it? The header has to be readable then.
-3. Does a method call run between two cycles of the task that owns the variables, or can it interrupt one? The hand-over from the method to the task has to work in both cases.
-4. What happens to a pending transaction and to the records during an online change?
-5. Can a program notice every loss of its records, and make a start that it never used before? A cold start or a download can also reset the variable that it counts in.
+2. What does a method get when the call was sent before an online change that changes its inputs, and arrives after it? And when the inputs stay the same, and only the type of a value inside them changes? Decision 5 depends on it.
+3. Does a method call run between two cycles of the task that owns the variables, or can it interrupt one, and the other way round? Decision 12 depends on it.
+4. What happens to a pending transaction and to the records during an online change, one that initializes the function block again included?
+5. What can a program use to show that its generation is new after each case of decision 10?
 
-A negative answer to 1 or 2 changes this record. They should be answered before the package is built, not after.
+A negative answer to 1 or 2 changes this record. So the contract is not frozen, and no code for the PLC is published, before they are answered.
 
-## For the maintainer to decide
+## Decided by the maintainer
 
-1. The values are declared by the program (decision 2), and there is no general service.
-2. `Cancel` is part of the first version (decision 10). Without it, a lost answer can stay unknown for good.
-3. Whether to build the client and the reference server as experimental before a TwinCAT runtime is available, or to wait for the answers to questions 1 and 2. **Recommended: wait**, because both can change the contract, and a prototype of the PLC code is a small program.
+On 2026-12-26:
+
+1. The program declares the values and their types (decision 2), and there is no general service.
+2. `Cancel` is part of the first version.
+3. Development does not wait for a TwinCAT device: the states, the reference server and the fixtures can be built once this record is accepted. Freezing the contract and publishing code for the PLC do wait (decision 19).
