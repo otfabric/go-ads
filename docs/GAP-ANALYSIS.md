@@ -2,7 +2,7 @@
 
 What go-ads and adsctl lack, what lacks evidence, and in which order to work on it before v1.0.0. The maintainer reviewed it; the [decisions](#decisions) are at the end, and [ROADMAP.md](ROADMAP.md) follows them.
 
-**Closed since, in the source for v0.9.0:** G1 to G5. What stays open of them needs a device: D2 and D6.
+**Closed since, in v0.9.0:** G1 to G5. What stays open of them needs a device: D2 and D6.
 
 **Basis:** the [functionality matrix](https://github.com/otfabric/ads-interop/blob/v0.6.0/docs/FUNCTIONALITY.md) of ads-interop v0.6.0, with 167 features and seven reference implementations, each read in the source of its pinned version. **No TwinCAT runtime was tested**, so nothing here says how a device behaves.
 

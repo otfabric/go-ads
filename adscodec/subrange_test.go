@@ -25,7 +25,7 @@ func TestSubrange(t *testing.T) {
 	}{
 		{"INT (1..5)", 1, nil}, {"INT (1..5)", uint8(5), nil}, {"INT (1..5)", 0, ErrValue}, {"INT (1..5)", 6, ErrValue}, {"INT (1..5)", -3, ErrValue}, {"INT (1..5)", "x", ErrValue},
 		{"INT (-5..-2)", -5, nil}, {"INT (-5..-2)", -2, nil}, {"INT (-5..-2)", -6, ErrValue}, {"INT (-5..-2)", -1, ErrValue}, {"INT (-5..-2)", 3, ErrValue},
-		{"ULINT (0..18446744073709551615)", uint64(math.MaxUint64), nil}, {"LINT(-9223372036854775808..0)", math.MinInt64, nil}, {"LINT(-9223372036854775808..0)", 1, ErrValue},
+		{"ULINT (0..18446744073709551615)", uint64(math.MaxUint64), nil}, {"LINT(-9223372036854775808..0)", int64(math.MinInt64), nil}, {"LINT(-9223372036854775808..0)", 1, ErrValue},
 		{"INT (A..5)", 1, ErrUnsupportedType}, {"INT (1..5", 1, ErrUnsupportedType},
 		{"T_Level", 5, nil}, {"T_Level", 6, ErrValue},
 		{"ARRAY [0..1] OF INT (1..5)", []int{1, 5}, nil}, {"ARRAY [0..1] OF INT (1..5)", []int{1, 6}, ErrValue},

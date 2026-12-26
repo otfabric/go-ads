@@ -205,6 +205,20 @@ func TestShutdownErrors(t *testing.T) {
 			<-done
 			return c.Shutdown(t.Context())
 		}},
+		"one is refused and another gets no answer": {adscodec.CodeBusy, func(t *testing.T, c *Client, d *device) error {
+			s := subscribeAll(t, c, d, 1)[0]
+			go func() { _ = s.Unsubscribe(context.Background()) }()
+			h, _ := d.next()
+			go func() {
+				_, _ = c.Device(plcAddr).Subscribe(context.Background(), SubscribeRequest{Length: 1}, func(Sample) {})
+			}()
+			d.next()
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			done := shutdown(ctx, c)
+			d.send(answerTo(h), number(uint32(adscodec.CodeBusy)))
+			return <-done
+		}},
 		"closed before": {ErrClosed, func(t *testing.T, c *Client, d *device) error {
 			subscribeAll(t, c, d, 1)
 			_ = c.Close()
@@ -250,7 +264,7 @@ func TestShutdownWithoutFreeRequests(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				done := shutdown(ctx, c)
-				time.Sleep(time.Second)
+				time.Sleep(time.Second + time.Millisecond) // while it waits
 				want := end(c, cancel, func() {
 					d.send(answerTo(first), append(number(0), number(0)...))
 					h, _ := d.next()
@@ -266,4 +280,39 @@ func TestShutdownWithoutFreeRequests(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The samples of subscriptions that wait for their turn do not keep the memory that
+// the removal of others needs.
+func TestShutdownWithoutMemory(t *testing.T) {
+	run(t, []Option{WithLimits(Limits{Memory: 1 << 20, FrameData: 1024})}, func(t *testing.T, c *Client, d *device) {
+		const idle = 40
+		subscribeAll(t, c, d, idle)
+		release := make(chan struct{})
+		go func() {
+			h, _ := d.next()
+			d.send(answerTo(h), append(number(0), number(99)...))
+		}()
+		full, err := c.Device(plcAddr).Subscribe(t.Context(), SubscribeRequest{Length: 2, QueueBytes: 1 << 20, QueueSamples: 1 << 20}, func(Sample) { <-release })
+		if err != nil {
+			t.Fatal(err)
+		}
+		full.push(adscodec.Sample{Data: []byte{1, 2}})
+		synctest.Wait() // the handler has it
+		for range 17000 {
+			full.push(adscodec.Sample{Data: []byte{1, 2}})
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		go func() {
+			for range idle + 1 {
+				h, _ := d.next()
+				d.send(answerTo(h), number(0))
+			}
+		}()
+		if err := c.Shutdown(ctx); err != nil {
+			t.Error(err)
+		}
+		close(release)
+	})
 }

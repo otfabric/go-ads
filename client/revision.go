@@ -55,7 +55,8 @@ func (r Revision) String() string {
 // variables of TwinCAT 3 that tell about its program,
 // TwinCAT_SystemInfoVarList._AppInfo.OnlineChangeCnt and .AppTimestamp. It gets
 // a handle for each and releases it, and then asks for the symbol version
-// again: up to eight requests, one after the other.
+// again: up to eight requests, one after the other. When goroutines get different
+// revisions at the same time, each asks up to three times.
 //
 // So a revision is a series of observations and not a snapshot. When the symbol
 // version is another one at the end, Revision fails with [ErrProgramChanged].

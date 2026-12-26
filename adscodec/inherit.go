@@ -93,7 +93,7 @@ func (h *heirs) extend(i int, e *DataType, level int) ([]DataType, error) {
 // weight is how many things a member holds. Every heir has them again, and a few
 // bytes in the table of a device can stand for many of them.
 func weight(m *DataType) int {
-	n := 1 + len(m.Attributes) + len(m.Dimensions) + len(m.Enum)
+	n := 1 + (len(m.Type)+len(m.Name))/64 + len(m.Attributes) + len(m.Dimensions) + len(m.Enum)
 	for i := range m.Members {
 		n += weight(&m.Members[i])
 	}

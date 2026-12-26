@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -131,6 +132,7 @@ func TestInheritedWeight(t *testing.T) {
 		"attributes": with(item("m", "BYTE", 17, 0, 1), attributes...),
 		"members":    {Name: "m", Type: "BYTE", Size: 1, Members: []DataType{with(DataType{}, attributes...)}},
 		"methods":    {Name: "m", Type: "BYTE", Size: 1, Members: []DataType{parameter}},
+		"long names": item("m", strings.Repeat("T", 64*65535), 65, 0, 1),
 		"names":      {Name: "m", Type: "BYTE", Size: 1, Enum: make([]EnumValue, 65535)},
 	} {
 		list := []DataType{structure("B", 1, m)}

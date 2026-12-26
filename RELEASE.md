@@ -4,7 +4,7 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.9.0
 
-**Status:** draft
+**Date:** 2026-12-26
 **Previous release:** v0.8.0
 
 Correct values and an orderly end: the encoding of strings, subranges, inherited members, and program changes that could be missed. No TwinCAT device was tested.

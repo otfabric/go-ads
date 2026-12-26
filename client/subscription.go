@@ -382,8 +382,8 @@ func (s *Subscription) Unsubscribe(ctx context.Context) error {
 // means that a device may have kept a subscription: it did not confirm a removal,
 // ctx ended first, or the connection was lost or closed before. That can also be a
 // subscription from before Shutdown, for which [Device.Subscribe] or
-// [Subscription.Unsubscribe] has failed. When all requests of [Limits] are in use,
-// Shutdown waits for a free one until ctx ends. It is safe to call
+// [Subscription.Unsubscribe] has failed. When the requests or the memory of [Limits]
+// are used up, Shutdown waits until ctx ends. It is safe to call
 // more than once and from multiple goroutines.
 func (c *Client) Shutdown(ctx context.Context) error {
 	err := c.unsubscribeAll(ctx)
@@ -423,7 +423,9 @@ func (c *Client) unsubscribeAll(ctx context.Context) error {
 		case <-quiet:
 		case <-c.dead:
 		case <-ctx.Done():
-			return contextError(ctx)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return cmp.Or(c.kept, contextError(ctx))
 		}
 	}
 }
@@ -432,14 +434,15 @@ func (c *Client) unsubscribeAll(ctx context.Context) error {
 const removals = 16
 
 func (c *Client) removeAll(ctx context.Context, subs []*Subscription) {
+	// First all of them end here: the samples in their queues can hold the memory
+	// that a request needs.
+	subs = slices.DeleteFunc(subs, func(s *Subscription) bool { return !s.detach(ErrClosed, nil) })
 	next := make(chan *Subscription)
 	var workers sync.WaitGroup
 	for range min(removals, len(subs), max(1, c.cfg.limits.Requests/2)) {
 		workers.Go(func() {
 			for s := range next {
-				if s.detach(ErrClosed, nil) {
-					c.changed(s.remove(ctx))
-				}
+				c.changed(s.remove(ctx))
 			}
 		})
 	}
@@ -450,7 +453,7 @@ func (c *Client) removeAll(ctx context.Context, subs []*Subscription) {
 	workers.Wait()
 }
 
-// remove is delete that waits for a free request.
+// remove is delete that waits for a free request, or for memory.
 func (s *Subscription) remove(ctx context.Context) error {
 	for {
 		err := s.delete(ctx)
