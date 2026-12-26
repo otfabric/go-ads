@@ -228,7 +228,8 @@ func (c *conn) release(h held) {
 // of that time.
 func (c *conn) sample(sub *subscription, now time.Time) {
 	reserved := heldOverhead + int64(sub.reg.size)
-	ok := c.held+reserved <= batchMemory && c.s.reserve(reserved)
+	alone := adscodec.NotificationOverhead+int64(sub.reg.size) >= batchSize // it never waits in a batch
+	ok := (alone || c.held+reserved <= batchMemory) && c.s.reserve(reserved)
 	if !ok {
 		for client := range c.batches {
 			c.flush(client)

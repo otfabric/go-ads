@@ -39,7 +39,7 @@ type SubscribeRequest struct {
 
 	// MaxDelay is how long the device may collect samples. It can then send up to
 	// MaxDelay / Cycle of them at once, and QueueSamples has to hold those. The
-	// server of this module sends at most 136 at once.
+	// server of this module sends fewer than 150 at once.
 	MaxDelay time.Duration
 
 	QueueSamples int // samples waiting for the handler; 256 when 0

@@ -118,6 +118,25 @@ func TestSampleWithoutMemory(t *testing.T) {
 	}
 }
 
+// A look at a large value that did not change leaves the batches alone.
+func TestLargeUnchanged(t *testing.T) {
+	s, err := New(ams.Addr{Port: 851})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSymbol(Symbol{Name: "x", Type: "BLOB", Size: batchMemory}); err != nil {
+		t.Fatal(err)
+	}
+	small := &subscription{handle: 1, reg: region{0, 2}, cyclic: true, delay: time.Hour}
+	large := &subscription{handle: 2, reg: region{0, batchMemory}, delay: time.Hour, last: make([]byte, batchMemory)}
+	c := &conn{s: s, ctx: t.Context(), out: make(chan outFrame, 2), subs: map[uint32]*subscription{1: small, 2: large}, batches: map[ams.Addr]*batch{}}
+	c.sample(small, time.Now())
+	c.sample(large, time.Now())
+	if len(c.out) != 0 || len(c.batches) != 1 || c.held != heldOverhead+2 {
+		t.Errorf("%d frames, %d batches, %d bytes", len(c.out), len(c.batches), c.held)
+	}
+}
+
 // A sample that fills a batch does not wait, and neither do those before it.
 func TestLargeSample(t *testing.T) {
 	s, err := New(ams.Addr{Port: 851})
