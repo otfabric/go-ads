@@ -11,6 +11,8 @@ package contract
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/otfabric/go-ads/adscodec"
 	"github.com/otfabric/go-ads/internal/transaction"
@@ -99,6 +101,51 @@ func BlockType(name, values string, size uint32) adscodec.DataType {
 	}}
 }
 
+// Lookup finds a type of a device by its name.
+type Lookup func(name string) (adscodec.DataType, bool)
+
+// Check tells whether a function block of a device has the methods of the
+// contract, and returns the type of the values. The block can have more methods.
+func Check(types Lookup, block string) (values string, err error) {
+	fail := func(what string) (string, error) {
+		return "", fmt.Errorf("%w: the type %q: %s", transaction.ErrIncompatible, block, what)
+	}
+	have, ok := types(block)
+	if !ok {
+		return fail("not described")
+	}
+	for _, want := range BlockType(block, "", 0).Methods {
+		i := slices.IndexFunc(have.Methods, func(m adscodec.Method) bool { return strings.EqualFold(m.Name, want.Name) })
+		if i < 0 {
+			return fail("no method " + want.Name)
+		}
+		m := have.Methods[i]
+		if !strings.EqualFold(m.ReturnType, want.ReturnType) || m.ReturnSize != want.ReturnSize || len(m.Parameters) != len(want.Parameters) {
+			return fail("another method " + want.Name)
+		}
+		for i, p := range want.Parameters {
+			got := m.Parameters[i]
+			if p.Name == Values {
+				values, p.Type, p.Size = got.Type, got.Type, got.Size
+			}
+			if got.Name != p.Name || !strings.EqualFold(got.Type, p.Type) || got.Size != p.Size || got.Flags&^adscodec.ParameterFlagAttributes != p.Flags {
+				return fail("another input " + p.Name + " of " + want.Name)
+			}
+		}
+	}
+	for _, want := range Types() {
+		have, _ := types(want.Name)
+		same := have.Size == want.Size && slices.EqualFunc(have.Members, want.Members, func(a, b adscodec.DataType) bool {
+			return a.Name == b.Name && strings.EqualFold(a.Type, b.Type) && a.Size == b.Size && a.Offset == b.Offset &&
+				slices.EqualFunc(a.Dimensions, b.Dimensions, func(a, b adscodec.Dimension) bool { return a.Length == b.Length })
+		})
+		if !same {
+			return fail("another structure " + want.Name)
+		}
+	}
+	return values, nil
+}
+
 const (
 	flagCancelRequested = 1 // of a reply
 	flagClosing         = 1 // of a description
@@ -168,10 +215,14 @@ func FromDescription(d transaction.Description) map[string]any {
 }
 
 // ToDescription reads the value of a description. It refuses one that
-// contradicts itself.
+// contradicts itself. Of another version it returns only the version: what the
+// rest means is not known.
 func ToDescription(v any) (transaction.Description, error) {
 	r := reader{m: asMap(v)}
 	d := transaction.Description{Version: r.uint("version")}
+	if r.err == nil && d.Version != transaction.Version {
+		return d, nil
+	}
 	r.bytes("schema", d.Schema[:])
 	r.bytes("generation", d.Generation[:])
 	flags := r.uint("flags")

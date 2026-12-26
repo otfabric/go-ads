@@ -23,7 +23,7 @@ jobs:
       codecov-name: go-ads
       go-versions: '["1.26", "1.27"]'
       # Kept equal to COVER_PKGS by make coverpkg-check.
-      coverpkg: github.com/otfabric/go-ads,github.com/otfabric/go-ads/adscodec,github.com/otfabric/go-ads/ams,github.com/otfabric/go-ads/client,github.com/otfabric/go-ads/discovery,github.com/otfabric/go-ads/internal/events,github.com/otfabric/go-ads/internal/transaction,github.com/otfabric/go-ads/internal/transaction/contract,github.com/otfabric/go-ads/internal/transaction/reference,github.com/otfabric/go-ads/internal/transport,github.com/otfabric/go-ads/server,github.com/otfabric/go-ads/tmc
+      coverpkg: github.com/otfabric/go-ads,github.com/otfabric/go-ads/adscodec,github.com/otfabric/go-ads/ams,github.com/otfabric/go-ads/client,github.com/otfabric/go-ads/discovery,github.com/otfabric/go-ads/internal/events,github.com/otfabric/go-ads/internal/transaction,github.com/otfabric/go-ads/internal/transaction/contract,github.com/otfabric/go-ads/internal/transaction/reference,github.com/otfabric/go-ads/internal/transport,github.com/otfabric/go-ads/server,github.com/otfabric/go-ads/tmc,github.com/otfabric/go-ads/transaction
     secrets: inherit
 
   # go-ci gates the total; this gates each package (COVER_PKG_MIN).

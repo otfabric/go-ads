@@ -35,6 +35,8 @@ The files in [tmc/testdata](tmc/testdata/README.md) are `.tmc` files of public p
 
 `internal/transaction/reference` is tested through `client`, over a network in memory: a lost answer that a second process settles with the stored receipt, online changes, restarts, full records, and four clients at once. Client and server are both from this module, so this is no evidence of interoperability.
 
+`transaction` is tested against that reference server, and for answers that break the contract against handlers of the test. Every check of a result also checks that its error matches exactly the outcome it stands for. `TestRandom` runs several clients with stored receipts, lost calls and answers, short time limits, online changes, restarts and ends of generations, and compares what they say with what the variables held after each cycle. `FuzzReceipt` reads stored receipts.
+
 The type tables in [adscodec/testdata/types](adscodec/testdata/types/README.md) were recorded from a TwinCAT 3.1.4026 runtime by another project, and from Beckhoff's .NET server. The README there gives source and licence.
 
 ## Interoperability tests

@@ -11,7 +11,7 @@ import (
 // Errors of a client before anything is sent.
 var (
 	ErrNoTransactions = errors.New("transaction: the program accepts no transactions")
-	ErrIncompatible   = errors.New("transaction: the program has another version or schema")
+	ErrIncompatible   = errors.New("transaction: the program has another contract or schema")
 	ErrValuesChanged  = errors.New("transaction: the values are not those the transaction was prepared with")
 )
 
