@@ -233,7 +233,7 @@ func TestEncodeSymbol(t *testing.T) {
 
 // An entry is written as it is, or not at all.
 func TestAppendKeepsWhatMatters(t *testing.T) {
-	for _, flag := range []uint32{TypeFlagCopyMask, 1 << 28, 1 << 31, TypeFlagMethods} {
+	for _, flag := range []uint32{TypeFlagCopyMask, 1 << 28, 1 << 31, TypeFlagMethods, TypeFlagAttributes} {
 		e := structure("S", 2, item("a", "INT", 2, 0, 2))
 		e.Flags = flag
 		inside := structure("S", 2, item("a", "INT", 2, 0, 2))
@@ -245,7 +245,7 @@ func TestAppendKeepsWhatMatters(t *testing.T) {
 		}
 	}
 	empty := structure("FB", 2, item("a", "INT", 2, 0, 2))
-	empty.Flags, empty.Methods = TypeFlagMethods|TypeFlagGUID|TypeFlagAttributes, []Method{}
+	empty.Flags, empty.Methods, empty.Attributes = TypeFlagMethods|TypeFlagGUID|TypeFlagAttributes, []Method{}, []Attribute{}
 	b, err := empty.Append(nil)
 	if err != nil {
 		t.Fatal(err)

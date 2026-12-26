@@ -193,7 +193,7 @@ func TestOpenTypedForeignTypes(t *testing.T) {
 			types *Types
 		}{
 			"another device": {cl.Device(other), types},
-			"another client": {cl.Device(plcAddr), newTypes(types.table, &Device{&Client{}, plcAddr}, types.revision)},
+			"another client": {cl.Device(plcAddr), newTypes(types.table, &Device{&Client{}, plcAddr}, types.revision, 0)},
 			"no table":       {cl.Device(plcAddr), nil},
 			"the zero value": {cl.Device(plcAddr), &Types{}},
 		} {

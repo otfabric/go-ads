@@ -7,11 +7,28 @@ Each release gets a section here before it is made. The Release workflow publish
 **Status:** draft
 **Previous release:** v0.8.0
 
-Correct values and an orderly end. In progress: [docs/ROADMAP.md](docs/ROADMAP.md) has the content.
+Correct values and an orderly end: the encoding of strings, subranges, inherited members, and program changes that could be missed. No TwinCAT device was tested.
+
+### Breaking
+
+- **A write of a number outside the bounds of a subrange fails** with `adscodec.ErrValue`: 6 for an `INT (1..5)` was written before. When the bounds in the name of the type are not numbers, the write fails with `adscodec.ErrUnsupportedType`.
+- **A `STRING` with the attribute `TcEncoding := 'UTF-8'` is read and written as UTF-8.** It was Latin-1 before, so "é" was written as one byte that is no valid UTF-8, and read as two characters. Text that is not ASCII is an error when the encoding is not clear, or when it is not valid UTF-8. To convert the bytes of a symbol yourself, use `TypedHandle.Decode` or `adscodec.Types.DecodeSymbol` in place of `Types.Decode`, which knows only the type.
+- **A value of a type that extends another one has the inherited members**, also when the device lists only its own. They were left out of a read without an error. A write needs them. When the table does not describe the type that is extended, both fail with `adscodec.ErrUnsupportedType`.
+- **A program change makes every `client.Types` of the device stale that was read before**, whichever of them, or `Device.Revision`, found it.
+- `adscodec.Symbol` has a new field with a slice, so `==` does not compile for it any more, and neither does a literal without field names. `adscodec.DataType` and `Parameter` have one too.
+- `Append` of `adscodec.DataType` and `Symbol` writes the attributes, and fails for those that could not be read. `Symbol.Append` clears the flags of data that it does not write.
 
 ### Added
 
+- `Client.Shutdown` ends all subscriptions, tells the device, and then closes the connection. `Close` does not tell the device, and a device can keep the subscriptions of a connection that ended: Beckhoff's .NET server does. Use `Shutdown` where a program or a gateway ends or replaces a connection.
 - `client.WithInputCheck` runs a check of the application on the encoded inputs of a method call, before it is sent. `client.Types.Method` describes a method if it can be called.
+- `adscodec.Attribute`, and `Attributes` of `DataType`, `Symbol` and `Parameter`. `server.Symbol` has them as well, and `tmc` gives `TcEncoding`.
+- `client.TypedHandle.Decode`, and `adscodec.Types.DecodeSymbol`.
+- `adscodec.Types.Declaration` adds to a symbol what the structure or the array around it says.
+
+### Fixed
+
+- A typed write to a member is refused when only the structure around it says that the member is an address. Opening a member or an element for that takes up to two requests more.
 
 ---
 

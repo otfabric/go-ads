@@ -150,6 +150,7 @@ func TestInterop(t *testing.T) {
 	t.Run("sum", func(t *testing.T) { t.Parallel(); testSum(t, net, f, target) })
 	t.Run("udp", func(t *testing.T) { t.Parallel(); testUDP(t, net, f, target, raw) })
 	t.Run("methods", func(t *testing.T) { t.Parallel(); testMethods(t, net) })
+	t.Run("declarations", func(t *testing.T) { t.Parallel(); testDeclarations(t, net) })
 	t.Run("types", func(t *testing.T) { t.Parallel(); testTypes(t, net) })
 	t.Run("transactions", func(t *testing.T) { t.Parallel(); testTransactions(t, net) })
 }
@@ -479,6 +480,21 @@ func testClient(t *testing.T, net string, f Fixture, target ams.Addr) {
 			t.Errorf("%d samples, %+v, %v", len(got), c.Stats(), c.Err())
 		}
 	})
+	t.Run("shutdown", func(t *testing.T) {
+		c, d, ctx := connect(t, client.WithCompatibility(client.DotNetNotificationLength))
+		h, err := d.Open(ctx, "Main.watched")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			if _, err := h.Subscribe(ctx, client.SubscribeRequest{}, func(client.Sample) {}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := c.Shutdown(ctx); err != nil { // the server confirmed each removal
+			t.Error(err)
+		}
+	})
 	t.Run("notifications/compatible", func(t *testing.T) {
 		if c, _ := watch(t, client.WithCompatibility(client.DotNetNotificationLength)); c.Stats().Compatibility < 2 || c.Stats().Malformed != 0 {
 			t.Errorf("%+v", c.Stats())
@@ -624,6 +640,52 @@ func testSum(t *testing.T, net string, f Fixture, target ams.Addr) {
 		}
 		valid(t, c)
 	})
+}
+
+// testDeclarations has two clients decode values of package server whose meaning
+// is not in the type alone. Where they differ from this module, the text says so.
+func testDeclarations(t *testing.T, net string) {
+	f, raw := fixture(t, "baseline")
+	args := serverArgs(t, net, raw)
+	for i, adapter := range []string{"beckhoff-dotnet", "ads-client"} {
+		t.Run(adapter, func(t *testing.T) {
+			t.Parallel()
+			host, from := fmt.Sprintf("%s%d", subnet, 100+i), fmt.Sprintf("%s%d", subnet, 102+i)
+			local := fmt.Sprintf("192.0.2.%d.1.1", 102+i)
+			id := container(t, append(append([]string{"--ip", host}, args...), "-dotnet", "-declarations", "-route", local+"="+from)...)
+			eventually(t, "the server runs", func() bool { return docker(t, "inspect", "-f", "{{.State.Running}}", id) == "true" })
+			want := map[string]string{
+				"text": `"€"`, "plain": `"é"`, "texts": `{"text":"€","plain":"é"}`, "holder": `{"list":["€","€"]}`, "list": `["€","€"]`,
+				// Only the type has the attribute. Both read Latin-1, and this module
+				// refuses to guess.
+				"alias": `"\u00e2\u201a\u00ac"`,
+				"all":   `{"a":1,"b":2}`, "own": `{"a":1,"b":2}`,
+			}
+			if adapter == "ads-client" {
+				want["list"] = `["\u00e2\u201a\u00ac","\u00e2\u201a\u00ac"]` // it does not give the encoding to the elements
+			} else {
+				want["own"] = `{"b":2}` // its members without those of the base, which the library has in another list
+			}
+			for name, text := range want {
+				cmd := exec.Command("docker", "run", "--rm", "--network", net, "--ip", from, image(adapter), "client", "read-value",
+					"--host", host, "--target-netid", f.NetID, "--target-port", fmt.Sprint(f.Port), "--local-netid", local, "--symbol", "Declared."+name)
+				out, _ := cmd.Output()
+				var a answer
+				if err := json.Unmarshal(out, &a); err != nil {
+					t.Fatalf("%s: %q, %v", name, out, err)
+				}
+				var got struct{ Value any }
+				_ = json.Unmarshal(a.Result, &got)
+				var value any
+				if err := json.Unmarshal([]byte(text), &value); err != nil {
+					t.Fatal(err)
+				}
+				if !a.OK || !reflect.DeepEqual(got.Value, value) {
+					t.Errorf("%s: %s, %+v; want %s", name, a.Result, a.Error, text)
+				}
+			}
+		})
+	}
 }
 
 // testMethods calls the methods of the fixture "methods": package client those

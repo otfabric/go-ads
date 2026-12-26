@@ -705,3 +705,43 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+// A value needs the encoding of its STRING, and none of the other properties.
+func TestEncodingAttribute(t *testing.T) {
+	props := func(value string) string {
+		return "<Properties><Property><Name>hide</Name></Property><Property><Name>TcEncoding</Name><Value>" + value + "</Value></Property></Properties>"
+	}
+	text := "<Type>STRING(7)</Type><BitSize>64</BitSize><BitOffs>0</BitOffs>"
+	file := func(value string) []byte {
+		return doc("<DataType><Name>T_Text</Name><BitSize>64</BitSize><BaseType>STRING(7)</BaseType>"+props(value)+"</DataType><DataType><Name>S</Name><BitSize>64</BitSize><SubItem><Name>s</Name>"+text+props(value)+"</SubItem></DataType>",
+			"<Module><Name>M</Name><DataAreas><DataArea><AreaNo CreateSymbols=\"true\">3</AreaNo><Symbol><Name>v</Name><BaseType>STRING(7)</BaseType><BitSize>64</BitSize><BitOffs>0</BitOffs>"+props(value)+"</Symbol></DataArea></DataAreas></Module>")
+	}
+	f, err := Parse(file("UTF-8"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	types, err := adscodec.NewTypes(f.Types, adscodec.TypeLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "\u20ac"
+	b := append([]byte(want), make([]byte, 5)...)
+	if v, err := types.Decode("T_Text", b); !errors.Is(err, adscodec.ErrUnsupportedType) { // only the type says it
+		t.Errorf("%v, %v", v, err)
+	}
+	if v, err := types.Decode("S", b); err != nil || v.(map[string]any)["s"] != want {
+		t.Errorf("%v, %v", v, err)
+	}
+	s := symbol(t, f, "v")
+	if v, err := types.DecodeSymbol(s, b); err != nil || v != want || len(s.Attributes) != 1 {
+		t.Errorf("%v, %v, %+v", v, err, s)
+	}
+	long := strings.Repeat("x", maxName+1)
+	member := doc("<DataType><Name>S</Name><BitSize>64</BitSize><SubItem><Name>s</Name>"+text+props(long)+"</SubItem></DataType>", "")
+	only := doc("", "<Module><Name>M</Name><DataAreas><DataArea><AreaNo CreateSymbols=\"true\">3</AreaNo><Symbol><Name>v</Name><BaseType>INT</BaseType>"+props(long)+"</Symbol></DataArea></DataAreas></Module>")
+	for _, b := range [][]byte{file(long), member, only} {
+		if _, err := Parse(b, Options{}); err == nil {
+			t.Error("a value of any length")
+		}
+	}
+}

@@ -49,6 +49,7 @@ func run() error {
 		opts = append(opts, server.WithCompatibility(server.DotNetAddNotification))
 		return nil
 	})
+	declared := flag.Bool("declarations", false, "add symbols whose value depends on more than their type")
 	udp := flag.String("udp", "", "UDP address")
 	flag.Parse()
 	b, err := os.ReadFile(*fixture)
@@ -91,6 +92,11 @@ func run() error {
 	if err := addMethods(s, f); err != nil {
 		return err
 	}
+	if *declared {
+		if err := addDeclarations(s); err != nil {
+			return err
+		}
+	}
 	if *udp != "" {
 		r, err := discovery.NewResponder(discovery.Info{NetID: addr.NetID, Name: f.DeviceName, Version: discovery.Version{Major: v.Major, Minor: v.Minor, Build: v.Build}}, addRoute)
 		if err != nil {
@@ -99,6 +105,42 @@ func run() error {
 		go func() { fmt.Fprintln(os.Stderr, "testserver:", r.ListenAndServe(*udp)) }()
 	}
 	return s.ListenAndServe(*listen)
+}
+
+// addDeclarations adds strings with an encoding, and a structure that extends
+// another one: once with all members in its entry, and once with its own only.
+func addDeclarations(s *server.Server) error {
+	utf8 := []adscodec.Attribute{{Name: "TcEncoding", Value: "UTF-8"}}
+	number := func(name string, offset uint32) adscodec.DataType {
+		return adscodec.DataType{Name: name, Type: "INT", DataType: 2, Offset: offset, Size: 2}
+	}
+	structure := func(name, base string, size uint32, members ...adscodec.DataType) adscodec.DataType {
+		return adscodec.DataType{Name: name, Type: base, DataType: 65, Size: size, Members: members}
+	}
+	text := adscodec.DataType{Name: "text", Type: "STRING(7)", DataType: 30, Size: 8, Attributes: utf8}
+	plain := adscodec.DataType{Name: "plain", Type: "STRING(7)", DataType: 30, Offset: 8, Size: 8}
+	list := adscodec.DataType{Name: "ARRAY [0..1] OF STRING(7)", Type: "STRING(7)", DataType: 30, Size: 16, Dimensions: []adscodec.Dimension{{Lower: 0, Length: 2}}}
+	if err := s.AddTypes(adscodec.DataType{Name: "INT", DataType: 2, Size: 2}, adscodec.DataType{Name: "STRING(7)", DataType: 30, Size: 8},
+		list,
+		adscodec.DataType{Name: "T_Text", Type: "STRING(7)", DataType: 30, Size: 8, Attributes: utf8},
+		structure("ST_Texts", "", 16, text, plain), structure("ST_Holder", "", 16, adscodec.DataType{Name: "list", Type: list.Name, DataType: 30, Size: 16, Attributes: utf8}), structure("ST_Base", "", 2, number("a", 0)),
+		structure("ST_Own", "ST_Base", 4, number("b", 2)), structure("ST_All", "ST_Base", 4, number("a", 0), number("b", 2))); err != nil {
+		return err
+	}
+	euro, e := []byte("\u20ac\x00\x00\x00\x00\x00"), []byte("\xe9\x00\x00\x00\x00\x00\x00\x00")
+	for _, sym := range []server.Symbol{
+		{Name: "Declared.text", Type: "STRING(7)", Attributes: utf8, Data: euro}, {Name: "Declared.plain", Type: "STRING(7)", Data: e},
+		{Name: "Declared.texts", Type: "ST_Texts", Data: append(append([]byte{}, euro...), e...)},
+		{Name: "Declared.list", Type: "ARRAY [0..1] OF STRING(7)", Attributes: utf8, Data: append(append([]byte{}, euro...), euro...)},
+		{Name: "Declared.alias", Type: "T_Text", Data: euro},
+		{Name: "Declared.holder", Type: "ST_Holder", Data: append(append([]byte{}, euro...), euro...)},
+		{Name: "Declared.own", Type: "ST_Own", Data: []byte{1, 0, 2, 0}}, {Name: "Declared.all", Type: "ST_All", Data: []byte{1, 0, 2, 0}},
+	} {
+		if err := s.AddSymbol(sym); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func addMethods(s *server.Server, f interop.Fixture) error {

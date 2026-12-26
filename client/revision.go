@@ -68,7 +68,15 @@ func (r Revision) String() string {
 // [adscodec.CodeInvalidIndexGroup]. After any other error, also when a handle is
 // released, the revision is not known and Revision fails. It also fails for a
 // device without a symbol version.
-func (d *Device) Revision(ctx context.Context) (r Revision, err error) {
+//
+// The client remembers what it saw: when a revision is not the one before, every
+// [Types] of the device that was read earlier is stale.
+func (d *Device) Revision(ctx context.Context) (Revision, error) {
+	r, _, err := d.observe(ctx)
+	return r, err
+}
+
+func (d *Device) revision(ctx context.Context) (r Revision, err error) {
 	if r.SymbolVersion, err = d.symbolVersion(ctx); err != nil {
 		return Revision{}, err
 	}

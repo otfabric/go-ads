@@ -50,6 +50,13 @@ type Parameter struct {
 	DataType            uint32 // ADS data type ID
 	Flags               uint32 // ParameterFlag bits
 	LengthIs            uint16 // not 0 when another parameter has the length of this one
+	// Attributes of the declaration. It is nil when a device sends them in a form
+	// that this package cannot read, although ParameterFlagAttributes is set.
+	Attributes []Attribute
+}
+
+func (p *Parameter) encoding() encoding {
+	return encodingOf(p.Attributes, p.Flags&ParameterFlagAttributes != 0)
 }
 
 const (
@@ -71,8 +78,8 @@ func appendTexts(b []byte, texts ...string) (lengths, out []byte, err error) {
 	return lengths, b, nil
 }
 
-// appendMethods appends the methods of a type. GUIDs are zero, and there are no
-// attributes.
+// appendMethods appends the methods of a type. GUIDs are zero, and only
+// parameters have attributes.
 func appendMethods(b []byte, methods []Method) ([]byte, error) {
 	b = le.AppendUint16(b, uint16(len(methods)))
 	var err error
@@ -103,7 +110,17 @@ func (m Method) append(b []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, v := range []uint32{uint32(parameterFixed + len(texts)), p.Size, p.Align, p.DataType, p.Flags &^ ParameterFlagAttributes, 0, 0, 0, 0, 0} {
+		if p.Flags&ParameterFlagAttributes != 0 && p.Attributes == nil {
+			return nil, fmt.Errorf("%s.%s: %w", m.Name, p.Name, unsupported("its attributes could not be read"))
+		}
+		flags := p.Flags &^ ParameterFlagAttributes
+		if len(p.Attributes) > 0 {
+			flags |= ParameterFlagAttributes
+			if texts, err = appendAttributes(texts, p.Attributes); err != nil {
+				return nil, err
+			}
+		}
+		for _, v := range []uint32{uint32(parameterFixed + len(texts)), p.Size, p.Align, p.DataType, flags, 0, 0, 0, 0, 0} {
 			b = le.AppendUint32(b, v)
 		}
 		b = append(append(le.AppendUint16(b, p.LengthIs), lengths...), texts...)
@@ -166,6 +183,9 @@ func parseMethod(c *cursor) (Method, bool) {
 		p.Name, p.Type, p.Comment = e.text(name), e.text(typ), e.text(comment)
 		if e.bad {
 			return Method{}, false
+		}
+		if p.Flags&ParameterFlagAttributes != 0 {
+			p.Attributes = e.attributes()
 		}
 		m.Parameters = append(m.Parameters, p)
 	}
@@ -262,6 +282,7 @@ func (t *Types) MethodCodec(m Method) (*MethodCodec, error) {
 	// One budget for all parameters: a table can name the same large type in
 	// each of them.
 	decode, encode := t.conversion(), t.conversion()
+	encode.anyNumber = true // 0 may be outside a subrange
 	limit := decode.bytes
 	check := func(what, typ string, id, size uint32, total *int) error {
 		n, err := t.SizeOf(typ)
@@ -284,9 +305,9 @@ func (t *Types) MethodCodec(m Method) (*MethodCodec, error) {
 		}
 		c.memory = atMost(c.memory + d.memory)
 		// The bytes between members, and the limits, show with a value of zeros.
-		v, err := decode.decode(typ, id, make([]byte, n))
+		v, err := decode.decode(typ, id, encodingLatin1, make([]byte, n))
 		if err == nil {
-			err = encode.encode(typ, id, v, make([]byte, n))
+			err = encode.encode(typ, id, encodingLatin1, v, make([]byte, n))
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", what, err)
@@ -359,7 +380,7 @@ func (c *MethodCodec) DecodeInputs(b []byte) (map[string]any, error) {
 func (c *MethodCodec) EncodeResult(returned any, outputs map[string]any) ([]byte, error) {
 	b, conv := make([]byte, c.method.ReturnSize, c.out), c.types.conversion()
 	if c.method.ReturnType != "" {
-		if err := conv.encode(c.method.ReturnType, c.method.ReturnDataType, returned, b); err != nil {
+		if err := conv.encode(c.method.ReturnType, c.method.ReturnDataType, encodingLatin1, returned, b); err != nil {
 			return nil, fmt.Errorf("return value: %w", err)
 		}
 	} else if returned != nil {
@@ -376,7 +397,7 @@ func (c *MethodCodec) DecodeResult(b []byte) (returned any, outputs map[string]a
 	}
 	conv := c.types.conversion()
 	if c.method.ReturnType != "" {
-		if returned, err = conv.decode(c.method.ReturnType, c.method.ReturnDataType, b[:c.method.ReturnSize]); err != nil {
+		if returned, err = conv.decode(c.method.ReturnType, c.method.ReturnDataType, encodingLatin1, b[:c.method.ReturnSize]); err != nil {
 			return nil, nil, fmt.Errorf("return value: %w", err)
 		}
 	}
@@ -394,7 +415,7 @@ func (c *MethodCodec) encode(conv *conversion, b []byte, list []Parameter, value
 		}
 		start := len(b)
 		b = append(b, make([]byte, p.Size)...)
-		if err := conv.encode(p.Type, p.DataType, v, b[start:]); err != nil {
+		if err := conv.encode(p.Type, p.DataType, p.encoding(), v, b[start:]); err != nil {
 			return nil, fmt.Errorf("%s: %w", p.Name, err)
 		}
 	}
@@ -407,7 +428,7 @@ func (c *MethodCodec) encode(conv *conversion, b []byte, list []Parameter, value
 func (c *MethodCodec) decode(conv *conversion, b []byte, list []Parameter) (map[string]any, error) {
 	out := make(map[string]any, len(list))
 	for _, p := range list {
-		v, err := conv.decode(p.Type, p.DataType, b[:p.Size])
+		v, err := conv.decode(p.Type, p.DataType, p.encoding(), b[:p.Size])
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", p.Name, err)
 		}

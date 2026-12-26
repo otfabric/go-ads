@@ -112,7 +112,7 @@ func TestMembers(t *testing.T) {
 		}
 		// Row 1 of 2, column 2 of 3: element 4, 4 bytes each, behind the 4 of the structure.
 		s, err := d.Symbol(ctx, "m.O.G[0,2].B")
-		if want := (adscodec.Symbol{Name: "M.o.g[0,2].b", Type: "INT", Comment: "the b", Group: server.SymbolGroup, Offset: whole.Offset + 4 + 16 + 2, Size: 2, DataType: 2}); err != nil || s != want {
+		if want := (adscodec.Symbol{Name: "M.o.g[0,2].b", Type: "INT", Comment: "the b", Group: server.SymbolGroup, Offset: whole.Offset + 4 + 16 + 2, Size: 2, DataType: 2}); err != nil || !reflect.DeepEqual(s, want) {
 			t.Errorf("%+v, %v; want %+v", s, err, want)
 		}
 		if err := d.WriteValue(ctx, "M.o.g[0,2].b", 0x5A5B); err != nil {
@@ -173,4 +173,62 @@ func TestTypesRefused(t *testing.T) {
 	if err := s.AddSymbol(server.Symbol{Name: "x", Type: "T", Size: 4}); !errors.Is(err, server.ErrSymbol) {
 		t.Error("a symbol of another size than its type")
 	}
+}
+
+// A client reads text and addresses as the declarations say, wherever they are.
+func TestDeclarations(t *testing.T) {
+	run(t, nil, func(t *testing.T, b *bench) {
+		d, ctx := dial(t, b), t.Context()
+		utf8 := []adscodec.Attribute{{Name: "TcEncoding", Value: "UTF-8"}}
+		names := adscodec.DataType{Name: "T_Names", Type: "STRING(7)", DataType: 30, Size: 16, Dimensions: []adscodec.Dimension{{Lower: 1, Length: 2}}}
+		recipe := adscodec.DataType{Name: "ST_Recipe", DataType: 65, Size: 24, Members: []adscodec.DataType{
+			{Name: "title", Type: "STRING(7)", DataType: 30, Size: 8, Attributes: utf8}, {Name: "names", Type: "T_Names", DataType: 30, Offset: 8, Size: 16, Attributes: utf8}}}
+		if err := b.AddTypes(names, recipe); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []server.Symbol{
+			{Name: "R.text", Type: "STRING(7)", Attributes: utf8, Writable: true}, {Name: "R.plain", Type: "STRING(7)", Writable: true},
+			{Name: "R.recipe", Type: "ST_Recipe", Writable: true}, {Name: "R.names", Type: "T_Names", Attributes: utf8, Writable: true},
+		} {
+			if err := b.AddSymbol(s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if s, err := d.Symbol(ctx, "R.recipe.names[2]"); err != nil || !reflect.DeepEqual(s.Attributes, utf8) {
+			t.Errorf("%+v, %v", s, err)
+		}
+		types, err := d.Types(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const text = "b\u20ac\u00e9"
+		for _, name := range []string{"R.text", "R.recipe.title", "R.recipe.names[2]", "R.names[1]"} {
+			if err := d.WriteTyped(ctx, types, name, text); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			h, err := d.OpenTyped(ctx, types, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := h.Raw().Read(ctx)
+			if err != nil || string(raw[:6]) != text {
+				t.Errorf("%s: %x, %v", name, raw, err)
+			}
+			if v, err := h.Decode(raw); err != nil || v != text {
+				t.Errorf("%s: %v, %v", name, v, err)
+			}
+			if err := h.Close(ctx); err != nil {
+				t.Error(err)
+			}
+		}
+		if v, err := d.ReadTyped(ctx, types, "R.recipe"); err != nil || !reflect.DeepEqual(v, map[string]any{"title": text, "names": []any{"", text}}) {
+			t.Errorf("%v, %v", v, err)
+		}
+		if v, err := d.ReadValue(ctx, "R.text"); err != nil || v != text {
+			t.Errorf("%v, %v", v, err)
+		}
+		if err := d.WriteValue(ctx, "R.plain", text); !errors.Is(err, adscodec.ErrValue) || !errors.Is(err, client.ErrNotSent) {
+			t.Error(err)
+		}
+	})
 }

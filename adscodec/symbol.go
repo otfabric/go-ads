@@ -2,7 +2,10 @@
 
 package adscodec
 
-import "bytes"
+import (
+	"bytes"
+	"fmt"
+)
 
 // Symbol flags; a device may set others.
 const (
@@ -12,6 +15,7 @@ const (
 	SymbolFlagTypeGUID         uint32 = 1 << 3
 	SymbolFlagInterfacePointer uint32 = 1 << 4 // the address of a TcCOM interface
 	SymbolFlagReadOnly         uint32 = 1 << 5
+	SymbolFlagAttributes       uint32 = 1 << 12 // the entry has attributes
 )
 
 // Symbol is an entry of the symbol table of a device.
@@ -24,14 +28,36 @@ type Symbol struct {
 	Size     uint32 // in bytes
 	DataType uint32 // ADS data type ID; see [DataTypeID]
 	Flags    uint32 // SymbolFlag bits
+	// Attributes of the declaration. It is nil when a device sends them in a form
+	// that this package cannot read, although SymbolFlagAttributes is set.
+	Attributes []Attribute
 }
+
+// symbolFlagsData are the bits that announce data behind the texts: a GUID,
+// attributes, more flags, and in the upper half the number of dimensions of an
+// array.
+const symbolFlagsData = SymbolFlagTypeGUID | SymbolFlagAttributes | 1<<15 | 0xFFFF<<16
 
 const symbolFixed = 30
 
-// Append appends the encoded entry to b.
+// Append appends the encoded entry to b. Of the data that flags can announce
+// behind the texts, it writes only the attributes, and clears the flags of the
+// rest. It fails with [ErrUnsupportedType] for attributes that could not be read.
 func (s Symbol) Append(b []byte) ([]byte, error) {
+	if s.Flags&SymbolFlagAttributes != 0 && s.Attributes == nil {
+		return nil, fmt.Errorf("%s: %w", s.Name, unsupported("its attributes could not be read"))
+	}
+	flags := s.Flags &^ symbolFlagsData
+	var attributes []byte
+	if len(s.Attributes) > 0 {
+		flags |= SymbolFlagAttributes
+		var err error
+		if attributes, err = appendAttributes(nil, s.Attributes); err != nil {
+			return nil, err
+		}
+	}
 	var texts [3][]byte
-	total := symbolFixed
+	total := symbolFixed + len(attributes)
 	for i, t := range []string{s.Name, s.Type, s.Comment} {
 		enc, err := latin1(t)
 		if err != nil {
@@ -43,7 +69,7 @@ func (s Symbol) Append(b []byte) ([]byte, error) {
 		texts[i] = enc
 		total += len(enc) + 1
 	}
-	for _, v := range []uint32{uint32(total), s.Group, s.Offset, s.Size, s.DataType, s.Flags} {
+	for _, v := range []uint32{uint32(total), s.Group, s.Offset, s.Size, s.DataType, flags} {
 		b = le.AppendUint32(b, v)
 	}
 	for _, t := range texts {
@@ -52,7 +78,7 @@ func (s Symbol) Append(b []byte) ([]byte, error) {
 	for _, t := range texts {
 		b = append(append(b, t...), 0)
 	}
-	return b, nil
+	return append(b, attributes...), nil
 }
 
 // ParseSymbol decodes the entry at the start of b and returns the bytes after
@@ -76,6 +102,14 @@ func ParseSymbol(b []byte) (Symbol, []byte, error) {
 		}
 		*dst = fromLatin1(texts[:l])
 		texts = texts[l+1:]
+	}
+	if s.Flags&SymbolFlagAttributes != 0 {
+		c := &cursor{b: texts}
+		c.take(8 * uint64(s.Flags>>16))
+		if s.Flags&SymbolFlagTypeGUID != 0 {
+			c.take(16)
+		}
+		s.Attributes = c.attributes()
 	}
 	return s, rest, nil
 }

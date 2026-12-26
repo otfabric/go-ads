@@ -270,7 +270,7 @@ func TestSymbols(t *testing.T) {
 	// A device adds fields at the end of an entry: they are skipped.
 	longer := append(bytes.Clone(b[:0x2e]), 9, 9)
 	longer[0] += 2
-	if s, rest, err := ParseSymbol(longer); err != nil || len(rest) != 0 || s != in[0] {
+	if s, rest, err := ParseSymbol(longer); err != nil || len(rest) != 0 || !reflect.DeepEqual(s, in[0]) {
 		t.Errorf("%+v, %v", s, err)
 	}
 	noEnd := bytes.Clone(b[:0x2e])

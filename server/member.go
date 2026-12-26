@@ -4,6 +4,7 @@ package server
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -67,6 +68,10 @@ func (t *table) walk(e entry, path string) (entry, bool) {
 		}
 		item = part
 		e.Flags |= t.types.AddressFlags(item) // also for what is inside
+		if name[0] == '.' {                   // an element has the attributes of its array
+			e.Attributes = nil
+		}
+		e.Attributes = slices.Concat(e.Attributes, part.Attributes)
 		e.Name += name
 		e.Type, e.Comment, e.DataType = part.Type, part.Comment, part.DataType
 		e.Offset, e.Size = e.Offset+part.Offset, part.Size
@@ -106,5 +111,5 @@ func element(typ adscodec.DataType, indices string) (adscodec.DataType, string, 
 		}
 	}
 	size := uint64(typ.Size) / count
-	return adscodec.DataType{Type: typ.Type, DataType: typ.DataType, Offset: uint32(at * size), Size: uint32(size)}, "[" + indices + "]", true
+	return adscodec.DataType{Type: typ.Type, DataType: typ.DataType, Attributes: typ.Attributes, Offset: uint32(at * size), Size: uint32(size)}, "[" + indices + "]", true
 }

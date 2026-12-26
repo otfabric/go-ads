@@ -24,17 +24,22 @@ import (
 type TypedHandle struct {
 	h     *Handle
 	types *Types
+	// declared is the symbol with what the declarations around it say.
+	declared adscodec.Symbol
 }
 
 // OpenTyped opens a symbol for access with types, which has to come from the
 // same device and client: [Device.Types], or [Device.ElementaryTypes] when the
 // symbol has an elementary type or is a string. It compares the revision of the
 // device with that of types before it opens the symbol and after it has read its
-// entry, and fails with [ErrStaleTypes] when one differs, also if the symbol has
+// entries, and fails with [ErrStaleTypes] when one differs, also if the symbol has
 // the same name and size as before. When it fails, it has released the handle.
 //
 // A device without [Revision.HasOnlineChanges] does not tell about online
 // changes, and OpenTyped does not fail for that: ask [TypedHandle.Revision].
+//
+// For a member or an element it also asks for the structure or the array around it,
+// up to two requests more; see [adscodec.Types.Declaration].
 func (d *Device) OpenTyped(ctx context.Context, types *Types, name string) (*TypedHandle, error) {
 	t, err := d.openTyped(ctx, types, name)
 	if err != nil {
@@ -69,8 +74,9 @@ func (d *Device) bind(ctx context.Context, types *Types, name string) (*TypedHan
 	if h.symbol, err = d.Symbol(ctx, name); err != nil {
 		h.symbol.Name = name
 		err = types.seen(err)
-	} else {
-		err = types.describes(h.symbol)
+	} else if err = types.describes(h.symbol); err == nil {
+		t.declared, err = types.declared(ctx, h.symbol, name)
+		err = types.seen(err)
 	}
 	if err != nil {
 		t.release(ctx)
@@ -82,8 +88,15 @@ func (d *Device) bind(ctx context.Context, types *Types, name string) (*TypedHan
 // Symbol returns the entry of the symbol, as it was when it was opened.
 func (t *TypedHandle) Symbol() adscodec.Symbol { return t.h.Symbol() }
 
+// Decode converts bytes of the symbol, such as those of a [Sample] of
+// [TypedHandle.Raw]; see [adscodec.Types.DecodeSymbol]. It sends nothing and does not
+// check whether the types are stale.
+func (t *TypedHandle) Decode(b []byte) (any, error) {
+	return t.types.codec().DecodeSymbol(t.declared, b)
+}
+
 // Raw returns the handle below, for access to the bytes: fast reads,
-// notifications and the sum commands. [Types.Decode] converts what they give.
+// notifications and the sum commands. [TypedHandle.Decode] converts what they give.
 // Nothing checks the revision for it: call [TypedHandle.Check] as often as you
 // need. It is closed with t.
 func (t *TypedHandle) Raw() *Handle { return t.h }
@@ -108,7 +121,7 @@ func (t *TypedHandle) start() (done func(), err error) {
 	return t.h.use()
 }
 
-// Read reads the symbol and converts it with [adscodec.Types.Decode]:
+// Read reads the symbol and converts it with [adscodec.Types.DecodeSymbol]:
 // structures, arrays and enumerations too.
 //
 // After it has read the bytes and before it converts them, it runs
@@ -128,7 +141,7 @@ func (t *TypedHandle) Read(ctx context.Context) (any, error) {
 	if err := t.Check(ctx); err != nil {
 		return nil, fmt.Errorf("symbol %q: after it was read: %w", t.h.symbol.Name, err)
 	}
-	v, err := t.types.Decode(t.h.symbol.Type, b)
+	v, err := t.Decode(b)
 	if err != nil {
 		return nil, fmt.Errorf("symbol %q: %w", t.h.symbol.Name, limit(err))
 	}
@@ -136,8 +149,8 @@ func (t *TypedHandle) Read(ctx context.Context) (any, error) {
 }
 
 // Write converts v with [adscodec.Types.EncodeSymbol] and writes the whole symbol
-// with one request. It refuses an address, also when only a flag of the symbol
-// tells. An error of the conversion comes with [ErrNotSent].
+// with one request. It refuses an address, also when only a flag of the symbol, or
+// of the member in the structure around it, tells. An error of the conversion comes with [ErrNotSent].
 //
 // Right before each write it runs [TypedHandle.Check], and writes nothing when
 // that fails: the error matches [ErrNotSent] and the cause, such as
@@ -157,7 +170,7 @@ func (t *TypedHandle) Write(ctx context.Context, v any) error {
 		return err
 	}
 	defer done()
-	b, err := t.types.codec().EncodeSymbol(t.h.symbol, v)
+	b, err := t.types.codec().EncodeSymbol(t.declared, v)
 	if err != nil {
 		return fmt.Errorf("symbol %q: %w: %w", t.h.symbol.Name, ErrNotSent, limit(err))
 	}

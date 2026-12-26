@@ -1,8 +1,8 @@
-# Transactions, not released
+# Transactions, internal and not supported
 
 A set of values that the PLC program applies in one cycle, all of them or none, and what became of it. The design is [ADR 0007](adr/0007-plc-side-transactions.md).
 
-**This is no API.** The client is the package `internal/transaction`, so only this module can import it. The contract with the program has version 0 and can change. The package moves out of `internal` when the contract was validated with a TwinCAT device and is final ([roadmap](ROADMAP.md)). Until then no release has transactions.
+**This is no API.** The client is the package `internal/transaction`, so only this module can import it. The contract with the program has version 0 and can change. The package moves out of `internal` when the contract was validated with a TwinCAT device and is final ([roadmap](ROADMAP.md)). Until then its source is in every release of the module, but it is neither exposed nor supported: do not copy it into a program.
 
 ## The package
 

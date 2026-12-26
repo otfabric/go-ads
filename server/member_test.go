@@ -95,7 +95,7 @@ func FuzzMember(f *testing.F) {
 		if ascii(name) && !strings.EqualFold(e.Name, name) {
 			t.Fatalf("%q found %q", name, e.Name)
 		}
-		if again, ok := s.table.find(e.Name); !ok || again != e {
+		if again, ok := s.table.find(e.Name); !ok || !again.same(e) {
 			t.Fatalf("%q: %+v, then %+v", name, e, again)
 		}
 	})

@@ -40,6 +40,10 @@ type callee struct {
 
 type methodKey struct{ instance, method string }
 
+func (c callee) same(other callee) bool {
+	return c.method == other.method && c.instance.same(other.instance)
+}
+
 func (c callee) key() methodKey { return methodKey{c.instance.Name, c.method} }
 
 // method is a method with a handler.
@@ -137,7 +141,7 @@ func (t *table) handler(c *callee) method {
 func (t *table) methodsHoldLocked() error {
 	for key, m := range t.methods {
 		to, described, err := t.calleeLocked(key.instance + "#" + key.method)
-		if err == nil && (to != m.callee || !reflect.DeepEqual(described, m.codec.Method())) {
+		if err == nil && (!to.same(m.callee) || !reflect.DeepEqual(described, m.codec.Method())) {
 			err = errors.New("it would be another one")
 		}
 		if err == nil {
@@ -190,7 +194,7 @@ func (c *conn) call(h ams.Header, r adscodec.ReadWriteRequest, to *callee) bool 
 	switch {
 	case m.fn == nil:
 		return refuse(adscodec.CodeServiceNotSupported)
-	case m.callee != *to: // the name stands for another instance than it did
+	case !m.callee.same(*to): // the name stands for another instance than it did
 		return refuse(adscodec.CodeSymbolVersionInvalid)
 	case len(r.Data) != m.codec.InputSize(), uint64(r.ReadLength) < uint64(m.codec.ResultSize()):
 		return refuse(adscodec.CodeInvalidSize)

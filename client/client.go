@@ -42,13 +42,18 @@ type Client struct {
 	done chan struct{} // closed when every goroutine ended
 	wg   sync.WaitGroup
 
+	programs sync.Map // of ams.Addr: *programState
+
 	mu       sync.Mutex
 	err      error // set when dead is closed
 	running  int   // goroutines, handlers included
 	nextID   uint32
 	pending  map[uint32]*call
 	subs     map[subKey]*Subscription
-	subCount int // subs and those being added
+	subCount int           // subs and those being added
+	changing int           // subscriptions being added at the device or removed from it
+	quiet    chan struct{} // closed when changing gets 0; made by Shutdown
+	ending   bool          // Shutdown began: no new subscriptions
 	handles  int
 
 	memory atomic.Int64
@@ -153,6 +158,9 @@ func (c *Client) LocalAddr() ams.Addr { return c.local }
 // It does not wait for notification handlers or the
 // logger, so that a handler may call it; [Client.Done] and [Client.Wait] do.
 //
+// Close tells the device nothing about the subscriptions, and a device can keep
+// them after the connection ended. [Client.Shutdown] removes them first.
+//
 // Close is safe to call more than once and from multiple goroutines.
 func (c *Client) Close() error {
 	c.fail(ErrClosed)
@@ -224,18 +232,8 @@ func (r *call) failed(err error) error {
 	return fmt.Errorf("%w: %w", ErrNotSent, err)
 }
 
-// startGoroutine counts a goroutine; it returns false after the connection
-// ended. library is one that Close waits for.
-func (c *Client) startGoroutine(library bool, fn func()) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.err != nil {
-		return false
-	}
-	c.startLocked(library, fn)
-	return true
-}
-
+// startLocked counts a goroutine. The caller holds the mutex and has seen that
+// the connection is open. library is one that Close waits for.
 func (c *Client) startLocked(library bool, fn func()) {
 	c.running++
 	if library {

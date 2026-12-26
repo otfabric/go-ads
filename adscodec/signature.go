@@ -219,7 +219,7 @@ func (s *signature) entry(i, level int) (described, error) {
 	case len(e.Dimensions) > 0:
 		return s.array(e, uint64(e.Size), level)
 	case len(e.Members) > 0:
-		d, err = s.members(e, level)
+		d, err = s.members(i, level)
 	case alias:
 		d, err = s.value(under, e.DataType, uint64(e.Size), level+1)
 	case e.Size == 0:
@@ -272,10 +272,14 @@ func (s *signature) array(a *DataType, size uint64, level int) (described, error
 	return described{one.id, atMost(total + int64(n)*one.memory)}, nil
 }
 
-func (s *signature) members(e *DataType, level int) (described, error) {
+func (s *signature) members(i, level int) (described, error) {
+	e := &s.list[i]
+	if err := s.complete(i); err != nil {
+		return described{}, err
+	}
 	total := structureMemory(len(e.Members))
-	for i := range e.Members {
-		m := &e.Members[i]
+	for n := range e.Members {
+		m := &e.Members[n]
 		d, err := s.member(e, m, level)
 		if err != nil {
 			return described{}, fmt.Errorf("%s: %w", m.Name, err)
@@ -336,13 +340,14 @@ func (t *Types) AddressFlags(item DataType) uint32 {
 }
 
 // EncodeSymbol converts a value for a symbol, as [Types.Encode] does for its
-// type. It also refuses a symbol whose own flags say that it is an address: its
-// type does not show that, when it is a member of a structure.
+// type, and reads the attribute TcEncoding of the symbol. It also refuses a symbol
+// whose own flags say that it is an address: its type does not show that, when it is
+// a member of a structure.
 func (t *Types) EncodeSymbol(s Symbol, v any) ([]byte, error) {
 	if s.Flags&symbolFlagsAddress != 0 {
 		return nil, unsupported("%s is flagged as an address: %#x", s.Name, s.Flags&symbolFlagsAddress)
 	}
-	b, err := t.Encode(s.Type, v)
+	b, err := t.encode(s.Type, s.encoding(), v)
 	if err == nil && uint64(len(b)) != uint64(s.Size) {
 		return nil, unsupported("%s has %d bytes, its type %s has %d", s.Name, s.Size, s.Type, len(b))
 	}
