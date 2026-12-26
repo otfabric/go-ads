@@ -37,7 +37,7 @@ So this record is about a contract between a client and code in the PLC program.
 
 2. **The values are a structure that the program declares**, such as `ST_Recipe`, and the program has the code that takes it over. There is no general service that writes any variable by name or address. The compiler then knows the types on both sides of each assignment, and a client can change only what the program offers.
 
-3. **The program applies all values in one cycle of the task that owns the variables**, after it has checked all of them. When a value is not acceptable, it applies none. Between the first assignment and the last there is nothing that can fail or wait.
+3. **The program applies all values in one cycle of the task that owns the variables**, after it has checked all of them. When a value is not acceptable, it applies none. Between the first assignment and the last there is nothing that can fail or wait. When the program finds that an assignment did fail, it never records `Applied`: that is the same as a restart in the middle (decision 10).
 
    **What "atomic" means here, and no more:** the task that owns the variables never runs its logic with a part of the values. Any other reader, such as another task, an HMI or an ADS client that reads the variables, needs synchronization that the program provides, or can see a mix. The library cannot check that, so the documentation has to say it.
 
@@ -53,6 +53,8 @@ So this record is about a contract between a client and code in the PLC program.
    | `Submit` | Hands over a transaction: a header and the values | Makes a record, or refuses the request; the values follow in the task |
    | `Status` | The record for an identifier | Nothing |
    | `Cancel` | Makes sure that a transaction is not applied from now on | Makes a record, or changes one that is `Pending`; never a value |
+
+   A program without a generation says that nothing is free. A client takes a description or a record that contradicts itself as no answer.
 
    The names, the types and the version are fixed when an implementation has run on a device, not before.
 

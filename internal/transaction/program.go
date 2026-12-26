@@ -28,8 +28,10 @@ type Config struct {
 	NewGeneration func() (Generation, bool)
 	// Check tells whether all values are acceptable.
 	Check func(values []byte) bool
-	// Assign takes over all values. It cannot fail.
-	Assign func(values []byte)
+	// Assign takes over all values. On a device nothing in it can fail. When it
+	// returns false, nobody knows what was assigned: the program stops, and the
+	// transaction never becomes StateApplied.
+	Assign func(values []byte) bool
 }
 
 // Program is the part of a PLC program that has transactions. Submit, Status,
@@ -259,11 +261,7 @@ func (p *Program) apply(e *entry) bool {
 		return true
 	}
 	p.current.applying = e
-	if p.interrupted() {
-		return false
-	}
-	p.cfg.Assign(e.values)
-	if p.interrupted() {
+	if p.interrupted() || !p.cfg.Assign(e.values) || p.interrupted() {
 		return false
 	}
 	e.decide(StateApplied, 0)

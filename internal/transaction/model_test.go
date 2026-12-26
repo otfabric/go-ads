@@ -118,6 +118,7 @@ type world struct {
 	noGeneration bool
 	halt         int // interruptions until the program stops, 0 for none
 	half         bool
+	unassigned   bool // the assignment fails
 	err          error
 
 	seen map[string]int // for the test that everything happens
@@ -165,7 +166,7 @@ func (w *world) generation() (Generation, bool) {
 }
 
 // assign is what the variables see. The program must have checked everything.
-func (w *world) assign(values []byte) {
+func (w *world) assign(values []byte) bool {
 	// Different receipts can come with the same values. The one that the record
 	// was made for counts.
 	i := slices.IndexFunc(w.txs, func(t *tx) bool {
@@ -173,7 +174,7 @@ func (w *world) assign(values []byte) {
 	})
 	if i < 0 {
 		w.failf("values were applied that nobody sent with the receipt of the record")
-		return
+		return true
 	}
 	t := w.txs[i]
 	t.started++
@@ -189,10 +190,14 @@ func (w *world) assign(values []byte) {
 	if values[0] == 0xFF {
 		w.failf("unacceptable values were applied")
 	}
+	if w.unassigned {
+		return false
+	}
 	if w.halt == 1 && w.half { // the program stops after a part of the assignments
-		return
+		return true
 	}
 	t.done++
+	return true
 }
 
 func (w *world) newTx(id *Identity, bad bool) *tx {
@@ -404,6 +409,9 @@ func (w *world) arrive(m *message) {
 		return
 	}
 	w.seen[m.kind+": "+r.Answer.String()]++
+	if !r.Valid() {
+		w.failf("%s got a reply that a client refuses: %+v", m.kind, r)
+	}
 	w.checkReceipt(m, r)
 	if !m.silent {
 		m.reply = r
@@ -474,9 +482,9 @@ func (w *world) changeBack(arg int) {
 }
 
 func (w *world) stopApplying(arg int) {
-	w.halt, w.half = 1+arg&1, arg&2 != 0
+	w.halt, w.half, w.unassigned = 1+arg&1, arg&2 != 0, arg&4 != 0
 	w.p.Cycle()
-	w.halt = 0
+	w.halt, w.unassigned = 0, false
 }
 
 func (w *world) restart(int)      { w.p.Restart(w.p.revision, true) }
@@ -499,6 +507,9 @@ func (w *world) check(before generation, wasRunning bool, stepName string) {
 		}
 	}
 
+	if d, err := w.p.Describe(); err == nil && !d.Valid() {
+		w.failf("a client refuses the description %+v", d)
+	}
 	g := w.p.current
 	for _, g := range append(slices.Clone(w.p.previous), g) {
 		w.checkRecords(g)
@@ -685,7 +696,7 @@ func TestModelShort(t *testing.T) {
 	alphabet := []byte{
 		op("prepare", 0), op("submit", 0), op("cancel", 0), op("status", 0), op("deliver", 0), op("deliver", 1),
 		op("answer", 0), op("time out", 0), op("client restarts", 0), op("cycle", 0), op("online change", 0),
-		op("stop while applying", 2), op("stop while applying", 1), op("restart", 0), op("restart without records", 0), op("end generation", 0),
+		op("stop while applying", 2), op("stop while applying", 1), op("stop while applying", 5), op("restart", 0), op("restart without records", 0), op("end generation", 0),
 	}
 	beginnings := map[string][]byte{
 		"new":       {op("prepare", 0)},
