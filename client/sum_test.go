@@ -29,6 +29,18 @@ func TestSum(t *testing.T) {
 					return dev.SumRead(ctx, []adscodec.ReadRequest{{Group: 0x4020, Offset: 1, Length: 1}, {Group: 0x4020, Offset: 5, Length: 2}})
 				},
 				[]adscodec.SumResult{{Data: []byte{7}}, {Code: adscodec.CodeInvalidIndexOffset}}},
+			{"read with lengths", "83f00000 02000000 13000000 18000000" + "20400000 01000000 01000000" + "20400000 05000000 02000000",
+				[]byte{0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 8, 0},
+				func() ([]adscodec.SumResult, error) {
+					return dev.SumReadEx(ctx, []adscodec.ReadRequest{{Group: 0x4020, Offset: 1, Length: 1}, {Group: 0x4020, Offset: 5, Length: 2}})
+				},
+				[]adscodec.SumResult{{Data: []byte{7}}, {Data: []byte{8}}}},
+			{"read what is there", "84f00000 02000000 13000000 18000000" + "20400000 01000000 01000000" + "20400000 05000000 02000000",
+				[]byte{0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 8},
+				func() ([]adscodec.SumResult, error) {
+					return dev.SumReadEx2(ctx, []adscodec.ReadRequest{{Group: 0x4020, Offset: 1, Length: 1}, {Group: 0x4020, Offset: 5, Length: 2}})
+				},
+				[]adscodec.SumResult{{Data: []byte{7}}, {Data: []byte{8}}}},
 			{"write", "81f00000 02000000 08000000 1b000000" + "20400000 01000000 01000000" + "20400000 05000000 02000000" + "09 0102",
 				[]byte{4, 7, 0, 0, 0, 0, 0, 0},
 				func() ([]adscodec.SumResult, error) {
@@ -59,8 +71,10 @@ func TestSum(t *testing.T) {
 // calls has every sum command with n items.
 func sumCalls(ctx context.Context, dev *Device, n int) map[string]func() ([]adscodec.SumResult, error) {
 	return map[string]func() ([]adscodec.SumResult, error){
-		"read":  func() ([]adscodec.SumResult, error) { return dev.SumRead(ctx, make([]adscodec.ReadRequest, n)) },
-		"write": func() ([]adscodec.SumResult, error) { return dev.SumWrite(ctx, make([]adscodec.WriteRequest, n)) },
+		"read":               func() ([]adscodec.SumResult, error) { return dev.SumRead(ctx, make([]adscodec.ReadRequest, n)) },
+		"read with lengths":  func() ([]adscodec.SumResult, error) { return dev.SumReadEx(ctx, make([]adscodec.ReadRequest, n)) },
+		"read what is there": func() ([]adscodec.SumResult, error) { return dev.SumReadEx2(ctx, make([]adscodec.ReadRequest, n)) },
+		"write":              func() ([]adscodec.SumResult, error) { return dev.SumWrite(ctx, make([]adscodec.WriteRequest, n)) },
 		"read-write": func() ([]adscodec.SumResult, error) {
 			return dev.SumReadWrite(ctx, make([]adscodec.ReadWriteRequest, n))
 		},
@@ -102,7 +116,7 @@ func TestSumErrors(t *testing.T) {
 		answers(counted(0, 0, 0, 0), ErrInvalidAnswer, ErrOutcomeUnknown) // one result for two items
 		answers(ok(1), ErrInvalidAnswer, ErrOutcomeUnknown)               // no length
 		answers([]byte{1, 7, 0, 0, 0, 0, 0, 0}, adscodec.CodeServiceNotSupported)
-		if s := c.Stats(); s.Malformed != 6 || c.Err() != nil {
+		if s := c.Stats(); s.Malformed != 10 || c.Err() != nil {
 			t.Errorf("%+v, %v", s, c.Err())
 		}
 	})

@@ -455,7 +455,7 @@ func (c *conn) changeEvent(h ams.Header, group, offset uint32, code adscodec.Ret
 
 func (c *conn) readWriteRequest(h ams.Header, r adscodec.ReadWriteRequest) bool {
 	switch r.Group {
-	case adscodec.GroupSumRead, adscodec.GroupSumWrite, adscodec.GroupSumReadWrite:
+	case adscodec.GroupSumRead, adscodec.GroupSumWrite, adscodec.GroupSumReadWrite, adscodec.GroupSumReadEx, adscodec.GroupSumReadEx2:
 		return c.sumRequest(h, r)
 	case adscodec.GroupValueByHandle:
 		c.handleMu.Lock()

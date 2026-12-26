@@ -56,6 +56,8 @@ var headerNames = map[string]struct {
 	"GroupSumRead":       {adscodec.GroupSumRead, "ADSIGRP_SUMUP_READ"},
 	"GroupSumWrite":      {adscodec.GroupSumWrite, "ADSIGRP_SUMUP_WRITE"},
 	"GroupSumReadWrite":  {adscodec.GroupSumReadWrite, "ADSIGRP_SUMUP_READWRITE"},
+	"GroupSumReadEx":     {adscodec.GroupSumReadEx, "ADSIGRP_SUMUP_READEX"},
+	"GroupSumReadEx2":    {adscodec.GroupSumReadEx2, "ADSIGRP_SUMUP_READEX2"},
 
 	"StateInvalid":      {adscodec.StateInvalid, "ADSSTATE_INVALID"},
 	"StateIdle":         {adscodec.StateIdle, "ADSSTATE_IDLE"},

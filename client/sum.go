@@ -24,12 +24,36 @@ import (
 //
 // The answer does not say how many bytes the device had for an item: Data
 // always has the length asked for, also when [Device.Read] would give fewer.
+// [Device.SumReadEx] tells it.
 func (d *Device) SumRead(ctx context.Context, items []adscodec.ReadRequest) ([]adscodec.SumResult, error) {
 	return d.sum(ctx, "sum read", adscodec.GroupSumRead, len(items), 12*uint64(len(items)), func(b []byte) ([]byte, error) {
 		return adscodec.AppendSumReadRequest(b, items), nil
 	}, adscodec.SumReadAnswerLen(items), func(b []byte) ([]adscodec.SumResult, error) {
 		return adscodec.ParseSumReadAnswer(b, items)
 	})
+}
+
+// SumReadEx is [Device.SumRead] with a command that tells how many bytes the
+// device had for each item (0xF083): Data has that length. An item can ask for
+// more than there is, which suits values whose length varies.
+//
+// The answer on the wire has the length asked for, whatever was read. Not every
+// device with sum commands has this one. The client does not fall back to another.
+func (d *Device) SumReadEx(ctx context.Context, items []adscodec.ReadRequest) ([]adscodec.SumResult, error) {
+	return d.sumReadEx(ctx, "sum read with lengths", adscodec.GroupSumReadEx, items, adscodec.ParseSumReadExAnswer)
+}
+
+// SumReadEx2 is [Device.SumReadEx] with the command 0xF084, whose answer has only
+// the bytes that were read. That is less to send when items ask for much more
+// than there is.
+func (d *Device) SumReadEx2(ctx context.Context, items []adscodec.ReadRequest) ([]adscodec.SumResult, error) {
+	return d.sumReadEx(ctx, "sum read of what is there", adscodec.GroupSumReadEx2, items, adscodec.ParseSumReadEx2Answer)
+}
+
+func (d *Device) sumReadEx(ctx context.Context, op string, group uint32, items []adscodec.ReadRequest, parse func([]byte, []adscodec.ReadRequest) ([]adscodec.SumResult, error)) ([]adscodec.SumResult, error) {
+	return d.sum(ctx, op, group, len(items), 12*uint64(len(items)), func(b []byte) ([]byte, error) {
+		return adscodec.AppendSumReadRequest(b, items), nil
+	}, adscodec.SumReadExAnswerLen(items), func(b []byte) ([]adscodec.SumResult, error) { return parse(b, items) })
 }
 
 // SumWrite writes to several index groups and offsets with one command

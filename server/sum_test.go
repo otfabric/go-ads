@@ -57,6 +57,11 @@ func TestSum(t *testing.T) {
 		// The handle works in other commands. A short value is filled with zeros.
 		got, err = d.SumRead(ctx, []adscodec.ReadRequest{rd(adscodec.GroupValueByHandle, 1, 4), rd(adscodec.GroupValueByHandle, 2, 1)})
 		same(t, "by handle", got, err, res{Data: []byte{1, 2, 0, 0}}, fail(adscodec.CodeSymbolNotFound))
+		// These two tell how short it is.
+		for name, read := range map[string]func(context.Context, []adscodec.ReadRequest) ([]res, error){"with lengths": d.SumReadEx, "what is there": d.SumReadEx2} {
+			got, err = read(ctx, []adscodec.ReadRequest{rd(adscodec.GroupValueByHandle, 1, 4), rd(adscodec.GroupValueByHandle, 2, 3), rd(server.SymbolGroup, 4, 4)})
+			same(t, name, got, err, res{Data: []byte{1, 2}}, fail(adscodec.CodeSymbolNotFound), res{Data: []byte{3, 4, 5, 6}})
+		}
 		got, err = d.SumWrite(ctx, []adscodec.WriteRequest{wr(adscodec.GroupValueByHandle, 1, []byte{7}), wr(adscodec.GroupReleaseHandle, 0, []byte{1, 0, 0, 0}), wr(adscodec.GroupValueByHandle, 1, []byte{8})})
 		same(t, "in order", got, err, res{}, res{}, fail(adscodec.CodeSymbolNotFound))
 		if v, _ := b.Value("Main.rw"); !bytes.Equal(v, []byte{7, 2}) {
@@ -64,7 +69,7 @@ func TestSum(t *testing.T) {
 		}
 
 		// No sum command in another.
-		got, err = d.SumReadWrite(ctx, []adscodec.ReadWriteRequest{rw(adscodec.GroupSumRead, 1, 6, rd(server.SymbolGroup, 0, 2).Append(nil)), rw(0xF084, 1, 0, nil)})
+		got, err = d.SumReadWrite(ctx, []adscodec.ReadWriteRequest{rw(adscodec.GroupSumRead, 1, 6, rd(server.SymbolGroup, 0, 2).Append(nil)), rw(adscodec.GroupSumReadEx2, 1, 0, nil)})
 		same(t, "nested", got, err, fail(adscodec.CodeServiceNotSupported), fail(adscodec.CodeServiceNotSupported))
 	})
 }
@@ -81,6 +86,8 @@ func TestSumAnswerBytes(t *testing.T) {
 			want  string
 		}{
 			{adscodec.GroupSumRead, 15, adscodec.AppendSumReadRequest(nil, []adscodec.ReadRequest{rd(1, 0, 3), rd(server.SymbolGroup, 0, 2)}), "0207000000000000" + "000000" + "0100"},
+			{adscodec.GroupSumReadEx, 21, adscodec.AppendSumReadRequest(nil, []adscodec.ReadRequest{rd(1, 0, 3), rd(server.SymbolGroup, 0, 2)}), "0207000000000000" + "0000000002000000" + "000000" + "0100"},
+			{adscodec.GroupSumReadEx2, 21, adscodec.AppendSumReadRequest(nil, []adscodec.ReadRequest{rd(1, 0, 3), rd(server.SymbolGroup, 0, 2)}), "0207000000000000" + "0000000002000000" + "0100"},
 			{adscodec.GroupSumReadWrite, 100, func() []byte {
 				b, _ := adscodec.AppendSumReadWriteRequest(nil, []adscodec.ReadWriteRequest{rw(1, 0, 3, nil), rw(adscodec.GroupValueByName, 0, 5, []byte("Main.ro\x00"))})
 				return b
