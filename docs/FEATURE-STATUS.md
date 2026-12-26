@@ -8,15 +8,20 @@ Levels: **tested** (in this repository), **independently verified** (against an 
 | Read, Write, ReadWrite | independently verified | independently verified |
 | WriteControl | independently verified; what a device does with the data was not tested | independently verified, without data |
 | Symbol table, handles, access by name | independently verified | independently verified |
-| Conversion of elementary types and strings | independently verified at the limits of each type | independently verified, same |
+| Conversion of elementary types and strings, times and dates too | independently verified at the limits of each type | independently verified, same |
 | Notifications on change | independently verified | independently verified |
 | Cyclic notifications | independently verified; the unit of the time not with TwinCAT | independently verified, same |
+| Several samples in a frame, maximum delay | tested | tested |
+| Notifications of the symbol version (0xF008) | tested | independently verified |
+| Notifications in context | sent, not tested with a device | refused |
 | Allow list of clients | n/a | independently verified for clients with a route; refusal tested |
 | Sum read (0xF080) | independently verified; with a failing item against recorded answers of devices only | independently verified, with a failing item too |
 | Sum write (0xF081), sum read-write (0xF082) | independently verified, with a failing item too | independently verified, with a failing item too |
-| Other sum commands (0xF083 to 0xF086) | not implemented | not implemented |
+| Sum read with lengths (0xF083) | tested | independently verified, with a failing item too |
+| Sum read with only the bytes read (0xF084) | tested | independently verified, with a failing item too |
+| Sum add and delete notification (0xF085, 0xF086) | not implemented | not implemented |
 | Type table (0xF00E) | independently verified; a table recorded from TwinCAT 3.1.4026 too | independently verified |
-| One type by name (0xF011) | not used | tested |
+| One type by name (0xF011), one value by name (0xF004) | tested | independently verified for the value |
 | Reading structures, arrays, enumerations and aliases | independently verified, types of the fixture | independently verified, same |
 | Writing them | independently verified, types of the fixture | independently verified, same |
 | Reading and writing nested structures, and arrays with two dimensions | independently verified | independently verified |

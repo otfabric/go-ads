@@ -4,6 +4,8 @@ What go-ads and adsctl lack, what lacks evidence, and in which order to work on 
 
 **Closed since, in v0.9.0:** G1 to G5. What stays open of them needs a device: D2 and D6.
 
+**Closed in v0.10.0:** G6, G8 to G10, G19 to G21, G23, T1 to T4. Of G8, the modes in context wait for a device (D10). Of G21, bit fields of more than one bit stay refused, as no source for their layout was found.
+
 **Basis:** the [functionality matrix](https://github.com/otfabric/ads-interop/blob/v0.6.0/docs/FUNCTIONALITY.md) of ads-interop v0.6.0, with 167 features and seven reference implementations, each read in the source of its pinned version. **No TwinCAT runtime was tested**, so nothing here says how a device behaves.
 
 | | Provides, of the features that apply | Behaviour confirmed by another implementation | Only a part of it | Only that a request is answered |

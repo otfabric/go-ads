@@ -83,7 +83,7 @@ The route table over ADS was not tested against another implementation.
 | ads (Rust) | What the adapter offers | |
 | ads-client | What the adapter offers | |
 | ads-async | Information, symbol table, reads, writes, notifications | Types of 64 bits, see below |
-| PLC4X | Information, WriteControl, reads and writes of bytes, by name too | Values by type, the symbol table and notifications: it wants notifications of 0xF008 first |
+| PLC4X | Information, WriteControl, the symbol table, cyclic notifications, reads and writes of bytes, by name too, and of dates, times of day, arrays and structures by type | Elementary types by type: PLC4X looks them up in the type table, and the fixture has no entries for them |
 | pyads (AdsLib) | What the adapter offers | |
 
 Value conversion covers every symbol of the fixture: elementary types, strings, a structure, an array, an enumeration and an alias. ads-client uses the type table of the server for it. The .NET client also asks for the parts of the structure and the array by name.
@@ -99,13 +99,13 @@ Each client writes 30 values by type: both limits of every elementary type, stri
 | ads-client | **An array with two dimensions: writes 24 bytes for 12, over the next variable**. No LDATE, LTIME_OF_DAY and LDATE_AND_TIME |
 | ads-async | Types of 64 bits, WSTRING, arrays with two dimensions or a negative index, nested structures, and STRING outside ASCII |
 | pyads | Sends a STRING as UTF-8. No arrays with two dimensions or a negative index, no nested structures |
-| PLC4X | No values by type, see above |
+| PLC4X | Elementary types, strings and enumerations, see above; the largest LTIME, LDATE and LDT |
 
 As bytes, by name, every client reads and writes all of them.
 
 ### Notification times
 
-For a cycle of 100 ms, samples arrive 100 ms apart at Beckhoff .NET, AdsLib, pyads and ads-client, and 10 ms apart at ads (Rust) and ads-async, which send milliseconds where this server and Beckhoff's .NET server read units of 100 ns. See [docs/STANDARDS.md](docs/STANDARDS.md#observed): what TwinCAT does is open.
+For a cycle of 100 ms, samples arrive 100 ms apart at Beckhoff .NET, AdsLib, pyads and ads-client, and 10 ms apart at ads (Rust), ads-async and PLC4X, which send milliseconds where this server and Beckhoff's .NET server read units of 100 ns. See [docs/STANDARDS.md](docs/STANDARDS.md#observed): what TwinCAT does is open.
 
 Sum commands, each with items that succeed and items that fail:
 
@@ -113,7 +113,7 @@ Sum commands, each with items that succeed and items that fail:
 |---|---|---|---|
 | Beckhoff .NET | Works | Works | Works |
 | ads-client | Works | Works | Works |
-| ads (Rust) | Refused: it uses 0xF083 | Works | Works |
+| ads (Rust) | Works, with 0xF083 | Works | Works |
 | AdsLib | Not offered by the adapter | the same | the same |
 
 Method calls, with the same methods as above and one that the handler refuses with 0x706:

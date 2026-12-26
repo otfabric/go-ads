@@ -21,7 +21,7 @@ Nothing is logged or reported unless the application asks for it.
 | `accepted`, `refused` | Connections |
 | `requests`, `notifications` | Traffic |
 | `malformed` | Frames that were refused, dropped or ended a connection |
-| `delayed` | Notifications put off because the client was slow or the memory limit was reached |
+| `delayed` | Samples put off because the client was slow or the memory limit was reached |
 | `compatibility` | Requests accepted because of `WithCompatibility` |
 | `handlersBusy` | Requests refused because every handler slot was taken |
 | `handlersLate` | Handlers that returned after their request had ended |
