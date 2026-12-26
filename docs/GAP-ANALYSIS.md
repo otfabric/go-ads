@@ -1,41 +1,42 @@
 # Gap analysis, December 2026
 
-What go-ads and adsctl lack, what lacks evidence, and in which order to work on it before v1.0.0. This is a proposal for review. [ROADMAP.md](ROADMAP.md) stays as it is until a decision.
+What go-ads and adsctl lack, what lacks evidence, and in which order to work on it before v1.0.0. The maintainer reviewed it; the [decisions](#decisions) are at the end, and [ROADMAP.md](ROADMAP.md) follows them.
 
 **Basis:** the [functionality matrix](https://github.com/otfabric/ads-interop/pull/17) of ads-interop v0.6.0, a draft, with 167 features and seven reference implementations, each read in the source of its pinned version. **No TwinCAT runtime was tested**, so nothing here says how a device behaves.
 
-| | Provides, of the features that apply | Independently verified, of what it provides |
-|---|---|---|
-| go-ads client | 91 of 162 | 62 |
-| go-ads server | 84 of 156 | 62 |
-| adsctl client | 86 of 162 | 49 |
-| adsctl server | 63 of 156 | 25 |
-| The seven references together | 130 of 162 client, 94 of 162 server | two independent ones agree on 53 |
+| | Provides, of the features that apply | Behaviour confirmed by another implementation | Only a part of it | Only that a request is answered |
+|---|---|---|---|---|
+| go-ads client | 91 of 162 | 52 | 6 | 4 |
+| go-ads server | 84 of 156 | 50 | 6 | 6 |
+| adsctl client | 86 of 162 | 40 | 5 | 4 |
+| adsctl server | 63 of 156 | 20 | 3 | 2 |
+
+The seven references together provide 130 of 162 in a client and 94 in a server. Two independent ones agree on the behaviour of 48.
 
 **Size**: S under 200 lines with tests, M under 800, L more. **Priority**: P1 before v1.0.0, P2 useful before v1.0.0, P3 later or on demand. References in brackets have the feature but gave no independent evidence for it. pyads uses AdsLib for its client and is not named next to it.
 
 ## Summary
 
-1. **Correctness comes before features.** Five gaps can give a wrong value or leave something behind on a device (G1 to G5). They are small.
+1. **Correctness comes before features.** Five gaps can give a wrong value, miss a change of the program, or leave something behind on a device (G1 to G5). They are small.
 2. **The router is the feature that is missed most**: without it a program on a TwinCAT PC cannot share the port of the local router, and two programs on one host compete for one route.
 3. **Sum reads with variable lengths (0xF083, 0xF084) are the only missing sum commands with a layout that is clear enough.** The notification sum commands (0xF085, 0xF086) agree only between the client and the test server of one library.
 4. **Evidence from TwinCAT decides v1.0.0**, more than any feature: section 6 has the list.
-5. **Transactions block the releases behind them.** v0.9.0 is a draft that waits for experiments, and its code is on `main`. See [Decisions](#decisions).
+5. **Transactions must not block the releases behind them.** They wait for experiments, and their package is on `main`, so any release would publish it. It is taken out of the public API first. See [Decisions](#decisions).
 
 ## 1. In the specification, missing from go-ads
 
 | # | Gap | Industrial use | References | Needs | Size | Priority | Milestone |
 |---|---|---|---|---|---|---|---|
-| G1 | `Client.Close` sends no DeleteNotification. A device that keeps the subscriptions of a closed connection collects them; Beckhoff's .NET server does | Gateways that reconnect for months | AdsLib, ads-client, .NET, ads-rs remove them | An orderly end, `Shutdown(ctx)` | S | P1 | v0.10.0 |
-| G2 | The attribute `TcEncoding` is not read: a UTF-8 STRING is decoded and written as Latin-1, without a warning | Recipes, batch names, operator texts | ads-client, .NET | Attributes of types and symbols | M | P1 | v0.10.0 |
-| G6 | Sum read with lengths: 0xF083 and 0xF084 | Strings and arrays of varying length in one cycle | ads-rs, .NET. No reference server has 0xF084 | | M | P1 | v0.11.0 |
+| G1 | `Client.Close` sends no DeleteNotification. A device that keeps the subscriptions of a closed connection collects them; Beckhoff's .NET server does | Gateways that reconnect for months | AdsLib, ads-client, .NET, ads-rs remove them | An orderly end, `Shutdown(ctx)` | S | P1 | v0.9.0 |
+| G2 | The attribute `TcEncoding` is not read: a UTF-8 STRING is decoded and written as Latin-1, without a warning | Recipes, batch names, operator texts | ads-client, .NET | Attributes of types and symbols | M | P1 | v0.9.0 |
+| G6 | Sum read with lengths: 0xF083 and 0xF084 | Strings and arrays of varying length in one cycle | ads-rs, .NET. No reference server has 0xF084 | | M | P1 | v0.10.0 |
 | G7 | Sum add and delete notification: 0xF085, 0xF086 | Hundreds of tags subscribed at start | (ads-rs), .NET client. The descriptions contradict each other | A device to confirm the layout | M | P2 | after the device |
-| G8 | Transmission modes "in context", and the maximum delay in the server | Samples in step with the PLC cycle; less load by batches | AdsLib, .NET, ads-async | A device for in context | S | P2 | v0.11.0 |
-| G9 | Notifications of 0xF008 in the server. PLC4X does not open a symbol without them | Clients that watch for a download | PLC4X, .NET server | | S | P1 | v0.11.0 |
-| G10 | Value by name in one request (0xF004), one type by name (0xF011) in the client | Fewer round trips on slow links; devices with large type tables | ads-client, .NET | | S | P2 | v0.11.0 |
-| G11 | Files: open, read, write, seek, close, delete, find | Recipes, logs, boot files | AdsLib, ads-rs, ads-async | A device, as the one test server simulates a single file | M | P2 | v0.13.0 |
-| G12 | System service: time, router and target information, state of the system | Asset inventory, diagnostics | AdsLib, .NET, ads-client, each a part | Several AMS ports for the server; a device | M | P3 | v0.13.0 |
-| G13 | Secure ADS | Plants that forbid plain text on the network | .NET | [ADR 0005](adr/0005-secure-ads-tls.md); a device | L | P1 for production use | v0.14.0 |
+| G8 | Transmission modes "in context", and the maximum delay in the server | Samples in step with the PLC cycle; less load by batches | AdsLib, .NET, ads-async | A device for in context | S | P2 | v0.10.0 |
+| G9 | Notifications of 0xF008 in the server. PLC4X does not open a symbol without them | Clients that watch for a download | PLC4X, .NET server | | S | P1 | v0.10.0 |
+| G10 | Value by name in one request (0xF004), one type by name (0xF011) in the client | Fewer round trips on slow links; devices with large type tables | ads-client, .NET | | S | P2 | v0.10.0 |
+| G11 | Files: open, read, write, seek, close, delete, find | Recipes, logs, boot files | AdsLib, ads-rs, ads-async | A device, as the one test server simulates a single file | M | P2 | v0.12.0 |
+| G12 | System service: time, router and target information, state of the system | Asset inventory, diagnostics | AdsLib, .NET, ads-client, each a part | Several AMS ports for the server; a device | M | P3 | v0.12.0 |
+| G13 | Secure ADS | Plants that forbid plain text on the network | .NET | [ADR 0005](adr/0005-secure-ads-tls.md); a device | L | P1 for production use | v0.13.0 |
 | G14 | ADS over MQTT | Machines behind NAT, central brokers | None of the seven | A module of its own; a device | L | P3 | after v1.0.0 |
 | G15 | CoE, SoE, EtherCAT master, NC | Drives and terminals | AdsLib for the master | Raw requests carry them today | M each | P3 | on demand |
 | G16 | Process image: clear, exchange, sizes; JSON by ADS; address by handle | Commissioning | None | A device | S each | P3 | on demand |
@@ -44,15 +45,16 @@ What go-ads and adsctl lack, what lacks evidence, and in which order to work on 
 
 | # | Gap | Industrial use | References | Needs | Size | Priority | Milestone |
 |---|---|---|---|---|---|---|---|
-| G3 | The bounds of a subrange are not checked: 99 is written to an `INT (1..5)` | Setpoints with limits | Six do not check them; for .NET it was not established. The bounds are in the type name | | S | P1 | v0.10.0 |
-| G4 | Members of the base type of a function block. If a device lists only those of the derived one, a read leaves the others out without an error | Object-oriented PLC libraries | ads-client, .NET | A recorded table with `EXTENDS` | S to M | P1 | v0.10.0 |
-| G17 | AMS router: several programs and ports behind one address, and registration with a local TwinCAT router | Gateways, containers on one host, software on the TwinCAT PC | .NET (both); AdsLib, ads-rs, ads-client (registration) | Several ports for the server | L | P1 | v0.12.0 |
-| G18 | Reconnection with subscriptions | Every gateway that runs unattended | ads-client, .NET, ads-async | G1; an ADR. Changes are never repeated | M | P1 | v0.12.0 |
-| G19 | Splitting sums above 500 items | Large tag lists | pyads | A decision: a write in parts can succeed in part | S | P2, reads only | v0.11.0 |
+| G3 | The bounds of a subrange are not checked: 99 is written to an `INT (1..5)` | Setpoints with limits | Six do not check them; for .NET it was not established. The bounds are in the type name | | S | P1 | v0.9.0 |
+| G4 | Members of the base type of a function block. If a device lists only those of the derived one, a read leaves the others out without an error | Object-oriented PLC libraries | ads-client, .NET | A recorded table with `EXTENDS` | S to M | P1 | v0.9.0 |
+| G5 | A change of the program can be missed in two places: the evidence found with one `Types` does not count for tables that were read separately, and a typed write to a member does not look at the description of the structure around it, where a device may give the only address flag | Writes after an online change or a download | Not compared: the check is this library's own, see section 7 | The behaviour of a device: D2 | S to M | P1 | v0.9.0 |
+| G17 | AMS router: several programs and ports behind one address, and registration with a local TwinCAT router | Gateways, containers on one host, software on the TwinCAT PC | .NET (both); AdsLib, ads-rs, ads-client (registration) | Several ports for the server | L | P1 | v0.11.0 |
+| G18 | Reconnection with subscriptions | Every gateway that runs unattended | ads-client, .NET, ads-async | G1; an ADR. Changes are never repeated | M | P1 | v0.11.0 |
+| G19 | Splitting sums above 500 items | Large tag lists | pyads | A decision: a write in parts can succeed in part | S | P2, reads only | v0.10.0 |
 | G20 | TIME, DATE and the like as durations and dates | Every report and shift record | .NET, PLC4X. The others give the number | | S to M | P1 | v0.10.0 |
 | G21 | Attributes, GUIDs and bit fields of more than one bit | Units and descriptions for tag import | ads-client, .NET | With G2 | M | P2 | v0.10.0 |
 | G22 | Method calls with arrays and `VAR_IN_OUT` | PLC libraries with buffers | .NET | The layout from a device | M | P2 | after the device |
-| G23 | Batches in the server: several samples in a frame | Tests of clients | .NET server | G8 | M | P3 | v0.11.0 |
+| G23 | Batches in the server: several samples in a frame | Tests of clients | .NET server | G8 | M | P3 | v0.10.0 |
 
 Not proposed, although others have it: sending a STRING as UTF-8 without knowing the encoding (pyads), one error for a whole sum (ads-async, PLC4X), and a type by its size alone (AdsLib).
 
@@ -64,8 +66,8 @@ Not proposed, although others have it: sending a STRING as UTF-8 without knowing
 | C2 | Raw ReadWrite, with `--yes` | Diagnosis of any service | S | P1 | next |
 | C3 | The type table: `adsctl types` | Tag import, support | S | P1 | next |
 | C4 | `.tmc` files in `serve`, and types from one for `read` and `write` | Simulation of a machine without its PLC | S | P2 | next |
-| C5 | Sum read-write; handles taken in one sum in `sum read` | Long tag lists | S | P2 | with v0.11.0 |
-| C6 | Methods, a counter of online changes and settable flags in `serve` | Tests of clients | S each | P3 | with v0.11.0 |
+| C5 | Sum read-write; handles taken in one sum in `sum read` | Long tag lists | S | P2 | with v0.10.0 |
+| C6 | Methods, a counter of online changes and settable flags in `serve` | Tests of clients | S each | P3 | with v0.10.0 |
 | C7 | Transactions | Recipes | M | wait | only when the contract is final |
 | C8 | Exit code of a read with a malformed answer: the text says "outcome unknown", which matters only for a change | Scripts | S | P2 | next |
 
@@ -136,19 +138,25 @@ Version numbers give the order. Compatibility is no argument before v1.0.0.
 
 | Release | Content | Leaves out |
 |---|---|---|
-| v0.9.0 | Transactions, experimental: held | Waits for D5, or see below |
-| v0.10.0 | **Correct values and an orderly end**: G1 to G4, G20, G21, and the two items on program changes that are already in the roadmap | |
-| v0.11.0 | **Complete sums and notifications**: G6, G8 to G10, G19, G23, T1 to T4 | G7 until D7 |
-| v0.12.0 | **Router and reconnection**: G17, G18 | |
-| v0.13.0 | Files and the system service: G11, G12 | |
-| v0.14.0 | Secure ADS: G13 | Modes that D11 does not confirm |
-| v1.0.0 | D1 to D4, D6 to D9 answered; T1 to T7 closed; the API frozen | Transactions stay outside the promise until D5 |
+| Before v0.9.0 | `transaction` leaves the public API, see decision 1 | |
+| v0.9.0 | **Correct values and an orderly end**: subscriptions (G1), character encoding (G2), subranges (G3), inherited types (G4), revisions of the program (G5) | |
+| v0.10.0 | **Complete sums and notifications**: G6, G8 to G10, G19, G23, T1 to T4. Also times as durations, and attributes: G20, G21 | G7 until D7 |
+| v0.11.0 | **Router and reconnection**: G17, G18 | |
+| v0.12.0 | Files and the system service: G11, G12 | |
+| v0.13.0 | Secure ADS: G13 | Modes that D11 does not confirm |
+| v1.0.0 | Validated with TwinCAT: D1 to D4, D6 to D9, and D11 for Secure ADS. What that shows to be wrong is corrected, T1 to T7 are closed, and the API is frozen | |
 | Later | MQTT (G14), G15, G16, G22 | |
 
-Changes to the roadmap of today: correctness comes first, sums and notifications get a release of their own, files move behind the router, and MQTT moves behind v1.0.0, because no reference has it and it does not change the API.
+**An independent milestone, tied to none of these:** the transaction contract is validated with TwinCAT (D5), then finalized, then published as an API.
+
+The sequence matters more than the numbers. Changes to the roadmap before this: correctness comes first, sums and notifications get a release of their own, files move behind the router, and MQTT moves behind v1.0.0, because no reference has it and it does not change the API.
 
 ## Decisions
 
-1. **How do releases go on while v0.9.0 is held?** Its code is on `main`, so every later release contains it. Proposed: v0.10.0 follows with `transaction` marked experimental and contract version 0, and v0.9.0 is skipped. The other way is to hold every release until D5, or to move `transaction` to a branch.
-2. **Is a TwinCAT device a condition for v1.0.0?** Proposed: yes, for D1 to D4 and D6 to D9.
-3. **Is Secure ADS part of v1.0.0?** Proposed: yes if D11 can be done, otherwise v1.0.0 comes without it and says so.
+By the maintainer, December 2026.
+
+1. **Releases go on while transactions are held.** Skipping v0.9.0 would not be enough, as v0.10.0 would publish the package too. So `transaction` moves out of the public API before the next release, into an internal package or a module of its own, until D5. Proposed is the internal package: nothing outside this repository imports it, its tests keep running, and there is no second module to version. ADR 0007 gets that change with the move.
+2. **A TwinCAT device is a condition for v1.0.0**, for D1 to D4 and D6 to D9.
+3. **Secure ADS is part of v1.0.0**, provided that a runtime confirms it (D11).
+4. **Correctness comes before features.**
+5. **Compatibility is not kept before v1.0.0**, where the API gets better without it.
