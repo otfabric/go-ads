@@ -4,7 +4,7 @@ Each release gets a section here before it is made. The Release workflow publish
 
 ## v0.10.0
 
-**Status:** draft
+**Date:** 2026-12-26
 **Previous release:** v0.9.0
 
 More sum commands and notifications, dates and times, and requests by name. No TwinCAT device was tested.
