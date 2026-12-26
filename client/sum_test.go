@@ -121,3 +121,67 @@ func TestSumErrors(t *testing.T) {
 		}
 	})
 }
+
+// SumReadAll sends the items in as few commands as the limits allow, in order.
+func TestSumReadAll(t *testing.T) {
+	const frame = 100
+	run(t, []Option{WithLimits(Limits{SumItems: 5, FrameData: frame})}, func(t *testing.T, c *Client, d *device) {
+		dev, ctx := c.Device(plcAddr), t.Context()
+		lengths := func(n ...uint32) (items []adscodec.ReadRequest) {
+			for i, l := range n {
+				items = append(items, adscodec.ReadRequest{Group: 1, Offset: uint32(i), Length: l})
+			}
+			return items
+		}
+		for name, s := range map[string]struct {
+			items []adscodec.ReadRequest
+			want  []uint32 // items of each command
+		}{
+			"none":               {nil, nil},
+			"one command":        {lengths(1, 1, 1, 1, 1), []uint32{5}},
+			"too many items":     {lengths(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1), []uint32{5, 5, 1}},
+			"long answers":       {lengths(40, 44, 40, 45, 88), []uint32{2, 1, 1, 1}},
+			"the longest answer": {lengths(frame-12, 0), []uint32{1, 1}},
+		} {
+			go func() {
+				for _, n := range s.want {
+					h, b := d.next()
+					r, err := adscodec.ParseReadWriteRequest(b)
+					if err != nil || r.Group != adscodec.GroupSumRead || r.Offset != n {
+						t.Errorf("%s: %+v, %v; want %d items", name, r, err, n)
+						return
+					}
+					reads, _ := adscodec.ParseSumReadRequest(r.Data, n)
+					answer := make([]byte, 4*n)
+					for _, i := range reads {
+						answer = append(answer, bytes.Repeat([]byte{byte(i.Offset)}, int(i.Length))...)
+					}
+					d.send(answerTo(h), counted(answer...))
+				}
+			}()
+			got, err := dev.SumReadAll(ctx, s.items)
+			if err != nil || len(got) != len(s.items) {
+				t.Errorf("%s: %d results, %v", name, len(got), err)
+			}
+			for i, r := range got {
+				if want := bytes.Repeat([]byte{byte(i)}, int(s.items[i].Length)); r.Err() != nil || !bytes.Equal(r.Data, want) {
+					t.Errorf("%s, item %d: %v", name, i, r)
+				}
+			}
+		}
+		sent := c.Stats().Requests
+		_, err := dev.SumReadAll(ctx, lengths(1, frame-11))
+		if !errors.Is(err, ErrLimit) || !errors.Is(err, ErrNotSent) || c.Stats().Requests != sent {
+			t.Error(err)
+		}
+		go func() {
+			h, _ := d.next()
+			d.send(answerTo(h), counted(make([]byte, 5*5)...))
+			h, _ = d.next()
+			d.send(answerTo(h), codeOnly(adscodec.CodeBusy))
+		}()
+		if got, err := dev.SumReadAll(ctx, lengths(1, 1, 1, 1, 1, 1)); got != nil || !errors.Is(err, adscodec.CodeBusy) {
+			t.Error(got, err)
+		}
+	})
+}

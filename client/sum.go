@@ -14,8 +14,8 @@ import (
 // its own: the error of the methods below is for the command as a whole, and
 // the caller has to look at [adscodec.SumResult.Err] of every item as well.
 //
-// The command is never divided or sent again: more items than
-// [Limits].SumItems give [ErrLimit], and a device without sum commands answers
+// The command is never divided or sent again, except by [Device.SumReadAll]: more
+// items than [Limits].SumItems give [ErrLimit], and a device without sum commands answers
 // with an error, usually [adscodec.CodeServiceNotSupported].
 
 // SumRead reads several index groups and offsets with one command (0xF080).
@@ -31,6 +31,40 @@ func (d *Device) SumRead(ctx context.Context, items []adscodec.ReadRequest) ([]a
 	}, adscodec.SumReadAnswerLen(items), func(b []byte) ([]adscodec.SumResult, error) {
 		return adscodec.ParseSumReadAnswer(b, items)
 	})
+}
+
+// SumReadAll is [Device.SumRead] for any number of items: it sends as many commands
+// as [Limits] ask for, one after the other. The values of different commands are
+// from different moments, so they need not belong together.
+//
+// When a command fails, there are no results. An item too long for any command
+// gives [ErrLimit] before the first one is sent. There is no such method for
+// writes: when one of several commands fails, the others were carried out.
+func (d *Device) SumReadAll(ctx context.Context, items []adscodec.ReadRequest) ([]adscodec.SumResult, error) {
+	limit := d.c.cfg.limits
+	var parts []int // how many items each command has
+	var size, answer uint64
+	for i, r := range items {
+		// 16 and 8 bytes go in front of the items and of their answers.
+		if 16+12 > uint64(limit.FrameData) || 8+4+uint64(r.Length) > uint64(limit.FrameData) {
+			return nil, fmt.Errorf("sum read %s: %w: %w: item %d of %d bytes, a frame has %d", d.addr, ErrNotSent, ErrLimit, i, r.Length, limit.FrameData)
+		}
+		size, answer = size+12, answer+4+uint64(r.Length)
+		if len(parts) == 0 || parts[len(parts)-1] == limit.SumItems || 16+size > uint64(limit.FrameData) || 8+answer > uint64(limit.FrameData) {
+			parts = append(parts, 0)
+			size, answer = 12, 4+uint64(r.Length)
+		}
+		parts[len(parts)-1]++
+	}
+	results := make([]adscodec.SumResult, 0, len(items))
+	for _, n := range parts {
+		part, err := d.SumRead(ctx, items[:n])
+		if err != nil {
+			return nil, err
+		}
+		results, items = append(results, part...), items[n:]
+	}
+	return results, nil
 }
 
 // SumReadEx is [Device.SumRead] with a command that tells how many bytes the

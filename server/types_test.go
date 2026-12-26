@@ -197,6 +197,9 @@ func TestDeclarations(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if typ, err := d.Type(ctx, "ST_Recipe"); err != nil || typ.Name != "ST_Recipe" || len(typ.Members) != 2 {
+			t.Errorf("%+v, %v", typ, err)
+		}
 		if s, err := d.Symbol(ctx, "R.recipe.names[2]"); err != nil || !reflect.DeepEqual(s.Attributes, utf8) {
 			t.Errorf("%+v, %v", s, err)
 		}

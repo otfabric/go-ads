@@ -206,6 +206,9 @@ func TestSymbolServices(t *testing.T) {
 		if got, err := d.ReadWrite(ctx, adscodec.GroupValueByName, 0, 100, name); err != nil || !bytes.Equal(got, []byte{1, 0}) {
 			t.Error(got, err)
 		}
+		if got, err := d.ReadByName(ctx, "Main.ro", 1); err != nil || !bytes.Equal(got, []byte{1}) {
+			t.Error(got, err)
+		}
 		if got, err := d.ReadWrite(ctx, adscodec.GroupInfoByName, 0, 12, name); err != nil || !bytes.Equal(got, []byte{0x20, 0x40, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0}) {
 			t.Error(got, err)
 		}

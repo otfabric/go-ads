@@ -12,8 +12,12 @@ import (
 	"github.com/otfabric/go-ads/adscodec"
 )
 
-// maxSymbolEntry bounds the entry of one symbol: three texts and more.
-const maxSymbolEntry = 4096
+// Bounds of one entry: of a symbol, with three texts and more, and of a type, with
+// all its members and methods.
+const (
+	maxSymbolEntry = 4096
+	maxTypeEntry   = 1 << 16
+)
 
 // Symbols reads the symbol table of the device. It can be large: the answer
 // has to fit one frame, see [Limits].
@@ -69,14 +73,52 @@ func (d *Device) Symbol(ctx context.Context, name string) (adscodec.Symbol, erro
 	return s, nil
 }
 
-// nameData encodes a symbol name with its terminator.
+// ReadByName reads the value of a symbol with one request (0xF004): at most length
+// bytes. The device may send fewer. For repeated access, [Device.Open] costs less.
+//
+// Nothing tells the type of the bytes, or that the symbol has the size that the
+// caller expects. An unknown name gives [adscodec.CodeSymbolNotFound].
+func (d *Device) ReadByName(ctx context.Context, name string, length int) ([]byte, error) {
+	request, err := nameData(name)
+	if err != nil {
+		return nil, err
+	}
+	b, err := d.ReadWrite(ctx, adscodec.GroupValueByName, 0, length, request)
+	if err != nil {
+		return nil, fmt.Errorf("symbol %q: %w", name, err)
+	}
+	return b, nil
+}
+
+// Type reads the entry of one type (0xF011). That is less than [Device.Types] on a
+// slow link, but not enough to convert a value that has other types in it. The
+// entry can have 64 KiB, or as much as fits [Limits].FrameData.
+//
+// Not every device has the command: this index group is not published.
+func (d *Device) Type(ctx context.Context, name string) (adscodec.DataType, error) {
+	request, err := nameData(name)
+	if err != nil {
+		return adscodec.DataType{}, err
+	}
+	b, err := d.ReadWrite(ctx, adscodec.GroupTypeByName, 0, min(maxTypeEntry, d.c.cfg.limits.FrameData-8), request)
+	if err != nil {
+		return adscodec.DataType{}, fmt.Errorf("type %q: %w", name, err)
+	}
+	t, _, err := adscodec.ParseDataType(b)
+	if err != nil {
+		return t, d.invalid("read type", err)
+	}
+	return t, nil
+}
+
+// nameData encodes the name of a symbol or a type with its terminator.
 func nameData(name string) ([]byte, error) {
 	if name == "" {
-		return nil, fmt.Errorf("%w: empty symbol name", ErrNotSent)
+		return nil, fmt.Errorf("%w: empty name", ErrNotSent)
 	}
 	b, err := adscodec.EncodeValue(fmt.Sprintf("STRING(%d)", len([]rune(name))), name)
 	if err != nil {
-		return nil, fmt.Errorf("%w: symbol name: %w", ErrNotSent, err)
+		return nil, fmt.Errorf("%w: name: %w", ErrNotSent, err)
 	}
 	return b, nil
 }

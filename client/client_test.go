@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -732,6 +733,50 @@ func TestSymbolArguments(t *testing.T) {
 			want(t, err, ErrNotSent)
 			_, err = c.Device(plcAddr).Symbol(t.Context(), name)
 			want(t, err, ErrNotSent)
+			_, err = c.Device(plcAddr).ReadByName(t.Context(), name, 1)
+			want(t, err, ErrNotSent)
+			_, err = c.Device(plcAddr).Type(t.Context(), name)
+			want(t, err, ErrNotSent)
+		}
+	})
+}
+
+// One request each, with the name in it.
+func TestByName(t *testing.T) {
+	entry := adscodec.DataType{Name: "T_Speed", Type: "INT", DataType: 2, Size: 2, Flags: 1}
+	encoded, err := entry.Append(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, []Option{WithLimits(Limits{FrameData: 5000})}, func(t *testing.T, c *Client, d *device) {
+		dev, ctx := c.Device(plcAddr), t.Context()
+		value := func() (any, error) { return dev.ReadByName(ctx, "a", 4) }
+		typ := func() (any, error) { return dev.Type(ctx, "a") }
+		for _, s := range []struct {
+			name   string
+			do     func() (any, error)
+			group  uint32
+			length uint32
+			answer []byte
+			want   any
+			err    error
+		}{
+			{"value", value, 0xF004, 4, counted(7, 8), []byte{7, 8}, nil},
+			{"no such symbol", value, 0xF004, 4, codeOnly(adscodec.CodeSymbolNotFound), []byte(nil), adscodec.CodeSymbolNotFound},
+			{"type", typ, 0xF011, 4992, counted(encoded...), entry, nil},
+			{"no such type", typ, 0xF011, 4992, codeOnly(adscodec.CodeSymbolNotFound), adscodec.DataType{}, adscodec.CodeSymbolNotFound},
+			{"no entry", typ, 0xF011, 4992, counted(1), adscodec.DataType{}, ErrInvalidAnswer},
+		} {
+			go func() {
+				h, b := d.next()
+				if r, err := adscodec.ParseReadWriteRequest(b); err != nil || r.Group != s.group || r.Offset != 0 || r.ReadLength != s.length || string(r.Data) != "a\x00" {
+					t.Errorf("%s: %+v, %v", s.name, r, err)
+				}
+				d.send(answerTo(h), s.answer)
+			}()
+			if got, err := s.do(); !errors.Is(err, s.err) || !reflect.DeepEqual(got, s.want) {
+				t.Errorf("%s: %+v, %v", s.name, got, err)
+			}
 		}
 	})
 }
