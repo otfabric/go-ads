@@ -89,6 +89,9 @@ func sameAnswers(b *recipeBench, seed uint64, saw func(request string, a model.A
 		return out
 	}
 
+	// unknown is the number of a generation that neither side has or will have.
+	// The next free number would become a real one later.
+	const unknown = -1
 	type request struct {
 		model.Identity // without the generation
 		generation     int
@@ -97,10 +100,9 @@ func sameAnswers(b *recipeBench, seed uint64, saw func(request string, a model.A
 	// on gives the identity as one side knows it.
 	on := func(side int, r request) model.Identity {
 		id := r.Identity
-		if r.generation < len(generations[side]) {
+		id.Generation = model.Generation{0xFF} // of unknown: 128 random bits are never this
+		if r.generation != unknown {
 			id.Generation = generations[side][r.generation]
-		} else {
-			id.Generation = model.Generation{0xFF} // never one
 		}
 		return id
 	}
@@ -242,7 +244,7 @@ func sameAnswers(b *recipeBench, seed uint64, saw func(request string, a model.A
 			case 4:
 				r.Digest[0]++
 			case 5:
-				r.generation = rnd.IntN(len(generations[0]) + 1)
+				r.generation = rnd.IntN(len(generations[0])+1) - 1 // or unknown
 			}
 			compare([]string{contract.Submit, contract.Submit, contract.Status, contract.Cancel}[rnd.IntN(4)], r)
 		}
