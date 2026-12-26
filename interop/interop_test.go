@@ -145,6 +145,7 @@ func TestInterop(t *testing.T) {
 	t.Run("sum", func(t *testing.T) { t.Parallel(); testSum(t, net, f, target) })
 	t.Run("udp", func(t *testing.T) { t.Parallel(); testUDP(t, net, f, target, raw) })
 	t.Run("methods", func(t *testing.T) { t.Parallel(); testMethods(t, net) })
+	t.Run("transactions", func(t *testing.T) { t.Parallel(); testTransactions(t, net) })
 }
 
 type capabilities struct {
