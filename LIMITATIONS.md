@@ -3,7 +3,7 @@
 ## Not implemented
 
 - Conversion to and from Go structs: a typed read gives `map[string]any` and `[]any`.
-- The GUIDs of types and symbols, and the attributes of methods. Of the other attributes, only `TcEncoding` has an effect.
+- The GUIDs of types and symbols, and the attributes of methods: a return value of the type `STRING` that is not ASCII is an error when the method has any. Of the other attributes, only `TcEncoding` has an effect.
 - Method calls with pointers, references, interfaces, `VAR_IN_OUT`, `TcRpcLengthIs`, or an array as a parameter or return value. A structure with an array in it works. The same holds for a type that the table does not describe down to its elementary types, or that has a flag that is not known to be harmless, such as a copy mask. Such a method is refused when it is opened. No callable method of a TwinCAT device was seen yet, so this may refuse more than it has to.
 - Method calls in a sum command.
 - Dates and times as `time.Time`: they are the number the device keeps.
@@ -39,7 +39,7 @@
 - A `STRING` is Latin-1, or UTF-8 when its declaration has the attribute `TcEncoding` with that value. Text that is not ASCII is neither written nor read when it is not clear which it is: the attributes cannot be read, name another encoding, or belong only to a type such as `TYPE T_Text : STRING`. So it is with `Device.ReadValue` and `Device.WriteValue` for a member of a structure, unless the device gives the attribute with the member: use the type table there. `adscodec.DecodeValue` and `Types.Decode` see only a type, and read a `STRING` as Latin-1.
 - A `STRING` that should be UTF-8 and is not valid is an error, also when the PLC program cut it in the middle of a character. Read its bytes with a `Handle`.
 - Names, comments and attributes are converted as Latin-1. The code page a device reports is not used.
-- A function block or a structure that extends another type has the members of both, whether the device lists them all or only its own. Which of the two TwinCAT does was not tested. When the table does not describe the type that is extended, the value is refused.
+- A function block or a structure that extends another type has the members of both, whether the device lists them all or only its own. Which of the two TwinCAT does was not tested. When the table does not describe the type that is extended, the value is refused. When it has an entry for it without members, as for an empty function block, a read leaves out the bytes of that type and a write is refused.
 - The server sends the first sample of a subscription 20 ms after it wrote the answer, or one cycle if that is shorter. AdsLib drops a sample that comes before it has stored the handle, and ADS has no message that says when a client is ready. So the pause makes a lost first sample unlikely, but a client or network that stalls for longer can still lose it. With notifications on change, such a client sees the value when it changes next; one that must not miss it reads the symbol after it subscribed.
 - The server refuses a subscription whose sample does not fit one frame: `server.Limits.FrameData` less 28 bytes.
 - A sum read does not say how many bytes the device had for an item. A value shorter than asked for is filled up, so ask for the size of the symbol.

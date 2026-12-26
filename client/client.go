@@ -3,6 +3,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -54,6 +55,7 @@ type Client struct {
 	changing int           // subscriptions being added at the device or removed from it
 	quiet    chan struct{} // closed when changing gets 0; made by Shutdown
 	ending   bool          // Shutdown began: no new subscriptions
+	kept     error         // the first reason why a device may have kept a subscription
 	handles  int
 
 	memory atomic.Int64
@@ -205,6 +207,9 @@ func (c *Client) fail(err error) {
 		return
 	}
 	c.err = err
+	if len(c.subs)+c.changing > 0 {
+		c.kept = cmp.Or(c.kept, fmt.Errorf("the connection ended before they were removed: %w", err))
+	}
 	calls, subs := c.pending, c.subs
 	c.pending, c.subs = map[uint32]*call{}, map[subKey]*Subscription{}
 	close(c.dead)

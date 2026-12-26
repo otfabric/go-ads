@@ -20,7 +20,7 @@ Correct values and an orderly end: the encoding of strings, subranges, inherited
 
 ### Added
 
-- `Client.Shutdown` ends all subscriptions, tells the device, and then closes the connection. `Close` does not tell the device, and a device can keep the subscriptions of a connection that ended: Beckhoff's .NET server does. Use `Shutdown` where a program or a gateway ends or replaces a connection.
+- `Client.Shutdown` ends all subscriptions, tells the device, and then closes the connection. An error means that a device may have kept one, also one for which `Subscribe` or `Unsubscribe` failed before. `Close` does not tell the device, and a device can keep the subscriptions of a connection that ended: Beckhoff's .NET server does. Use `Shutdown` where a program or a gateway ends or replaces a connection.
 - `client.WithInputCheck` runs a check of the application on the encoded inputs of a method call, before it is sent. `client.Types.Method` describes a method if it can be called.
 - `adscodec.Attribute`, and `Attributes` of `DataType`, `Symbol` and `Parameter`. `server.Symbol` has them as well, and `tmc` gives `TcEncoding`.
 - `client.TypedHandle.Decode`, and `adscodec.Types.DecodeSymbol`.
@@ -28,6 +28,7 @@ Correct values and an orderly end: the encoding of strings, subranges, inherited
 
 ### Fixed
 
+- A type that extends another one is not written when the base is flagged as an address, or is a function block.
 - A typed write to a member is refused when only the structure around it says that the member is an address. Opening a member or an element for that takes up to two requests more.
 
 ---

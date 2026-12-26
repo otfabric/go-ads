@@ -51,3 +51,22 @@ func TestSubrange(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// The bounds are in the name, so they hold without an entry for it too.
+func TestSubrangeWithoutEntry(t *testing.T) {
+	const typ = "INT (1..5)"
+	types := table(t, structure("S", 2, item("n", typ, 2, 0, 2)), DataType{Name: "T", Type: typ, DataType: 2, Size: 2},
+		DataType{Name: "A", Type: typ, DataType: 2, Size: 4, Dimensions: []Dimension{{0, 2}}})
+	for name, value := range map[string]func(n int) any{
+		"S": func(n int) any { return map[string]any{"n": n} },
+		"T": func(n int) any { return n },
+		"A": func(n int) any { return []int{1, n} },
+	} {
+		if _, err := types.Encode(name, value(5)); err != nil {
+			t.Error(name, err)
+		}
+		if b, err := types.Encode(name, value(6)); !errors.Is(err, ErrValue) {
+			t.Errorf("%s: %x, %v", name, b, err)
+		}
+	}
+}

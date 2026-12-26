@@ -155,7 +155,7 @@ func (s *Symbol) within(t *Types, item DataType, element bool) {
 		if s.encoding().of(t.encodings[i]) == encodingUnknown {
 			s.unread()
 		}
-		if name, ok = t.under(i); !ok || len(t.list[i].Dimensions) > 0 {
+		if name, ok = t.under(i); !ok || len(t.list[i].Members) > 0 {
 			return
 		}
 	}

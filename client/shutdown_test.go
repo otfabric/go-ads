@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/otfabric/go-ads/adscodec"
+	"github.com/otfabric/go-ads/ams"
 )
 
 // subscribeAll makes n subscriptions, with the handles 1 to n.
@@ -157,7 +158,7 @@ func TestShutdownErrors(t *testing.T) {
 			defer cancel()
 			return <-shutdown(ctx, c)
 		}},
-		"closed while one is being made": {nil, func(t *testing.T, c *Client, d *device) error {
+		"closed while one is being made": {ErrClosed, func(t *testing.T, c *Client, d *device) error {
 			go func() {
 				_, _ = c.Device(plcAddr).Subscribe(context.Background(), SubscribeRequest{Length: 1}, func(Sample) {})
 			}()
@@ -165,6 +166,49 @@ func TestShutdownErrors(t *testing.T) {
 			done := shutdown(t.Context(), c)
 			_ = c.Close()
 			return <-done
+		}},
+		"one that is being made fails": {ErrOutcomeUnknown, func(t *testing.T, c *Client, d *device) error {
+			ctx, cancel := context.WithCancel(t.Context())
+			go func() {
+				_, _ = c.Device(plcAddr).Subscribe(ctx, SubscribeRequest{Length: 1}, func(Sample) {})
+			}()
+			d.next()
+			done := shutdown(t.Context(), c)
+			cancel()
+			return <-done
+		}},
+		"one that is being removed fails": {adscodec.CodeBusy, func(t *testing.T, c *Client, d *device) error {
+			s := subscribeAll(t, c, d, 1)[0]
+			go func() { _ = s.Unsubscribe(context.Background()) }()
+			h, _ := d.next()
+			done := shutdown(t.Context(), c)
+			d.send(answerTo(h), number(uint32(adscodec.CodeBusy)))
+			return <-done
+		}},
+		"one failed before": {adscodec.CodeBusy, func(t *testing.T, c *Client, d *device) error {
+			s := subscribeAll(t, c, d, 1)[0]
+			done := make(chan error, 1)
+			go func() { done <- s.Unsubscribe(context.Background()) }()
+			h, _ := d.next()
+			d.send(answerTo(h), number(uint32(adscodec.CodeBusy)))
+			<-done
+			return errors.Join(c.Shutdown(t.Context()), c.Shutdown(t.Context()))
+		}},
+		"refused one, that is none": {nil, func(t *testing.T, c *Client, d *device) error {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = c.Device(plcAddr).Subscribe(context.Background(), SubscribeRequest{Length: 1}, func(Sample) {})
+			}()
+			h, _ := d.next()
+			d.send(answerTo(h), append(number(uint32(adscodec.CodeBusy)), number(0)...))
+			<-done
+			return c.Shutdown(t.Context())
+		}},
+		"closed before": {ErrClosed, func(t *testing.T, c *Client, d *device) error {
+			subscribeAll(t, c, d, 1)
+			_ = c.Close()
+			return c.Shutdown(t.Context())
 		}},
 		"lost": {ErrConnectionLost, func(t *testing.T, c *Client, d *device) error {
 			subscribeAll(t, c, d, 1)
@@ -181,6 +225,44 @@ func TestShutdownErrors(t *testing.T) {
 				if c.Err() == nil {
 					t.Error("the connection is open")
 				}
+			})
+		})
+	}
+}
+
+// When every request is in use, Shutdown waits for a free one, until its context or
+// the connection ends.
+func TestShutdownWithoutFreeRequests(t *testing.T) {
+	for name, end := range map[string]func(c *Client, cancel func(), free func()) error{
+		"one gets free": func(_ *Client, _, free func()) error { free(); return nil },
+		"context":       func(_ *Client, cancel, _ func()) error { cancel(); return context.Canceled },
+		"connection":    func(c *Client, _, _ func()) error { _ = c.Close(); return ErrClosed },
+	} {
+		t.Run(name, func(t *testing.T) {
+			run(t, []Option{WithLimits(Limits{Requests: 2})}, func(t *testing.T, c *Client, d *device) {
+				subscribeAll(t, c, d, 1)
+				var reads sync.WaitGroup
+				var first ams.Header
+				for range 2 {
+					reads.Go(func() { _, _ = c.Device(plcAddr).Read(context.Background(), 1, 1, 1) })
+					first, _ = d.next()
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := shutdown(ctx, c)
+				time.Sleep(time.Second)
+				want := end(c, cancel, func() {
+					d.send(answerTo(first), append(number(0), number(0)...))
+					h, _ := d.next()
+					if h.Command != adscodec.CmdDeleteNotification {
+						t.Error(h.Command)
+					}
+					d.send(answerTo(h), number(0))
+				})
+				if err := <-done; !errors.Is(err, want) || (err == nil) != (want == nil) {
+					t.Errorf("%v, want %v", err, want)
+				}
+				reads.Wait()
 			})
 		})
 	}

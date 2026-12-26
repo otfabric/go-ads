@@ -3,6 +3,7 @@
 package adscodec
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"reflect"
@@ -85,6 +86,59 @@ func TestInheritLimits(t *testing.T) {
 	}{{TypeLimits{}, nil}, {TypeLimits{Depth: 39}, ErrTypeLimit}, {TypeLimits{Values: 700}, ErrTypeLimit}} {
 		if _, err := NewTypes(chain, c.limits); !errors.Is(err, c.err) || err == nil != (c.err == nil) {
 			t.Errorf("%+v: %v", c.limits, err)
+		}
+	}
+}
+
+// What a base says about its bytes holds in its heirs: an address in them is not
+// written, and neither is a function block.
+func TestInheritedFlags(t *testing.T) {
+	for _, flag := range []uint32{1 << 2, 1 << 23, 1 << 27, TypeFlagMethods} {
+		base := structure("B", 8, item("a", "ULINT", 21, 0, 8))
+		base.Flags = flag
+		types := table(t, base, extends("B", structure("D", 16, item("c", "ULINT", 21, 8, 8))), extends("D", structure("E", 24, item("e", "ULINT", 21, 16, 8))),
+			structure("S", 16, item("d", "D", 65, 0, 16)))
+		for name, v := range map[string]any{"D": map[string]any{"a": 1, "c": 2}, "E": map[string]any{"a": 1, "c": 2, "e": 3}, "S": map[string]any{"d": map[string]any{"a": 1, "c": 2}}} {
+			if b, err := types.Encode(name, v); !errors.Is(err, ErrUnsupportedType) {
+				t.Errorf("%#x, %s: %x, %v", flag, name, b, err)
+			}
+		}
+		if got := types.AddressFlags(DataType{Type: "E"}) != 0; got != (flag != TypeFlagMethods) {
+			t.Errorf("%#x: an address: %v", flag, got)
+		}
+	}
+}
+
+// The padding at the end of a base is in front of the first own member.
+func TestPaddingOfBase(t *testing.T) {
+	types := table(t, structure("B", 8, item("a", "DINT", 3, 0, 4), item("b", "BYTE", 17, 4, 1)),
+		extends("B", structure("D", 12, item("c", "BYTE", 17, 8, 1))), extends("D", structure("E", 16, item("e", "BYTE", 17, 12, 1))),
+		extends("B", structure("Gap", 16, item("c", "BYTE", 17, 12, 1))))
+	b, err := types.Encode("E", map[string]any{"a": 1, "b": 2, "c": 3, "e": 4})
+	if want := []byte{1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0}; err != nil || !bytes.Equal(b, want) {
+		t.Errorf("%x, %v", b, err)
+	}
+	if _, err := types.Encode("Gap", map[string]any{"a": 1, "b": 2, "c": 3}); !errors.Is(err, ErrUnsupportedType) {
+		t.Error("bytes that belong to nothing:", err)
+	}
+}
+
+// A few bytes for each heir must not stand for all that a base holds.
+func TestInheritedWeight(t *testing.T) {
+	attributes := make([]Attribute, 65535)
+	parameter := DataType{Name: "f", Methods: []Method{{Parameters: []Parameter{{Attributes: attributes}}}}}
+	for name, m := range map[string]DataType{
+		"attributes": with(item("m", "BYTE", 17, 0, 1), attributes...),
+		"members":    {Name: "m", Type: "BYTE", Size: 1, Members: []DataType{with(DataType{}, attributes...)}},
+		"methods":    {Name: "m", Type: "BYTE", Size: 1, Members: []DataType{parameter}},
+		"names":      {Name: "m", Type: "BYTE", Size: 1, Enum: make([]EnumValue, 65535)},
+	} {
+		list := []DataType{structure("B", 1, m)}
+		for i := range 20 {
+			list = append(list, extends("B", structure(fmt.Sprint("D", i), 2, item("x", "BYTE", 17, 1, 1))))
+		}
+		if _, err := NewTypes(list, TypeLimits{}); !errors.Is(err, ErrTypeLimit) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

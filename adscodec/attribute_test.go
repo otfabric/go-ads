@@ -301,3 +301,42 @@ func TestDeclaration(t *testing.T) {
 		t.Error("changed what it was given")
 	}
 }
+
+// Whatever tells about an encoding without saying clearly which: no text that is not
+// ASCII is converted.
+func TestEncodingIsNotGuessed(t *testing.T) {
+	raw := []byte("\u00e9\x00\x00\x00\x00")
+	refused := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrUnsupportedType) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	types := table(t, with(DataType{Name: "STRING(5)", DataType: 30, Size: 6}, utf8Text...),
+		with(DataType{Name: "Names", Type: "STRING(4)", DataType: 30, Size: 10, Dimensions: []Dimension{{1, 2}}}, utf8Text...),
+		DataType{Name: "Lists", Type: "Names", DataType: 30, Size: 20, Dimensions: []Dimension{{1, 2}}})
+	_, err := types.Decode("STRING(5)", raw)
+	refused("the entry of a STRING", err)
+	_, err = types.Encode("STRING(5)", "\u00e9")
+	refused("the entry of a STRING, written", err)
+	s, err := types.Declaration(Symbol{Type: "STRING(4)", Size: 5}, "x[1][1]", func(name string) (Symbol, bool, error) {
+		return Symbol{Type: "Lists", Size: 20}, name == "x", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = types.DecodeSymbol(s, raw[:5])
+	refused("an array of arrays", err)
+
+	c, err := types.MethodCodec(Method{Name: "M", ReturnType: "STRING(4)", ReturnSize: 5, ReturnDataType: 30, Flags: MethodFlagAttributes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = c.DecodeResult(raw[:5])
+	refused("a return value", err)
+	_, err = c.EncodeResult("\u00e9", nil)
+	refused("a return value, written", err)
+	if v, _, err := c.DecodeResult([]byte("abc\x00\x00")); err != nil || v != "abc" {
+		t.Error(v, err)
+	}
+}

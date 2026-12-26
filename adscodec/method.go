@@ -55,6 +55,9 @@ type Parameter struct {
 	Attributes []Attribute
 }
 
+// encoding is that of the return value. The attributes of a method are not read.
+func (m *Method) encoding() encoding { return encodingOf(nil, m.Flags&MethodFlagAttributes != 0) }
+
 func (p *Parameter) encoding() encoding {
 	return encodingOf(p.Attributes, p.Flags&ParameterFlagAttributes != 0)
 }
@@ -380,7 +383,7 @@ func (c *MethodCodec) DecodeInputs(b []byte) (map[string]any, error) {
 func (c *MethodCodec) EncodeResult(returned any, outputs map[string]any) ([]byte, error) {
 	b, conv := make([]byte, c.method.ReturnSize, c.out), c.types.conversion()
 	if c.method.ReturnType != "" {
-		if err := conv.encode(c.method.ReturnType, c.method.ReturnDataType, encodingLatin1, returned, b); err != nil {
+		if err := conv.encode(c.method.ReturnType, c.method.ReturnDataType, c.method.encoding(), returned, b); err != nil {
 			return nil, fmt.Errorf("return value: %w", err)
 		}
 	} else if returned != nil {
@@ -397,7 +400,7 @@ func (c *MethodCodec) DecodeResult(b []byte) (returned any, outputs map[string]a
 	}
 	conv := c.types.conversion()
 	if c.method.ReturnType != "" {
-		if returned, err = conv.decode(c.method.ReturnType, c.method.ReturnDataType, encodingLatin1, b[:c.method.ReturnSize]); err != nil {
+		if returned, err = conv.decode(c.method.ReturnType, c.method.ReturnDataType, c.method.encoding(), b[:c.method.ReturnSize]); err != nil {
 			return nil, nil, fmt.Errorf("return value: %w", err)
 		}
 	}

@@ -80,25 +80,59 @@ func TestChangeCountsForAllTables(t *testing.T) {
 	}
 }
 
-// Answers can come late: one from before a change is not taken for another change.
-func TestLateRevision(t *testing.T) {
+// Answers can overtake each other. When two of them differ, nothing tells which is
+// the later one, so none is dropped and none is taken for a change: the client asks
+// again.
+func TestOverlappingRevisions(t *testing.T) {
+	a, b, c := Revision{SymbolVersion: 1}, Revision{SymbolVersion: 2}, Revision{SymbolVersion: 3}
 	var p programState
-	a, b := Revision{SymbolVersion: 1}, Revision{SymbolVersion: 2}
-	first := p.saw(p.now(), a)
-	late := p.now()
-	second := p.saw(p.now(), b)
-	if got := p.saw(late, a); got != first || p.now() != second || first == second {
-		t.Errorf("state %d for the late one, %d now, %d and %d before", got, p.now(), first, second)
+	saw := func(news uint64, r Revision, force bool, state uint64, ok bool) {
+		t.Helper()
+		if gotState, gotOK := p.saw(news, r, force); gotState != state || gotOK != ok {
+			t.Errorf("%v: state %d, %v; want %d, %v", r, gotState, gotOK, state, ok)
+		}
 	}
-	p.changed(first) // known already
-	if p.now() != second {
+	_, early := p.begin()
+	saw(early, b, false, 0, true) // the first one ever
+	saw(early, a, false, 0, false)
+	saw(early, b, false, 0, true) // the same is no question
+	_, news := p.begin()
+	saw(news, c, false, 1, true)
+	saw(news, a, false, 0, false)
+	saw(news, a, true, 2, true) // asked often enough: a change
+	p.changed(1)                // known already
+	if p.now() != 2 {
 		t.Error("an old change counted again")
 	}
-	p.changed(second)
-	third := p.now()
-	if got := p.saw(second, b); third == second || got != third {
-		t.Errorf("state %d, %d now", got, third)
-	}
+	_, news = p.begin()
+	p.changed(2)
+	saw(news, a, false, 0, false) // it can be from before the change
+	_, news = p.begin()
+	saw(news, a, false, 3, true)
+}
+
+// A device that changes its revision all the time does not keep the client asking.
+func TestRestlessRevision(t *testing.T) {
+	opened(t, nil, func(t *testing.T, p *program, cl *Client, _ *TypedHandle) {
+		d := cl.Device(plcAddr)
+		ask := func() int {
+			before := p.asked
+			if _, err := d.Revision(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			return p.asked - before
+		}
+		once, state, other := ask(), d.program(), Revision{}
+		p.silent = func(int) bool { // another reader gets another revision each time
+			_, news := state.begin()
+			other.OnlineChanges++
+			state.saw(news, other, true)
+			return false
+		}
+		if got := ask(); got != 3*once {
+			t.Errorf("%d requests, want %d", got, 3*once)
+		}
+	})
 }
 
 // The device tells only with the structure that a member is an address.

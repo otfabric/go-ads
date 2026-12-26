@@ -111,5 +111,5 @@ func element(typ adscodec.DataType, indices string) (adscodec.DataType, string, 
 		}
 	}
 	size := uint64(typ.Size) / count
-	return adscodec.DataType{Type: typ.Type, DataType: typ.DataType, Attributes: typ.Attributes, Offset: uint32(at * size), Size: uint32(size)}, "[" + indices + "]", true
+	return adscodec.DataType{Type: typ.Type, DataType: typ.DataType, Offset: uint32(at * size), Size: uint32(size)}, "[" + indices + "]", true
 }

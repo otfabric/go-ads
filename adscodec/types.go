@@ -41,10 +41,11 @@ type Types struct {
 	names map[string]resolved // every type name in the table
 	enums map[int]enumIndex   // by entry
 
-	missing         map[int]string   // a type that an entry extends and nothing describes
-	ranges          map[int]subrange // by entry
-	encodings       []encoding       // by entry
-	memberEncodings [][]encoding     // by entry and member
+	missing         map[int]string // a type that an entry extends and nothing describes
+	bases           map[int]int    // the entry that another one extends or stands for
+	inherited       []uint32       // flags, by entry; see flags
+	encodings       []encoding     // by entry
+	memberEncodings [][]encoding   // by entry and member
 }
 
 // NewTypes makes a type table. Names are not case-sensitive, but one that is
@@ -69,7 +70,7 @@ func NewTypes(types []DataType, limits TypeLimits) (*Types, error) {
 	if limits.Bytes == 0 {
 		limits.Bytes = defaultBytes
 	}
-	t := &Types{limits: limits, list: append([]DataType(nil), types...), exact: map[string]int{}, folded: map[string]int{}, align: make([]int, len(types)), missing: map[int]string{}}
+	t := &Types{limits: limits, list: append([]DataType(nil), types...), exact: map[string]int{}, folded: map[string]int{}, align: make([]int, len(types)), missing: map[int]string{}, bases: map[int]int{}, inherited: make([]uint32, len(types))}
 	for i := len(types) - 1; i >= 0; i-- {
 		t.exact[types[i].Name] = i
 		t.folded[strings.ToUpper(types[i].Name)] = i
@@ -368,6 +369,9 @@ func (c *conversion) decode(typ string, id uint32, enc encoding, b []byte) (any,
 		return nil, err
 	}
 	r := c.resolve(typ)
+	if r.entry >= 0 {
+		enc = enc.of(c.encodings[r.entry])
+	}
 	switch {
 	case r.pointer:
 		return c.decodeUnknown(platformNone, 0, enc, b, true)
@@ -384,7 +388,6 @@ func (c *conversion) decode(typ string, id uint32, enc encoding, b []byte) (any,
 		return nil, malformed("%s of %d bytes, want %d", typ, len(b), e.Size)
 	}
 	under, ok := c.under(r.entry)
-	enc = enc.of(c.encodings[r.entry])
 	switch {
 	case len(e.Dimensions) > 0:
 		return c.decodeArray(e.Type, e.DataType, enc, e.Dimensions, b)
@@ -613,12 +616,24 @@ func (c *conversion) encode(typ string, id uint32, enc encoding, v any, out []by
 		return err
 	}
 	r := c.resolve(typ)
+	if r.entry >= 0 {
+		enc = enc.of(c.encodings[r.entry])
+	}
+	bounds := func(v any) error {
+		if !r.ranged || c.anyNumber {
+			return nil
+		}
+		return r.bounds.holds(typ, v)
+	}
 	switch {
 	case r.pointer:
 		return unsupported("%s is an address", typ)
 	case r.elementary:
 		return encodeInto(r.value, typ, enc, v, out)
 	case r.entry < 0:
+		if err := bounds(v); err != nil {
+			return err
+		}
 		return encodeUnknown(typ, r.platform, id, enc, v, out)
 	}
 	i, e := r.entry, &c.list[r.entry]
@@ -633,12 +648,9 @@ func (c *conversion) encode(typ string, id uint32, enc encoding, v any, out []by
 			return fmt.Errorf("%w: %s has no name %q", ErrValue, e.Name, name)
 		}
 	}
-	if limits, ok := c.ranges[i]; ok && !c.anyNumber {
-		if err := limits.holds(e.Name, v); err != nil {
-			return err
-		}
+	if err := bounds(v); err != nil {
+		return err
 	}
-	enc = enc.of(c.encodings[i])
 	under, ok := c.under(r.entry)
 	switch {
 	case len(e.Dimensions) > 0:
@@ -778,7 +790,14 @@ func (c *conversion) covered(index, size int) error {
 	e := &c.list[index]
 	end := uint64(0) // of what the members cover so far, in bits
 	names := map[string]bool{}
+	// The padding at the end of a base stays in front of what an heir adds.
+	ends := map[uint64]int{}
+	for i, ok := c.bases[index]; ok; i, ok = c.bases[i] {
+		at := 8 * uint64(c.list[i].Size)
+		ends[at] = max(ends[at], c.align[i])
+	}
 	gap := func(to uint64, align int, name string) error {
+		align = max(align, ends[to])
 		if to < end {
 			return unsupported("%s is a union: %s has bytes of another member", e.Name, name)
 		}

@@ -118,10 +118,14 @@ func (d *Device) Subscribe(ctx context.Context, r SubscribeRequest, handler func
 	if err := d.c.takeSubscription(); err != nil {
 		return fail(fmt.Errorf("%w: %w", ErrNotSent, err))
 	}
-	defer d.c.changed()
+	var kept error
+	defer func() { d.c.changed(kept) }()
 	s := &Subscription{c: d.c, req: r, handler: handler, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	if _, err := d.c.request(ctx, d.addr, adscodec.CmdAddNotification, raw(data), 4, s); err != nil {
 		d.c.releaseSubscription()
+		if errors.Is(err, ErrOutcomeUnknown) {
+			kept = err
+		}
 		return fail(err)
 	}
 	return s, nil
@@ -142,10 +146,12 @@ func (c *Client) takeSubscription() error {
 	return nil
 }
 
-// changed ends what takeSubscription or detach began.
-func (c *Client) changed() {
+// changed ends what takeSubscription or detach began. kept is why the device may
+// still have the subscription, or nil.
+func (c *Client) changed(kept error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.kept = cmp.Or(c.kept, kept)
 	if c.changing--; c.changing == 0 && c.quiet != nil {
 		close(c.quiet)
 		c.quiet = nil
@@ -333,10 +339,11 @@ func (s *Subscription) detach(err error, background func()) bool {
 // background.
 func (s *Subscription) stop(err error) {
 	s.detach(err, func() {
-		defer s.c.changed()
-		if err := s.delete(context.Background()); err != nil {
+		err := s.delete(context.Background())
+		if err != nil {
 			s.c.logRelease(err)
 		}
+		s.c.changed(err)
 	})
 }
 
@@ -356,8 +363,9 @@ func (s *Subscription) Unsubscribe(ctx context.Context) error {
 	if !s.detach(nil, nil) {
 		return nil
 	}
-	defer s.c.changed()
-	return s.delete(ctx)
+	err := s.delete(ctx)
+	s.c.changed(err)
+	return err
 }
 
 // Shutdown ends all subscriptions, tells the device, and then ends the
@@ -371,8 +379,11 @@ func (s *Subscription) Unsubscribe(ctx context.Context) error {
 // does not wait for notification handlers, so that a handler may call it.
 //
 // The connection is closed in any case, at the latest when ctx ends. An error
-// means that a device may have kept a subscription: it did not confirm the
-// removal, ctx ended first, or the connection was lost. Shutdown is safe to call
+// means that a device may have kept a subscription: it did not confirm a removal,
+// ctx ended first, or the connection was lost or closed before. That can also be a
+// subscription from before Shutdown, for which [Device.Subscribe] or
+// [Subscription.Unsubscribe] has failed. When all requests of [Limits] are in use,
+// Shutdown waits for a free one until ctx ends. It is safe to call
 // more than once and from multiple goroutines.
 func (c *Client) Shutdown(ctx context.Context) error {
 	err := c.unsubscribeAll(ctx)
@@ -383,20 +394,19 @@ func (c *Client) Shutdown(ctx context.Context) error {
 	return nil
 }
 
-// unsubscribeAll removes subscriptions until there are none, and returns the
-// first error.
+// unsubscribeAll removes subscriptions until there are none. It returns the first
+// reason why a device may have kept one.
 func (c *Client) unsubscribeAll(ctx context.Context) error {
-	var first error
 	for {
 		c.mu.Lock()
 		c.ending = true
 		if c.err != nil || len(c.subs) == 0 && c.changing == 0 {
-			err := c.err
-			c.mu.Unlock()
-			if first == nil && !errors.Is(err, ErrClosed) {
-				first = err
+			err := c.kept
+			if err == nil && !errors.Is(c.err, ErrClosed) {
+				err = c.err
 			}
-			return first
+			c.mu.Unlock()
+			return err
 		}
 		subs := slices.Collect(maps.Values(c.subs))
 		if c.quiet == nil && c.changing > 0 {
@@ -406,16 +416,14 @@ func (c *Client) unsubscribeAll(ctx context.Context) error {
 		c.mu.Unlock()
 
 		if len(subs) > 0 {
-			if err := c.removeAll(ctx, subs); first == nil {
-				first = err
-			}
+			c.removeAll(ctx, subs)
 			continue
 		}
 		select {
 		case <-quiet:
 		case <-c.dead:
 		case <-ctx.Done():
-			return cmp.Or(first, contextError(ctx))
+			return contextError(ctx)
 		}
 	}
 }
@@ -423,31 +431,40 @@ func (c *Client) unsubscribeAll(ctx context.Context) error {
 // removals is how many requests of removeAll are on their way at a time.
 const removals = 16
 
-func (c *Client) removeAll(ctx context.Context, subs []*Subscription) error {
-	next, errs := make(chan *Subscription), make(chan error)
-	workers := min(removals, len(subs), max(1, c.cfg.limits.Requests/2))
-	for range workers {
-		go func() {
-			var first error
+func (c *Client) removeAll(ctx context.Context, subs []*Subscription) {
+	next := make(chan *Subscription)
+	var workers sync.WaitGroup
+	for range min(removals, len(subs), max(1, c.cfg.limits.Requests/2)) {
+		workers.Go(func() {
 			for s := range next {
 				if s.detach(ErrClosed, nil) {
-					err := s.delete(ctx)
-					c.changed()
-					first = cmp.Or(first, err)
+					c.changed(s.remove(ctx))
 				}
 			}
-			errs <- first
-		}()
+		})
 	}
 	for _, s := range subs {
 		next <- s
 	}
 	close(next)
-	var first error
-	for range workers {
-		first = cmp.Or(first, <-errs)
+	workers.Wait()
+}
+
+// remove is delete that waits for a free request.
+func (s *Subscription) remove(ctx context.Context) error {
+	for {
+		err := s.delete(ctx)
+		if !errors.Is(err, ErrLimit) || !errors.Is(err, ErrNotSent) {
+			return err
+		}
+		select {
+		case <-time.After(10 * time.Millisecond):
+		case <-s.c.dead:
+			return err
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", err, contextError(ctx))
+		}
 	}
-	return first
 }
 
 // Done returns a channel that is closed when the subscription ended and its

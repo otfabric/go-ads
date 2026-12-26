@@ -113,10 +113,10 @@ func (s *signature) named(typ string, size uint64, level int) (described, error)
 	}
 	if r.entry >= 0 {
 		e := &s.list[r.entry]
-		if e.Flags&TypeFlagMethods != 0 {
+		if s.Types.flags(r.entry)&TypeFlagMethods != 0 {
 			return described{}, unsupported("%s is a function block: it has methods", e.Name)
 		}
-		if err := s.flags(e.Flags); err != nil {
+		if err := s.flags(s.Types.flags(r.entry)); err != nil {
 			return described{}, fmt.Errorf("%s: %w", e.Name, err)
 		}
 		if s.strict && uint64(e.Size) != size {
@@ -322,7 +322,7 @@ func (t *Types) AddressFlags(item DataType) uint32 {
 			break
 		}
 		e := &t.list[i]
-		flags |= e.Flags
+		flags |= t.flags(i)
 		if len(e.Dimensions)+len(e.Members) > 0 {
 			break
 		}

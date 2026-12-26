@@ -183,12 +183,15 @@ func TestDeclarations(t *testing.T) {
 		names := adscodec.DataType{Name: "T_Names", Type: "STRING(7)", DataType: 30, Size: 16, Dimensions: []adscodec.Dimension{{Lower: 1, Length: 2}}}
 		recipe := adscodec.DataType{Name: "ST_Recipe", DataType: 65, Size: 24, Members: []adscodec.DataType{
 			{Name: "title", Type: "STRING(7)", DataType: 30, Size: 8, Attributes: utf8}, {Name: "names", Type: "T_Names", DataType: 30, Offset: 8, Size: 16, Attributes: utf8}}}
-		if err := b.AddTypes(names, recipe); err != nil {
+		onlyType := names // its own attribute is no declaration of a variable
+		onlyType.Name, onlyType.Attributes = "T_Clear", utf8
+		if err := b.AddTypes(names, onlyType, recipe); err != nil {
 			t.Fatal(err)
 		}
 		for _, s := range []server.Symbol{
 			{Name: "R.text", Type: "STRING(7)", Attributes: utf8, Writable: true}, {Name: "R.plain", Type: "STRING(7)", Writable: true},
 			{Name: "R.recipe", Type: "ST_Recipe", Writable: true}, {Name: "R.names", Type: "T_Names", Attributes: utf8, Writable: true},
+			{Name: "R.unclear", Type: "T_Clear", Writable: true},
 		} {
 			if err := b.AddSymbol(s); err != nil {
 				t.Fatal(err)
@@ -197,9 +200,15 @@ func TestDeclarations(t *testing.T) {
 		if s, err := d.Symbol(ctx, "R.recipe.names[2]"); err != nil || !reflect.DeepEqual(s.Attributes, utf8) {
 			t.Errorf("%+v, %v", s, err)
 		}
+		if s, err := d.Symbol(ctx, "R.unclear[1]"); err != nil || len(s.Attributes) != 0 {
+			t.Errorf("%+v, %v", s, err)
+		}
 		types, err := d.Types(ctx)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if err := d.WriteTyped(ctx, types, "R.unclear[1]", "\u00e9"); !errors.Is(err, adscodec.ErrUnsupportedType) {
+			t.Error(err)
 		}
 		const text = "b\u20ac\u00e9"
 		for _, name := range []string{"R.text", "R.recipe.title", "R.recipe.names[2]", "R.names[1]"} {

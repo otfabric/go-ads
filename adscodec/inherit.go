@@ -17,7 +17,7 @@ type heirs struct {
 	*Types
 	state   []uint8 // 0: not seen
 	members [][]DataType
-	left    int // members it may still add
+	left    int // what it may still add; see weight
 }
 
 const (
@@ -73,17 +73,42 @@ func (h *heirs) extend(i int, e *DataType, level int) ([]DataType, error) {
 	if name, ok := h.missing[base]; ok {
 		h.missing[i] = name
 	}
+	h.bases[i] = base
+	h.inherited[i] = (h.list[base].Flags | h.inherited[base]) & (typeFlagsAddress | TypeFlagMethods)
 	if len(e.Members) == 0 { // an alias, or a type that adds nothing: its base describes it
 		return list, nil
 	}
 	if !includes(e.Members, list) {
-		if h.left -= len(list); h.left < 0 {
+		for i := range list {
+			h.left -= weight(&list[i])
+		}
+		if h.left < 0 {
 			return nil, fmt.Errorf("%w: %q inherits too many members", ErrTypeLimit, e.Name)
 		}
 		e.Members = slices.Concat(list, e.Members)
 	}
 	return e.Members, nil
 }
+
+// weight is how many things a member holds. Every heir has them again, and a few
+// bytes in the table of a device can stand for many of them.
+func weight(m *DataType) int {
+	n := 1 + len(m.Attributes) + len(m.Dimensions) + len(m.Enum)
+	for i := range m.Members {
+		n += weight(&m.Members[i])
+	}
+	for i := range m.Methods {
+		n++
+		for _, p := range m.Methods[i].Parameters {
+			n += 1 + len(p.Attributes)
+		}
+	}
+	return n
+}
+
+// flags returns those of an entry, with what its bases say about the bytes that it
+// has from them: that there is an address, or that it is a function block.
+func (t *Types) flags(i int) uint32 { return t.list[i].Flags | t.inherited[i] }
 
 // includes tells whether a device has listed the inherited members already.
 func includes(list, inherited []DataType) bool {

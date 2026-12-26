@@ -14,6 +14,7 @@ import (
 type programState struct {
 	mu    sync.Mutex
 	state uint64 // one more with each change that was seen
+	news  uint64 // one more with each record below
 	last  Revision
 	known bool // last is from this state
 }
@@ -38,36 +39,49 @@ func (p *programState) changed(state uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.state == state {
-		p.state, p.known = p.state+1, false
+		p.state, p.news, p.known = p.state+1, p.news+1, false
 	}
 }
 
-// saw records a revision that the client began to ask for in the state start. It
-// returns the state that the revision is from.
-func (p *programState) saw(start uint64, r Revision) uint64 {
+// begin is called before a revision is asked for. saw wants what it returns.
+func (p *programState) begin() (state, news uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.state, p.news
+}
+
+// saw records a revision and returns the state that it is from. When it differs
+// from one that was recorded since begin, nothing tells which of them is the later
+// one: ok is false, and the caller has to ask again. With force it is a change.
+func (p *programState) saw(news uint64, r Revision, force bool) (state uint64, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
-	case !p.known || p.last == r:
-	case p.state != start:
-		return start // a change was seen meanwhile, and r is not from after it
-	default:
+	case p.known && p.last == r:
+		return p.state, true
+	case p.news != news && !force:
+		return 0, false
+	case p.known:
 		p.state++
 	}
-	p.last, p.known = r, true
-	return p.state
+	p.last, p.known, p.news = r, true, p.news+1
+	return p.state, true
 }
 
 // observe reads the revision and records it.
 func (d *Device) observe(ctx context.Context) (Revision, uint64, error) {
 	p := d.program()
-	start := p.now()
-	r, err := d.revision(ctx)
-	if err != nil {
-		if err := stale(err); errors.Is(err, ErrStaleTypes) {
-			p.changed(start)
+	for try := 1; ; try++ {
+		state, news := p.begin()
+		r, err := d.revision(ctx)
+		if err != nil {
+			if err := stale(err); errors.Is(err, ErrStaleTypes) {
+				p.changed(state)
+			}
+			return Revision{}, 0, err
 		}
-		return Revision{}, 0, err
+		if state, ok := p.saw(news, r, try == 3); ok {
+			return r, state, nil
+		}
 	}
-	return r, p.saw(start, r), nil
 }
