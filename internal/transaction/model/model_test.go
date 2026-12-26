@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-package transaction
+package model
 
 import (
 	"encoding/binary"

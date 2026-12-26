@@ -14,8 +14,8 @@ import (
 	"strings"
 
 	"github.com/otfabric/go-ads/client"
-	model "github.com/otfabric/go-ads/internal/transaction"
 	"github.com/otfabric/go-ads/internal/transaction/contract"
+	"github.com/otfabric/go-ads/internal/transaction/model"
 )
 
 // sameAnswers gives the model of this module and the program of ads-interop the

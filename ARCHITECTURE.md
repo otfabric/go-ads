@@ -5,14 +5,14 @@ go-ads/
 ├── ams/                  AMS addresses and header
 ├── adscodec/             data of the ADS commands, symbols, types, notifications, values
 ├── client/               one connection to a router; devices, handles, subscriptions
-├── transaction/          client of the transactions of ADR 0007: receipts and outcomes
 ├── server/               one device: symbols, handlers, notifications
 ├── tmc/                  types and symbols from the .tmc file of a TwinCAT project
 ├── discovery/            UDP: finds devices, adds routes; the responder for both
 ├── internal/
 │   ├── transport/        frames on a connection: limits and time limits
 │   ├── events/           bounded queue to application code that observes; log rate limit
-│   ├── transaction/      model of the transactions of ADR 0007
+│   ├── transaction/      client of the transactions of ADR 0007: receipts and outcomes
+│   │   ├── model/        the rules of the program, without a wire format
 │   │   ├── contract/     its methods and structures on the wire, version 0
 │   │   └── reference/    a function block for `server` that follows the model
 │   ├── pipe/             a network in memory, for tests
@@ -68,14 +68,14 @@ In the server a handle stands for the bytes of a symbol or for a method. A call 
 
 ## Transactions
 
-`internal/transaction` is a model of [ADR 0007](docs/adr/0007-plc-side-transactions.md), without a wire format. `contract` has the provisional wire form, and `reference` offers the model through ADS. The public package `transaction` is the client. They show that the rules agree with each other in Go, and that they work over an ADS connection between go-ads and itself. The interoperability tests compare the model with a second implementation. **It says nothing about TwinCAT**: whether a PLC runtime can follow the rules is open until it was tried on a device.
+`internal/transaction/model` is a model of [ADR 0007](docs/adr/0007-plc-side-transactions.md), without a wire format. `contract` has the provisional wire form, and `reference` offers the model through ADS. `internal/transaction` is the client, which is [not released](docs/TRANSACTIONS.md). They show that the rules agree with each other in Go, and that they work over an ADS connection between go-ads and itself. The interoperability tests compare the model with a second implementation. **It says nothing about TwinCAT**: whether a PLC runtime can follow the rules is open until it was tried on a device.
 
 - `Program` is the part in the PLC. One lock covers admitting a request, deciding it and changing the generation, so a request is decided in the generation it was admitted for, or refused. The runtime of a PLC has to provide the same by its own means. Only `Cycle`, the task that owns the variables, gives a pending record its final state; `Cancel` marks a record that is pending.
 - `Tracker` is what a client may conclude. Only a record with the complete identity of the receipt settles a transaction. A refused request is no outcome, because the receipt can be submitted again. A `Submit` with an obsolete revision therefore gets a record that is rejected, so it stays rejected when the program returns to that revision.
 - `contract` refuses a reply or a description that a program with version 0 cannot give, such as a record without a generation, or free records without one. `Reply.Valid` and `Description.Valid` have these rules, and the tests of the model check that `Program` keeps them. A client takes what is refused as no answer.
 - `reference.Block` adds the function block, the types, and the two variables with the revision to a `server.Server`. Its handlers only pass requests to the model. It also adds the variable that the values are assigned to, with the type of the values. The server never changes or removes a symbol, so the assignment cannot reach anything else. It is one `Server.SetValue`, so a client never reads a part of the values. When an assignment fails nevertheless, the program stops and the transaction is never `Applied`. A generation is 128 random bits of the operating system. That is enough for a process on a computer, and says nothing about where a PLC gets one.
 
-The client, package `transaction`, uses only the public API of `client`:
+The client, `internal/transaction`, uses only the public API of `client`:
 
 - A `Receipt` has the complete identity, the device and the function block. Copies in one process share one `Tracker`, so all of them know when one was submitted. One that was read back begins with an unknown outcome. The stored form has a checksum: a changed digit would name another transaction, and to cancel that one would say nothing about the real one. It is no protection against a change made on purpose.
 - `Submit` uses the types of its `Block`, and is called once. `Status` and `Cancel` read the types of the device as they are now, and again when they turn out to be stale, because a question about an old transaction has to work after an online change. A `Cancel` is repeated only if it was not sent.

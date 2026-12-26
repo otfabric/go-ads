@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/otfabric/go-ads/adscodec"
-	"github.com/otfabric/go-ads/internal/transaction"
 	"github.com/otfabric/go-ads/internal/transaction/contract"
+	"github.com/otfabric/go-ads/internal/transaction/model"
 	"github.com/otfabric/go-ads/server"
 )
 
@@ -34,17 +34,17 @@ type Config struct {
 	Name   string // of the function block instance, such as "Main.recipe"
 	Values string // type of the values: a structure that the server has
 	Target string // symbol that the values are assigned to. New adds it, with that type; clients cannot write it
-	Schema transaction.Schema
+	Schema model.Schema
 
-	Revision                    transaction.Revision
-	Records, Reserved, Previous int // see [transaction.Config]
+	Revision                    model.Revision
+	Records, Reserved, Previous int // see [model.Config]
 
 	// EndWhenFull begins a new generation as soon as no Submit finds room.
 	EndWhenFull bool
-	// NewGeneration is as in [transaction.Config]. Nil takes 128 random bits of
+	// NewGeneration is as in [model.Config]. Nil takes 128 random bits of
 	// the operating system, which is new enough for a process on a computer. A
 	// PLC needs a source of its own.
-	NewGeneration func() (transaction.Generation, bool)
+	NewGeneration func() (model.Generation, bool)
 	// Check tells whether encoded values are acceptable. Nil accepts all. It
 	// must not use the block.
 	Check func(values []byte) bool
@@ -55,10 +55,10 @@ type Config struct {
 type Block struct {
 	cfg     Config
 	server  *server.Server
-	program *transaction.Program
+	program *model.Program
 
 	mu       sync.Mutex // one change of the program at a time
-	revision transaction.Revision
+	revision model.Revision
 }
 
 // New adds a function block to s, with the types of the contract, the variable
@@ -81,7 +81,7 @@ func New(s *server.Server, cfg Config) (*Block, error) {
 		cfg.NewGeneration = random
 	}
 	var err error
-	b.program, err = transaction.NewProgram(transaction.Config{
+	b.program, err = model.NewProgram(model.Config{
 		Schema: cfg.Schema, Revision: cfg.Revision, Size: len(now),
 		Records: cfg.Records, Reserved: cfg.Reserved, Previous: cfg.Previous,
 		NewGeneration: cfg.NewGeneration, Check: cfg.Check,
@@ -106,11 +106,11 @@ func New(s *server.Server, cfg Config) (*Block, error) {
 			return fail(err)
 		}
 	}
-	for name, fn := range map[string]func(c server.Call, id transaction.Identity) (map[string]any, error){
+	for name, fn := range map[string]func(c server.Call, id model.Identity) (map[string]any, error){
 		contract.Describe: b.describe, contract.Submit: b.submit, contract.Status: b.status, contract.Cancel: b.cancel,
 	} {
 		err := s.HandleMethod(cfg.Name, name, func(_ context.Context, c server.Call) (server.Result, error) {
-			var id transaction.Identity
+			var id model.Identity
 			var out map[string]any
 			var err error
 			if name != contract.Describe {
@@ -119,7 +119,7 @@ func New(s *server.Server, cfg Config) (*Block, error) {
 			if err == nil {
 				out, err = fn(c, id)
 			}
-			if errors.Is(err, transaction.ErrStopped) {
+			if errors.Is(err, model.ErrStopped) {
 				err = adscodec.CodeInvalidState // a program that does not run has no answer
 			}
 			return server.Result{Return: out}, err
@@ -131,32 +131,32 @@ func New(s *server.Server, cfg Config) (*Block, error) {
 	return b, nil
 }
 
-func random() (g transaction.Generation, ok bool) {
+func random() (g model.Generation, ok bool) {
 	_, _ = rand.Read(g[:]) // never fails, see crypto/rand
 	return g, true
 }
 
 func udint(n uint32) []byte { return binary.LittleEndian.AppendUint32(nil, n) }
 
-func (b *Block) describe(server.Call, transaction.Identity) (map[string]any, error) {
+func (b *Block) describe(server.Call, model.Identity) (map[string]any, error) {
 	d, err := b.program.Describe()
 	return contract.FromDescription(d), err
 }
 
-func (b *Block) submit(c server.Call, id transaction.Identity) (map[string]any, error) {
+func (b *Block) submit(c server.Call, id model.Identity) (map[string]any, error) {
 	// The server has checked the length of the inputs.
 	return reply(b.program.Submit(id, c.Request.Data[contract.IdentitySize:]))
 }
 
-func (b *Block) status(_ server.Call, id transaction.Identity) (map[string]any, error) {
+func (b *Block) status(_ server.Call, id model.Identity) (map[string]any, error) {
 	return reply(b.program.Status(id))
 }
 
-func (b *Block) cancel(_ server.Call, id transaction.Identity) (map[string]any, error) {
+func (b *Block) cancel(_ server.Call, id model.Identity) (map[string]any, error) {
 	return reply(b.program.Cancel(id))
 }
 
-func reply(r transaction.Reply, err error) (map[string]any, error) {
+func reply(r model.Reply, err error) (map[string]any, error) {
 	return contract.FromReply(r), err
 }
 
@@ -214,7 +214,7 @@ func (b *Block) Download(timestamp uint32) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.program.Stop()
-	b.revision = transaction.Revision{Timestamp: timestamp}
+	b.revision = model.Revision{Timestamp: timestamp}
 	b.show()
 	b.program.Restart(b.revision, false)
 }

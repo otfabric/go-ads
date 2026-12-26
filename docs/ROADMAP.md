@@ -21,7 +21,7 @@ Planned, not promised. The version numbers show the order.
 
 [GAP-ANALYSIS.md](GAP-ANALYSIS.md) has the content of each release in detail, and why in this order.
 
-**Transactions** that the PLC program applies ([ADR 0007](adr/0007-plc-side-transactions.md)) are a milestone of their own and hold up no release. The contract stays experimental with version 0. Until experiments with a TwinCAT device are done, the client is not part of a release: its package leaves the public API before v0.9.0. Then the contract is frozen, and code for the PLC is published.
+**Transactions** that the PLC program applies ([ADR 0007](adr/0007-plc-side-transactions.md)) are a milestone of their own and hold up no release. The contract stays experimental with version 0. Until experiments with a TwinCAT device are done, the client is internal and no release has it ([TRANSACTIONS.md](TRANSACTIONS.md)). After them the contract is frozen, the client becomes public, and code for the PLC is published.
 
 ADS over MQTT comes after v1.0.0, in a module of its own.
 
