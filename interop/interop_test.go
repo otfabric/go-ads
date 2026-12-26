@@ -32,13 +32,13 @@ const subnet = "10.214.0."
 
 var clients = []string{"beckhoff-dotnet", "adslib", "ads-rs", "ads-client"}
 
-// The images of ads-interop v0.4.0, from the manifest.json of its release.
+// The images of ads-interop v0.5.0, from the manifest.json of its release.
 var images = map[string]string{
-	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:6b8b25ffb129f680fdfb12606314846bedec813f66c90fe08f4a7723d48fd1d7",
-	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:1cfd76cfd9964dd9b14f667a8c8ca9ad7d6f96a743c1dc84e2b39299eed36c5b",
-	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:f72faec621a8a725ebd1643708a2f9d6cf9044edcdadead6cebb3df8279c4aaa",
-	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:e2ff107db36872682dcb40277c69b383260945542cf3b561228964f03d9ac16a",
-	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:4c62d66409c10be6a9baab89562c8a0773d1720daab66d15b7bb3aac820ec7d3",
+	"beckhoff-dotnet": "ghcr.io/otfabric/ads-interop-beckhoff-dotnet@sha256:280912580f4d3e80d95a3b1a8a4b5a6c7714e97452128a2fcb7c21b12bc4ae01",
+	"adslib":          "ghcr.io/otfabric/ads-interop-adslib@sha256:7b3c479caddee6fb5152956897f1511704b844ad07cb77f4164a5cff6369ac93",
+	"ads-rs":          "ghcr.io/otfabric/ads-interop-ads-rs@sha256:b872205b03ba392de7c5953292d15c1c3646ad616338f76e7e7c276811bc4d81",
+	"ads-client":      "ghcr.io/otfabric/ads-interop-ads-client@sha256:304ac346fae2055a601bd1558967f5d758d6fc72fd607b315dfd3bc4ea206827",
+	"ads-async":       "ghcr.io/otfabric/ads-interop-ads-async@sha256:3b5494613111dc4b2c94b2c80422cd17041a424af61a60f75e3815589552580a",
 }
 
 // image returns the image of an adapter: the pinned one, unless
@@ -145,6 +145,7 @@ func TestInterop(t *testing.T) {
 	t.Run("sum", func(t *testing.T) { t.Parallel(); testSum(t, net, f, target) })
 	t.Run("udp", func(t *testing.T) { t.Parallel(); testUDP(t, net, f, target, raw) })
 	t.Run("methods", func(t *testing.T) { t.Parallel(); testMethods(t, net) })
+	t.Run("transactions", func(t *testing.T) { t.Parallel(); testTransactions(t, net) })
 }
 
 type capabilities struct {

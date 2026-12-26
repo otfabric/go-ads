@@ -68,7 +68,7 @@ In the server a handle stands for the bytes of a symbol or for a method. A call 
 
 ## Transactions
 
-`internal/transaction` is a model of [ADR 0007](docs/adr/0007-plc-side-transactions.md), without a wire format. `contract` has the provisional wire form, and `reference` offers the model through ADS. The public package `transaction` is the client. They show that the rules agree with each other in Go, and that they work over an ADS connection between go-ads and itself. **It says nothing about TwinCAT**: whether a PLC runtime can follow the rules is open until it was tried on a device.
+`internal/transaction` is a model of [ADR 0007](docs/adr/0007-plc-side-transactions.md), without a wire format. `contract` has the provisional wire form, and `reference` offers the model through ADS. The public package `transaction` is the client. They show that the rules agree with each other in Go, and that they work over an ADS connection between go-ads and itself. The interoperability tests compare the model with a second implementation. **It says nothing about TwinCAT**: whether a PLC runtime can follow the rules is open until it was tried on a device.
 
 - `Program` is the part in the PLC. One lock covers admitting a request, deciding it and changing the generation, so a request is decided in the generation it was admitted for, or refused. The runtime of a PLC has to provide the same by its own means. Only `Cycle`, the task that owns the variables, gives a pending record its final state; `Cancel` marks a record that is pending.
 - `Tracker` is what a client may conclude. Only a record with the complete identity of the receipt settles a transaction. A refused request is no outcome, because the receipt can be submitted again. A `Submit` with an obsolete revision therefore gets a record that is rejected, so it stays rejected when the program returns to that revision.
@@ -77,7 +77,7 @@ In the server a handle stands for the bytes of a symbol or for a method. A call 
 
 The client, package `transaction`, uses only the public API of `client`:
 
-- A `Receipt` has the complete identity, the device and the function block. Copies in one process share one `Tracker`, so all of them know when one was submitted. One that was read back begins with an unknown outcome. The stored form has a checksum: a changed digit would name another transaction, and to cancel that one would say nothing about the real one.
+- A `Receipt` has the complete identity, the device and the function block. Copies in one process share one `Tracker`, so all of them know when one was submitted. One that was read back begins with an unknown outcome. The stored form has a checksum: a changed digit would name another transaction, and to cancel that one would say nothing about the real one. It is no protection against a change made on purpose.
 - `Submit` uses the types of its `Block`, and is called once. `Status` and `Cancel` read the types of the device as they are now, and again when they turn out to be stale, because a question about an old transaction has to work after an online change. A `Cancel` is repeated only if it was not sent.
 - After a `Submit` or a `Cancel` without a valid answer, the status is asked once. While the program says that the transaction is pending, it is asked again, first after 20 ms and then up to every 500 ms, until the context ends.
 - `failure` is the error of a transaction that is not settled. It hides what the cause says about its own request: a `Status` that was not sent does not mean that the transaction was not.

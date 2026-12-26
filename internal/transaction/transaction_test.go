@@ -480,3 +480,58 @@ func TestAnswers(t *testing.T) {
 		}
 	}
 }
+
+// The order of the answers in decision 11 of ADR 0007. Found in review: a second
+// implementation gave another answer to three of these.
+func TestAnswerOrder(t *testing.T) {
+	broken := false
+	p := newProgram(t, func(c *Config) {
+		next := c.NewGeneration
+		c.NewGeneration = func() (Generation, bool) {
+			g, _ := next()
+			return g, !broken
+		}
+	})
+	status := func(id Identity) Answer {
+		t.Helper()
+		r, err := p.Status(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Answer
+	}
+	send := func(id Identity) Answer {
+		t.Helper()
+		r, err := p.Submit(id, []byte{2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Answer
+	}
+	first := prepare(t, p, 1)
+	known, unsent := first.Identity(), prepare(t, p, 2).Identity()
+	want(t, "submit", submit(t, p, first, 1).Record.State, StatePending)
+	want(t, "no record yet", status(unsent), AnswerNoRecord)
+
+	p.EndGeneration() // it stays open until the pending one is decided
+	want(t, "closing, with a record", status(known), AnswerRecord)
+	want(t, "closing, submitted again", send(known), AnswerRecord)
+	obsolete := unsent
+	obsolete.Revision.OnlineChanges++
+	want(t, "closing, another revision", send(obsolete), RefusedClosing)
+	want(t, "it made no record", status(obsolete), AnswerNoRecord)
+	obsolete.Schema[0]++
+	want(t, "closing, another schema too", send(obsolete), RefusedSchema)
+	obsolete.Version++
+	want(t, "closing, another version too", send(obsolete), RefusedVersion)
+
+	p.Cycle()
+	want(t, "generation before, with a record", status(known), AnswerRecord)
+	want(t, "generation before, no record", status(unsent), RefusedGeneration)
+
+	broken = true
+	p.Stop()
+	p.Restart(Revision{}, false)
+	want(t, "no generation", status(known), RefusedNoGeneration)
+	want(t, "no generation, never sent", status(unsent), RefusedNoGeneration)
+}

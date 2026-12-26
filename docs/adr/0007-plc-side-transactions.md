@@ -128,9 +128,23 @@ So this record is about a contract between a client and code in the PLC program.
     | No record | `Status` | That there is none in this generation. `Submit` can still be on its way |
     | Refused: other identity | All | The identifier has a record made with another version, schema, revision or digest. The answer includes that record, whose state stays: `Applied` stays `Applied` |
     | Refused: generation | All | **Nothing.** The transaction can have been applied in that generation |
-    | Refused: full, closing, version, schema, or no generation | `Submit`, `Cancel` | This request did nothing, and there was no record of the identifier in this generation. **That is no outcome**: it does not say what another request did or will do |
+    | Refused: no generation | All | **Nothing** |
+    | Refused: version, schema, full, or closing (`Submit` only) | `Submit`, `Cancel` | This request did nothing, and there was no record of the identifier in this generation. **That is no outcome**: it does not say what another request did or will do |
 
-    So the program looks for a record first, and gives a refusal of the last row only when there is none.
+    The program takes the first of these that fits:
+
+    | | `Submit`, `Cancel` | `Status` |
+    |---|---|---|
+    | 1 | No generation: refused | The generation of the request is the current one or is still kept, and has a record of the identifier: the record, or refused because of the other identity |
+    | 2 | Another generation than the current one: refused | No generation: refused |
+    | 3 | A record of the identifier: the record, or refused because of the other identity. Also while the generation is about to end | Another generation than the current one: refused. **Also when that generation is still kept**: no record there does not mean that a `Submit` can still arrive |
+    | 4 | Another version, then another schema: refused | No record |
+    | 5 | Closing: refused, `Submit` only | |
+    | 6 | Full: refused | |
+    | 7 | `Submit` with another revision: a record that is `Rejected` | |
+    | 8 | `Submit`: a record that is `Pending`. `Cancel`: one that is `Cancelled` | |
+
+    Closing comes before the revision: a program that ends a generation admits nothing new, also no record of a rejection.
 
 12. **Cancelling and applying exclude each other.** The step from `Pending` to `Applied` with the assignments, and the step from `Pending` to `Cancelled`, are each indivisible with respect to the other. `Cancel` changes a record only when it is `Pending`, and makes one when there is none. It leaves `Applied`, `Rejected` and `Cancelled` as they are and returns them.
 
@@ -252,3 +266,4 @@ On 2026-12-26:
 3. Development does not wait for a TwinCAT device: the states, the reference server and the fixtures can be built once this record is accepted. Freezing the contract and publishing code for the PLC do wait (decision 19).
 4. The record is accepted with four requirements, which are in the text: at most once is about the complete identity (decision 7), the receipt is bound to the values by a digest (decision 8), a refusal is not taken for a negative outcome (decision 13), and a generation does not end with admitted work (decision 9).
 5. After the review of the model: a record is compared by the complete identity (decision 7), and the outcome "not accepted" is gone. An obsolete revision makes a record that is `Rejected` (decision 6). The first version took a refusal of the only `Submit` as a definite answer, and a restored copy of the receipt could then be applied.
+6. After a second implementation, in ads-interop, answered three cases differently: the order of the answers is part of the contract (decision 11).

@@ -22,7 +22,7 @@ Levels: **tested** (in this repository), **independently verified** (against an 
 | Reading unions, bit members, nested arrays, subranges and addresses | tested, with recorded types | n/a |
 | Parts of a symbol by name, such as `Main.motor.speed` | independently verified: the device finds them | independently verified |
 | Method calls, experimental | independently verified, methods of the fixture | independently verified, same |
-| Transactions applied by the PLC program, experimental, contract version 0 | tested, with the reference server only | internal reference server, for tests |
+| Transactions applied by the PLC program, experimental, contract version 0 | tested, with the reference server and a program of ads-interop, not with TwinCAT | internal reference server, for tests |
 | Reconnection | not implemented | n/a |
 | Identification (UDP) | independently verified | independently verified |
 | Search by broadcast (UDP) | tested on loopback | n/a |

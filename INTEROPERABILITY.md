@@ -2,7 +2,7 @@
 
 `make interop` tests this module against the reference implementations of [ads-interop](https://github.com/otfabric/ads-interop).
 
-**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.4.0, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
+**Evidence:** the Interop workflow runs on linux/amd64 and linux/arm64 for every pull request that changes code, and every night. It uses the images of ads-interop v0.5.0, pinned by digest in [interop/interop_test.go](interop/interop_test.go).
 
 | Implementation | Version |
 |---|---|
@@ -27,6 +27,20 @@ No TwinCAT runtime and no Beckhoff device was tested.
 | Unknown symbol | `CodeSymbolNotFound` |
 | Notifications | Works with `client.WithCompatibility(client.DotNetNotificationLength)`. Without it they are dropped and counted, and the connection stays open |
 | Method calls, with `client.AllowUndetectedOnlineChange` because this server has no counter | Works: mixed sizes, outputs between inputs, strings, a structure in and out, no parameters. A refused call is an unknown outcome with the code 1 |
+
+## Our client's transactions
+
+Package `transaction` against a program in C# of [ads-interop](https://github.com/otfabric/ads-interop/blob/main/docs/TRANSACTIONS.md), behind the .NET server. It is a second implementation of the rules in [ADR 0007](docs/adr/0007-plc-side-transactions.md), written from that record without code of this module. It has the same maintainer. The contract is experimental and not from Beckhoff, and **this is no evidence that it works with TwinCAT**.
+
+| What | Result |
+|---|---|
+| Applied; submitted again from a stored receipt; rejected without a partial assignment | Works. The SHA-256 that the server computed of the values that arrived is that of the receipt |
+| The answer to `Submit` is lost | The outcome is unknown, and `Status` on another connection settles it |
+| Cancelled before the submission, and while pending | Works |
+| Online change before the submission, and while pending | Not sent, and rejected. The change is a counter that goes up: no type changes |
+| Restarts with and without records, a new generation, no free records | Works, and stays unknown where the record is lost |
+| Contradictory answers, and contracts that do not fit | Refused: an unknown outcome, or an error of `Open` |
+| The model in `internal/transaction`, given the same random requests and events | The same answers, and each kind of answer occurs |
 
 ## Our client's sum commands
 
