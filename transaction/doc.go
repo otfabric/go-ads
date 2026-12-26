@@ -37,9 +37,10 @@
 //
 // It also matches the cause, such as [ErrFull] or [client.ErrTimeout]. That a
 // request was refused is a cause and no outcome: whoever has the receipt can
-// submit it again. The one exception is a call that is refused here, with
-// [ErrReceipt] or [ErrValuesChanged]: when the receipt was settled before, the
-// error matches none of the three.
+// submit it again. The one exception is a [Block.Submit] that ends before the
+// values were compared with the receipt, for example with [ErrReceipt] or
+// [ErrValuesChanged]: when the receipt was settled before, the result has that
+// outcome, and the error matches none of the three.
 //
 // After ErrPending or ErrOutcomeUnknown, ask with [Status], or call [Cancel] to
 // get a final outcome. Both work in another process with the stored receipt,

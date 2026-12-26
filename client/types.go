@@ -54,6 +54,26 @@ func (t *Types) SizeOf(typ string) (int, error) { return t.codec().SizeOf(typ) }
 // [adscodec.Types.EnumName].
 func (t *Types) EnumName(typ string, v any) (string, bool) { return t.codec().EnumName(typ, v) }
 
+// Method returns a copy of the description of a method that this package can
+// call: it runs the checks of [Device.OpenMethod] that need no request, and fails
+// with the same errors. typ is the type of the function block.
+func (t *Types) Method(typ, name string) (adscodec.Method, error) {
+	c, err := t.method(typ, name)
+	if err != nil {
+		return adscodec.Method{}, err
+	}
+	return cloneMethods([]adscodec.Method{c.Method()})[0], nil
+}
+
+func (t *Types) method(typ, name string) (*adscodec.MethodCodec, error) {
+	m, err := t.codec().Method(typ, name)
+	if err != nil {
+		return nil, err
+	}
+	c, err := t.codec().MethodCodec(m)
+	return c, limit(err)
+}
+
 // Decode converts bytes that were read, for example a [Sample]; see
 // [adscodec.Types.Decode]. It does not check whether the table is stale.
 func (t *Types) Decode(typ string, b []byte) (any, error) { return t.codec().Decode(typ, b) }

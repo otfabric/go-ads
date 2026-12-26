@@ -16,6 +16,8 @@ A client for transactions: a set of values that the PLC program applies as a who
 - `transaction.Status` and `transaction.Cancel` find out later what became of a transaction, with the stored receipt, also from another process and after an online change.
 - `transaction.Result` and errors that say what is known: a final outcome comes without an error, also when it is `Rejected`. Otherwise the error matches exactly one of `client.ErrNotSent`, `transaction.ErrPending` and `client.ErrOutcomeUnknown`. A refused request is a cause and never an outcome.
 
+- `client.WithInputCheck` runs a check of the application on the encoded inputs of a method call, before it is sent. `client.Types.Method` describes a method if it can be called.
+
 There is no fallback to an ordinary write or a sum write, and nothing is submitted twice.
 
 ---

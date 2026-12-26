@@ -3,6 +3,7 @@
 package transaction_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -136,6 +137,9 @@ type line struct {
 }
 
 func (l *line) Write(b []byte) (int, error) {
+	if l.p.write != nil {
+		l.p.write(b)
+	}
 	if int64(len(b)) == l.p.lose.Load() {
 		if l.p.request.Load() { // it never arrives
 			_ = l.Close()
@@ -160,8 +164,9 @@ type peer struct {
 	t       *testing.T
 	c       *client.Client
 	d       *client.Device
-	lose    atomic.Int64 // size of the frame to lose
-	request atomic.Bool  // the request itself, not the answer
+	write   func(b []byte) // called with each frame, before it is written
+	lose    atomic.Int64   // size of the frame to lose
+	request atomic.Bool    // the request itself, not the answer
 }
 
 func (b *bench) dial(opts ...client.Option) *peer {
@@ -261,6 +266,54 @@ func TestApplied(t *testing.T) {
 		expect(t, "values", r, err, transaction.Rejected)
 		want(t, "reason", r.Reason, transaction.ReasonValues)
 	})
+}
+
+// The caller changes the values while Submit runs, before each of its requests
+// in turn. What goes out always has the digest that goes out with it, and that
+// of the receipt. Found in review, where other values were applied.
+func TestValuesChangeDuringSubmit(t *testing.T) {
+	sent, refused := 0, 0
+	for when := range 40 {
+		run(t, nil, func(t *testing.T, b *bench, program *reference.Block) {
+			stop := b.task(program)
+			defer stop()
+			p := b.dial()
+			block := p.open()
+			receipt := p.prepare(block, 10)
+			var f struct{ Digest string }
+			if err := json.Unmarshal(must(json.Marshal(receipt)), &f); err != nil {
+				t.Fatal(err)
+			}
+			values, n, submits := recipe(10), 0, 0
+			p.write = func(frame []byte) {
+				if n++; n == when { // the frame was made, and what comes later was not
+					values["speed"], values["limit"] = 20, 40
+				}
+				if len(frame) == submitFrame {
+					submits++
+					id, data := frame[submitFrame-8-contract.IdentitySize:submitFrame-8], frame[submitFrame-8:]
+					digest := model.DigestOf(data)
+					if !bytes.Equal(id[60:92], digest[:]) || fmt.Sprintf("%x", digest[:]) != f.Digest {
+						t.Errorf("changed at %d: the values % x do not have the digest of the receipt", when, data)
+					}
+				}
+			}
+			r, err := block.Submit(t.Context(), receipt, values)
+			if submits == 1 {
+				sent++
+				expect(t, "submit", r, err, transaction.Applied)
+				b.active(10)
+				return
+			}
+			refused++
+			want(t, "calls", submits, 0)
+			expect(t, "submit", r, err, transaction.NotSent, transaction.ErrValuesChanged)
+			b.active(0)
+		})
+	}
+	if sent < 10 || refused < 5 {
+		t.Errorf("%d sent and %d refused", sent, refused)
+	}
 }
 
 // task runs the cycles until the returned function is called.
@@ -520,7 +573,6 @@ func TestMisuse(t *testing.T) {
 		p := b.dial()
 		block := p.open()
 		receipt := p.prepare(block, 10)
-		calls := b.s.Stats().Requests
 		r, err := block.Submit(ctx, transaction.Receipt{}, recipe(10))
 		expect(t, "no receipt", r, err, transaction.NotSent, transaction.ErrReceipt)
 		r, err = transaction.Status(ctx, p.c, transaction.Receipt{})
@@ -550,13 +602,17 @@ func TestMisuse(t *testing.T) {
 		}
 		_, err = block.Prepare(ctx, 7)
 		want(t, "no values", errors.Is(err, adscodec.ErrValue) && errors.Is(err, client.ErrNotSent), true)
-		want(t, "requests", b.s.Stats().Requests, calls)
+		b.active(0)
 
 		time.AfterFunc(time.Second, program.Cycle)
 		r, err = block.Submit(ctx, receipt, recipe(10))
 		expect(t, "submit", r, err, transaction.Applied)
 		r, err = block.Submit(ctx, receipt, recipe(11))
 		expect(t, "other values after it was settled", r, err, transaction.Applied, transaction.ErrValuesChanged)
+		p.close()
+		r, err = block.Submit(ctx, receipt, recipe(11))
+		expect(t, "no connection after it was settled", r, err, transaction.Applied, client.ErrClosed)
+		p = b.dial()
 
 		types := must(p.d.Types(ctx))
 		_, err = transaction.Open(ctx, p.d, types, "Main.recipe", transaction.Schema{9})
@@ -657,6 +713,31 @@ func TestInvalidAnswers(t *testing.T) {
 		cancel = func(model.Identity) any { return contract.FromReply(model.Reply{Answer: model.RefusedVersion}) }
 		r, err = transaction.Cancel(t.Context(), p.c, p.prepare(block, 1))
 		expect(t, "version", r, err, transaction.NotSent, transaction.ErrIncompatible)
+	})
+}
+
+// Found in review: the block was opened and a receipt made for it, and only the
+// Submit failed.
+func TestOpenChecksSignature(t *testing.T) {
+	serve(t, func(t *testing.T, b *bench) {
+		fb := contract.BlockType("FB_Fake", "ST_Recipe", 8)
+		fb.Methods[1].Parameters[0].DataType = 3
+		if err := b.s.AddTypes(append(contract.Types(), recipeType, fb)...); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"OnlineChangeCnt", "AppTimestamp"} {
+			if err := b.s.AddSymbol(server.Symbol{Name: "TwinCAT_SystemInfoVarList._AppInfo." + name, Type: "UDINT"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := b.s.AddSymbol(server.Symbol{Name: "Main.recipe", Type: "FB_Fake"}); err != nil {
+			t.Fatal(err)
+		}
+		p := b.dial()
+		_, err := transaction.Open(t.Context(), p.d, must(p.d.Types(t.Context())), "Main.recipe", schema)
+		for _, target := range []error{transaction.ErrIncompatible, adscodec.ErrUnsupportedType, client.ErrNotSent} {
+			want(t, target.Error(), errors.Is(err, target), true)
+		}
 	})
 }
 

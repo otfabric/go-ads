@@ -56,6 +56,17 @@ func TestLayout(t *testing.T) {
 	}
 }
 
+// strict is a table as that of the client.
+type strict struct{ *adscodec.Types }
+
+func (s strict) Method(typ, name string) (adscodec.Method, error) {
+	m, err := s.Types.Method(typ, name)
+	if err == nil {
+		_, err = s.MethodCodec(m)
+	}
+	return m, err
+}
+
 // A device can declare more than the contract, and nothing else than it.
 func TestCheck(t *testing.T) {
 	const block = "FB_Block"
@@ -72,6 +83,27 @@ func TestCheck(t *testing.T) {
 			l[block].Methods[2].ReturnType = "ST_TRANSACTIONREPLY"
 			in(&l[block].Methods[2], 0).Flags |= adscodec.ParameterFlagAttributes
 		}, true},
+		// Found in review: these were accepted, and only the call was refused, after
+		// the receipt was made.
+		"data type of input":           {func(l map[string]*adscodec.DataType) { in(submit(l), 0).DataType = 3 }, false},
+		"data type of values":          {func(l map[string]*adscodec.DataType) { in(submit(l), 1).DataType = 3 }, false},
+		"data type of result":          {func(l map[string]*adscodec.DataType) { l[block].Methods[0].ReturnDataType = 3 }, false},
+		"data type of input of Cancel": {func(l map[string]*adscodec.DataType) { in(&l[block].Methods[3], 0).DataType = 3 }, false},
+		"two methods": {func(l map[string]*adscodec.DataType) {
+			l[block].Methods = append(l[block].Methods, adscodec.Method{Name: "STATUS"})
+		}, false},
+		"not callable":        {func(l map[string]*adscodec.DataType) { l[block].Methods[2].Flags = adscodec.MethodFlagNotCallable }, false},
+		"flag of a structure": {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Flags |= 1 << 2 }, false},
+		"flag of a member":    {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[5].Flags |= 1 << 10 }, false},
+		"data type of member": {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[4].DataType = 4 }, false},
+		"address in values":   {func(l map[string]*adscodec.DataType) { l["ST_Values"].Members[0].Flags |= 1 << 23 }, false},
+		"bytes in values that nothing describes": {func(l map[string]*adscodec.DataType) {
+			l["ST_Values"].Size, in(submit(l), 1).Size = 8, 8
+		}, false},
+		"values not described": {func(l map[string]*adscodec.DataType) { delete(l, "ST_Values") }, false},
+		"values are a number": {func(l map[string]*adscodec.DataType) {
+			in(submit(l), 1).Type, in(submit(l), 1).DataType = "DINT", 3
+		}, false},
 		"no block":       {func(l map[string]*adscodec.DataType) { delete(l, block) }, false},
 		"no method":      {func(l map[string]*adscodec.DataType) { l[block].Methods = l[block].Methods[:3] }, false},
 		"return type":    {func(l map[string]*adscodec.DataType) { submit(l).ReturnType = "ST_Other" }, false},
@@ -91,16 +123,20 @@ func TestCheck(t *testing.T) {
 		"length":         {func(l map[string]*adscodec.DataType) { l["ST_TransactionReply"].Members[2].Dimensions[0].Length++ }, false},
 	} {
 		types := map[string]*adscodec.DataType{}
-		for _, e := range append(contract.Types(), contract.BlockType(block, "ST_Values", 4)) {
+		for _, e := range append(contract.Types(), contract.BlockType(block, "ST_Values", 4), adscodec.DataType{Name: "ST_Values", DataType: 65, Size: 4,
+			Members: []adscodec.DataType{{Name: "n", Type: "DINT", DataType: 3, Size: 4}}}) {
 			types[e.Name] = &e
 		}
 		c.change(types)
-		values, err := contract.Check(func(name string) (adscodec.DataType, bool) {
-			if e, ok := types[name]; ok {
-				return *e, true
-			}
-			return adscodec.DataType{}, false
-		}, block)
+		var list []adscodec.DataType
+		for _, e := range types {
+			list = append(list, *e)
+		}
+		all, err := adscodec.NewTypes(list, adscodec.TypeLimits{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		values, err := contract.Check(strict{all}, block)
 		if c.ok && (err != nil || values != "ST_Values") || !c.ok && (!errors.Is(err, transaction.ErrIncompatible) || values != "") {
 			t.Errorf("%s: %q, %v", name, values, err)
 		}

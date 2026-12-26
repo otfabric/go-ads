@@ -101,27 +101,31 @@ func BlockType(name, values string, size uint32) adscodec.DataType {
 	}}
 }
 
-// Lookup finds a type of a device by its name.
-type Lookup func(name string) (adscodec.DataType, bool)
+// Table is the type table of a device.
+type Table interface {
+	Lookup(name string) (adscodec.DataType, bool)
+	// Method describes a method of a type. It fails for one that is not there or
+	// is ambiguous, and for one whose values [adscodec.Types.MethodCodec] refuses.
+	Method(typ, name string) (adscodec.Method, error)
+}
 
 // Check tells whether a function block of a device has the methods of the
 // contract, and returns the type of the values. The block can have more methods.
-func Check(types Lookup, block string) (values string, err error) {
-	fail := func(what string) (string, error) {
-		return "", fmt.Errorf("%w: the type %q: %s", transaction.ErrIncompatible, block, what)
-	}
-	have, ok := types(block)
-	if !ok {
-		return fail("not described")
+//
+// Table.Method checks what holds for every call: data type IDs, addresses and
+// flags on every level, bytes that nothing describes. The rest is here: that the
+// methods and structures are those of the contract.
+func Check(types Table, block string) (values string, err error) {
+	fail := func(format string, args ...any) (string, error) {
+		return "", fmt.Errorf("%w: the type %q: %w", transaction.ErrIncompatible, block, fmt.Errorf(format, args...))
 	}
 	for _, want := range BlockType(block, "", 0).Methods {
-		i := slices.IndexFunc(have.Methods, func(m adscodec.Method) bool { return strings.EqualFold(m.Name, want.Name) })
-		if i < 0 {
-			return fail("no method " + want.Name)
+		m, err := types.Method(block, want.Name)
+		if err != nil {
+			return fail("%w", err)
 		}
-		m := have.Methods[i]
 		if !strings.EqualFold(m.ReturnType, want.ReturnType) || m.ReturnSize != want.ReturnSize || len(m.Parameters) != len(want.Parameters) {
-			return fail("another method " + want.Name)
+			return fail("another method %s", want.Name)
 		}
 		for i, p := range want.Parameters {
 			got := m.Parameters[i]
@@ -129,18 +133,21 @@ func Check(types Lookup, block string) (values string, err error) {
 				values, p.Type, p.Size = got.Type, got.Type, got.Size
 			}
 			if got.Name != p.Name || !strings.EqualFold(got.Type, p.Type) || got.Size != p.Size || got.Flags&^adscodec.ParameterFlagAttributes != p.Flags {
-				return fail("another input " + p.Name + " of " + want.Name)
+				return fail("another input %s of %s", p.Name, want.Name)
 			}
 		}
 	}
+	if v, _ := types.Lookup(values); len(v.Members) == 0 {
+		return fail("the values %s are no structure", values)
+	}
 	for _, want := range Types() {
-		have, _ := types(want.Name)
+		have, _ := types.Lookup(want.Name)
 		same := have.Size == want.Size && slices.EqualFunc(have.Members, want.Members, func(a, b adscodec.DataType) bool {
 			return a.Name == b.Name && strings.EqualFold(a.Type, b.Type) && a.Size == b.Size && a.Offset == b.Offset &&
 				slices.EqualFunc(a.Dimensions, b.Dimensions, func(a, b adscodec.Dimension) bool { return a.Length == b.Length })
 		})
 		if !same {
-			return fail("another structure " + want.Name)
+			return fail("another structure %s", want.Name)
 		}
 	}
 	return values, nil

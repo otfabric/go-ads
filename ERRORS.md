@@ -78,7 +78,7 @@ It also matches the cause. None of these is an outcome:
 
 A transaction that the program rejected is no error: look at `Result.Outcome`.
 
-`Submit` sends nothing when the receipt is empty or for another function block (`transaction.ErrReceipt`), or when the values are not those of the receipt (`transaction.ErrValuesChanged`). When that receipt was settled before, the result has the final outcome, and the error matches none of the three above. To read a stored receipt that was changed or is not complete also gives `transaction.ErrReceipt`.
+`Submit` sends nothing when the receipt is empty or for another function block (`transaction.ErrReceipt`), or when the bytes of the values do not have the digest of the receipt (`transaction.ErrValuesChanged`). When that receipt was settled before, a `Submit` that ends before the values were compared still returns its error, next to the final outcome: these can be other values. That error matches none of the three above. To read a stored receipt that was changed or is not complete also gives `transaction.ErrReceipt`.
 
 `transaction.Open` and `Block.Prepare` change nothing. Their errors match `client.ErrNotSent` and the cause.
 

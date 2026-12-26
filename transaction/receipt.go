@@ -26,7 +26,9 @@ import (
 // read back knows nothing of it. Any number of goroutines may use a Receipt. The
 // zero value is no receipt.
 //
-// It has no secrets, and not the values.
+// It has no secrets, and not the values. The checksum of the stored form finds
+// accidental damage. It does not protect against somebody who changes a receipt
+// on purpose: keep it where only those can write who may use the transaction.
 type Receipt struct{ s *state }
 
 // state is a receipt with what its holders learned.

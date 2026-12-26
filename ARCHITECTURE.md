@@ -81,9 +81,8 @@ The client, package `transaction`, uses only the public API of `client`:
 - `Submit` uses the types of its `Block`, and is called once. `Status` and `Cancel` read the types of the device as they are now, and again when they turn out to be stale, because a question about an old transaction has to work after an online change. A `Cancel` is repeated only if it was not sent.
 - After a `Submit` or a `Cancel` without a valid answer, the status is asked once. While the program says that the transaction is pending, it is asked again, first after 20 ms and then up to every 500 ms, until the context ends.
 - `failure` is the error of a transaction that is not settled. It hides what the cause says about its own request: a `Status` that was not sent does not mean that the transaction was not.
-- `contract.Check` compares the methods and structures of the device with version 0 before anything is called, and `Reply.Answers` refuses a reply that does not fit the question.
-
-It differs from the sketch in the record in three ways. `Open` takes the schema that the caller was written for. `Prepare` asks the program for its generation, which changes nothing. `Status` and `Cancel` take the client, since the receipt has the address of the device.
+- The values of a `Submit` are converted once. `client.WithInputCheck` hands the bytes of the call to the tracker, which compares them with the digest of the receipt right before they are sent. The program does not compute the digest, so this is the only place where the two are tied.
+- `contract.Check` compares the methods and structures of the device with version 0 before a receipt is made. `client.Types.Method` has the strict checks that every method call goes through: data type IDs, addresses and flags on every level, ambiguous names, bytes that nothing describes. `Reply.Answers` refuses a reply that does not fit the question.
 
 ## Discovery
 

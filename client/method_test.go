@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -331,4 +332,56 @@ func TestCallMethodRelease(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The check gets the bytes that go out, and cannot change them.
+func TestWithInputCheck(t *testing.T) {
+	run(t, []Option{WithRequestTimeout(time.Second)}, func(t *testing.T, cl *Client, d *device) {
+		p := methodProgram(t)
+		go p.run(t, d, nil)
+		dev := cl.Device(plcAddr)
+		types, err := dev.Types(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var seen []byte
+		var refuse error
+		check := WithInputCheck(func(b []byte) error {
+			seen = slices.Clone(b)
+			clear(b)
+			return refuse
+		})
+		if _, err := dev.CallMethod(t.Context(), types, "x", "Start", inputs, check); err != nil {
+			t.Fatal(err)
+		}
+		if want := []byte{1, 0xB0, 4}; !slices.Equal(seen, want) || len(p.called) != 1 || !slices.Equal(p.called[0], want) {
+			t.Errorf("checked % x, sent % x, want % x", seen, p.called, want)
+		}
+		refuse = errors.New("no")
+		_, err = dev.CallMethod(t.Context(), types, "x", "Start", inputs, check)
+		only(t, err, ErrNotSent, refuse)
+		if len(p.called) != 1 {
+			t.Error("a call was sent that the check refused")
+		}
+	})
+}
+
+func TestTypesMethod(t *testing.T) {
+	withMethod(t, func(t *testing.T, _ *program, _ *Client, open *MethodHandle) {
+		types := open.Types()
+		m, err := types.Method("s", "START")
+		if err != nil || m.Name != "Start" {
+			t.Fatal(m, err)
+		}
+		m.Parameters[0].Name = "changed"
+		if again, _ := types.Method("S", "Start"); again.Parameters[0].Name != "ramp" {
+			t.Error("the table changed")
+		}
+		for name, want := range map[string]error{"Address": adscodec.ErrUnsupportedType, "InterfaceOut": adscodec.ErrUnsupportedType,
+			"Twice": adscodec.ErrMalformed, "None": adscodec.ErrNoMethod} {
+			if _, err := types.Method("S", name); !errors.Is(err, want) {
+				t.Errorf("%s: %v, want %v", name, err, want)
+			}
+		}
+	})
 }

@@ -66,7 +66,7 @@ func check(ctx context.Context, d *client.Device, types *client.Types, name stri
 	if err != nil {
 		return "", err
 	}
-	return contract.Check(types.Lookup, symbol.Type)
+	return contract.Check(types, symbol.Type)
 }
 
 func (b *Block) describe(ctx context.Context) (model.Description, error) {
@@ -113,7 +113,8 @@ func (b *Block) Prepare(ctx context.Context, values any) (Receipt, error) {
 
 // Submit hands the values to the program once, and waits until it has decided
 // or ctx ends. values has to be what the receipt was prepared with, or nothing
-// is sent and the error matches [ErrValuesChanged].
+// is sent and the error matches [ErrValuesChanged]. The digest of the receipt is
+// compared with the bytes that are sent.
 //
 // Without an error the outcome is final. It can be [Rejected]: look at it. With
 // an error, the package documentation says what is known. When no valid answer to
@@ -131,16 +132,20 @@ func (b *Block) Submit(ctx context.Context, receipt Receipt, values any) (Result
 	case !s.is(b.d.Addr(), b.name) || s.id.Schema != model.Schema(b.schema):
 		return s.refused(action, fmt.Errorf("%w: the block is %q on %v", ErrReceipt, b.name, b.d.Addr()))
 	}
-	encoded, err := b.types.Encode(b.values, values)
-	if err != nil {
-		return s.refused(action, err)
-	}
-	if err := s.submitting(encoded); err != nil {
-		return s.refused(action, err)
-	}
+	// The values are converted once, by the call. What the receipt is compared
+	// with are the bytes that go out: the program does not check the digest.
+	compared := false
 	r, err := b.d.CallMethod(ctx, b.types, b.name, contract.Submit, map[string]any{
-		contract.Identity: contract.FromIdentity(s.id), contract.Values: values})
-	if errors.Is(err, client.ErrNotSent) {
+		contract.Identity: contract.FromIdentity(s.id), contract.Values: values,
+	}, client.WithInputCheck(func(inputs []byte) error {
+		err := s.submitting(inputs[contract.IdentitySize:])
+		compared = err == nil
+		return err
+	}))
+	switch {
+	case !compared: // so nothing was sent, and the values can be others
+		return s.refused(action, err)
+	case errors.Is(err, client.ErrNotSent):
 		s.notSent()
 		return s.result(action, err)
 	}
