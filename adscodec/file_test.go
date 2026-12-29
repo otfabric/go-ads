@@ -192,11 +192,11 @@ func FuzzFile(f *testing.F) {
 // The decoder of a rename looks for two zero bytes and keeps nothing for each other one.
 func TestFileRenameKeepsNothingForZeros(t *testing.T) {
 	zeros := make([]byte, 1<<20)
-	if n := measure.Least(func() {
+	if n, most := measure.Usual(func() {
 		if _, _, err := ParseFileRename(zeros); !errors.Is(err, ErrMalformed) {
 			t.Error(err)
 		}
 	}); n > 4096 {
-		t.Errorf("%d bytes allocated for a megabyte of zeros", n)
+		t.Errorf("%d bytes allocated for a megabyte of zeros, %d at most", n, most)
 	}
 }

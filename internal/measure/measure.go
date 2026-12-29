@@ -8,6 +8,7 @@ import (
 	"math"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"time"
 )
 
@@ -55,19 +56,23 @@ func Of(f func() any) Taken { return measured(f, true) }
 // in use at one time cannot be more than. It is for what has one bound for both.
 func Sum(f func() any) Taken { return measured(f, false) }
 
-// Least returns the fewest bytes that one of five runs of f allocated. The runtime and the
-// goroutines of other tests allocate some KB of their own now and then, and what f does it
-// does in each run. It is for a bound that is as small as that.
-func Least(f func()) uint64 {
-	least := uint64(math.MaxUint64)
-	for range 5 {
+// Usual returns the bytes that f allocates: the median of five runs, and the most that one
+// of them took, for the message of a test. No collection runs meanwhile. It is for a bound
+// of some KB, which one allocation of the runtime or of a goroutine that another test left
+// can break. What f allocates in most runs is in the median; the fewest would hide it.
+func Usual(f func()) (median, most uint64) {
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	var runs [5]uint64
+	for i := range runs {
+		collect()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		f()
 		runtime.ReadMemStats(&after)
-		least = min(least, after.TotalAlloc-before.TotalAlloc)
+		runs[i] = after.TotalAlloc - before.TotalAlloc
 	}
-	return least
+	slices.Sort(runs[:])
+	return runs[len(runs)/2], runs[len(runs)-1]
 }
 
 func measured(f func() any, looks bool) Taken {

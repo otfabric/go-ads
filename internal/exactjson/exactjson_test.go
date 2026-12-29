@@ -293,7 +293,7 @@ func TestRead(t *testing.T) {
 			var made uint64
 			if tt.sized {
 				most = 4096 // it says that it has too much: nothing is read
-				made = measure.Least(refused)
+				made, _ = measure.Usual(refused)
 			} else {
 				made = uint64(measure.Sum(func() any { refused(); return nil }).Allocated)
 			}
@@ -312,12 +312,12 @@ func TestRead(t *testing.T) {
 		}
 	}
 	long := strings.NewReader(strings.Repeat("x", 1<<20))
-	if made := measure.Least(func() {
+	if made, most := measure.Usual(func() {
 		if _, err := Read(long, 100); !errors.Is(err, ErrSize) {
 			t.Error(err)
 		}
 	}); made > 4096 {
-		t.Errorf("%d bytes allocated", made)
+		t.Errorf("%d bytes allocated, %d at most", made, most)
 	}
 }
 
