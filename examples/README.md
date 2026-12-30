@@ -41,7 +41,8 @@ Several of them write. Do not point them at a machine that runs.
 | [bootproject](bootproject/main.go) | Back up the boot project of a device over the file service, compare it, and restore it in Config mode | nothing | own tests for writing files and for the state of the system service; reading files is independent | A restore replaces the program that the device runs after its next start. It was never run against a device |
 | [recorder](recorder/main.go) | Keep the last frames of a client in memory, report them, and write a file for Wireshark | nothing | own tests | The file has the values that were read and written. The times are those in the program, not on the network |
 | [capture](capture/main.go) | Read a recording of the network: who did what, how often, how long it took, what was refused | a `.pcap` file; the default is one of the repository | recorded: the file is traffic of a Beckhoff CX1020 | A recording can be incomplete, and the program says when it is |
-| [observability](observability/main.go) | Log records of a client with `log/slog`, and its counters as JSON | nothing | own tests | Only the client logs. A server and a router have counters and events. No package measures how long requests take, except the recorder |
+| [observability](observability/main.go) | Log records of a client with `log/slog`, and its counters as JSON | nothing | own tests | A server and a router have counters, events and log records too |
+| [metrics](metrics/README.md) | The counters of a session in Prometheus, and in OpenTelemetry: two programs, each with a file to copy | nothing | own tests, with the libraries of both | A module of its own, so that go-ads does not depend on either: run them in `examples/metrics` |
 
 ## Server and simulation
 

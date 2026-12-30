@@ -25,6 +25,7 @@ A Go implementation of ADS (Automation Device Specification) and AMS, the protoc
 - `snapshot`: keeps the persistent variables of a device in a file, compares them, and restores them
 - `bootproject`: keeps the boot project of a device in an archive with checksums, compares it, and puts it back
 - `capture`: says what a recording of ADS traffic has in it: who asked what, how long it took, and what failed. Its recorder does that for a running client, and writes a file for Wireshark
+- `metrics`: the counters of a client, session, server or router for Prometheus, OpenTelemetry or another system, [with an example for each](examples/metrics/README.md) and no dependency
 - `adscodec` and `ams`: the wire format, without I/O
 - [`adsmqtt`](adsmqtt/README.md): ADS over MQTT, a module of its own with its own version and dependencies
 - [`adsserial`](adsserial/README.md): ADS over a serial line, a module of its own on [go-serial](https://github.com/otfabric/go-serial)

@@ -4,7 +4,7 @@ Nothing is logged or reported unless the application asks for it.
 
 ## Counters
 
-`Stats` of a client, a server and a router returns a snapshot with JSON names. It has no labels; the application adds its own. There is no metrics hook: an application that wants metrics reads `Stats` at its own rate.
+`Stats` of a client, a server and a router returns a snapshot with JSON names. It has no labels; the application adds its own. An application that wants metrics reads `Stats` at its own rate: [below](#in-a-metrics-system) is how these counters get into Prometheus, OpenTelemetry or another system.
 
 | Client | Meaning |
 |---|---|
@@ -64,6 +64,26 @@ The counters of outcomes count requests, and not calls. Every request that a cal
 No counter has a label, and no name in it comes from a peer: the set is fixed. A router counts for all its devices.
 
 `discovery.Responder.Stats` has `requests`, `ignored` (datagrams that were no valid request), `answers`, `routeRequests`, `routesRefused`, `handlerBusy`, `handlerLate`, `panics` and `logDropped`.
+
+## In a metrics system
+
+`Stats` has a method `Metrics`, for a client, a session, a subscription of a session, a server, a router and a responder. It returns the counters above as a list of `metrics.Metric`: name, help, unit, kind, and a value or a distribution.
+
+```go
+for _, m := range sess.Stats().Metrics() {
+	fmt.Println(m.Name, m.Kind, m.Value, m.Unit)
+}
+```
+
+- **Names** are `ads.`, what was counted, and the name of the field in the tables above in snake case: `samplesLost` of a client is `ads.client.samples_lost`. The parts are `ads.client`, `ads.session`, `ads.subscription`, `ads.server` (a router too) and `ads.responder`. A session has its own and, as `ads.client.*`, the total of its connections.
+- **Kinds**: a `Counter` only grows, a `Gauge` is what is so now, and `ads.client.answer_time` is a `Histogram` in seconds. Its buckets are not cumulative, and Prometheus wants them so: the example adds them up.
+- **Labels** are for the program, which knows which PLC it means. With several clients it needs one, as their names are the same.
+- **It is safe at any time and from several goroutines**, also after `Close`. It calls nothing, starts nothing, and keeps nothing. The caller owns the list.
+- **Use a `Session` for something that runs long.** The counters of a `Client` begin again with each connection.
+
+[examples/metrics](examples/metrics/README.md) has a program for Prometheus and one for OpenTelemetry, with about 40 lines to copy from each. go-ads itself has neither as a dependency, and has no exporter: [ADR 0022](docs/adr/0022-metrics.md) has the reasons.
+
+**What to watch**: `ads.client.timeouts` and `ads.client.connection_lost` for the network and the device, `ads.client.samples_lost` for a program that is too slow, `ads.client.answer_time` for the load, and at a server `ads.server.limits_reached`, `ads.server.refused` and `ads.server.panics`.
 
 ## Traffic of the client
 

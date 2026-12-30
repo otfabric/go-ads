@@ -2,12 +2,11 @@
 
 // Command observability shows what a client tells about itself: log records for
 // log/slog on standard error, and its counters as a line of JSON on standard output
-// every -every, for the time of -for. The counters are a snapshot without labels, to
-// feed the metrics library of the application.
+// every -every, for the time of -for. The counters are a snapshot without labels.
+// Stats.Metrics has them for a metrics system: see examples/metrics.
 //
 // The library logs and reports nothing unless it is asked to. A record never has the
-// value of a symbol. There is no histogram of request times: package capture has
-// those, see examples/recorder.
+// value of a symbol. For the times of single requests see examples/recorder.
 package main
 
 import (
@@ -95,8 +94,7 @@ func run(ctx context.Context, w, logs io.Writer, t simplc.Target, every, d time.
 	}
 }
 
-// counters prints a snapshot. The fields have JSON names; a metrics library would
-// take the numbers from the struct.
+// counters prints a snapshot. The fields have JSON names.
 func counters(out *cli.Printer, s client.Stats) error {
 	b, err := json.Marshal(s)
 	if err != nil {

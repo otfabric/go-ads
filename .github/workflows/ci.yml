@@ -23,7 +23,7 @@ jobs:
       codecov-name: go-ads
       go-versions: '["1.26", "1.27"]'
       # Kept equal to COVER_PKGS by make coverpkg-check.
-      coverpkg: github.com/otfabric/go-ads,github.com/otfabric/go-ads/adscodec,github.com/otfabric/go-ads/ams,github.com/otfabric/go-ads/bootproject,github.com/otfabric/go-ads/capture,github.com/otfabric/go-ads/client,github.com/otfabric/go-ads/connect,github.com/otfabric/go-ads/discovery,github.com/otfabric/go-ads/internal/capture,github.com/otfabric/go-ads/internal/events,github.com/otfabric/go-ads/internal/exactjson,github.com/otfabric/go-ads/internal/handshake,github.com/otfabric/go-ads/internal/lockcheck,github.com/otfabric/go-ads/internal/transaction,github.com/otfabric/go-ads/internal/transaction/contract,github.com/otfabric/go-ads/internal/transaction/model,github.com/otfabric/go-ads/internal/transaction/reference,github.com/otfabric/go-ads/internal/transport,github.com/otfabric/go-ads/secure,github.com/otfabric/go-ads/server,github.com/otfabric/go-ads/snapshot,github.com/otfabric/go-ads/tmc,github.com/otfabric/go-ads/tmcgen,github.com/otfabric/go-ads/twin
+      coverpkg: github.com/otfabric/go-ads,github.com/otfabric/go-ads/adscodec,github.com/otfabric/go-ads/ams,github.com/otfabric/go-ads/bootproject,github.com/otfabric/go-ads/capture,github.com/otfabric/go-ads/client,github.com/otfabric/go-ads/connect,github.com/otfabric/go-ads/discovery,github.com/otfabric/go-ads/internal/capture,github.com/otfabric/go-ads/internal/events,github.com/otfabric/go-ads/internal/exactjson,github.com/otfabric/go-ads/internal/handshake,github.com/otfabric/go-ads/internal/lockcheck,github.com/otfabric/go-ads/internal/transaction,github.com/otfabric/go-ads/internal/transaction/contract,github.com/otfabric/go-ads/internal/transaction/model,github.com/otfabric/go-ads/internal/transaction/reference,github.com/otfabric/go-ads/internal/transport,github.com/otfabric/go-ads/metrics,github.com/otfabric/go-ads/secure,github.com/otfabric/go-ads/server,github.com/otfabric/go-ads/snapshot,github.com/otfabric/go-ads/tmc,github.com/otfabric/go-ads/tmcgen,github.com/otfabric/go-ads/twin
     secrets: inherit
 
   # The nested module, with the MQTT library that the core must not have.
@@ -82,7 +82,8 @@ jobs:
       - run: make test-large
       # A short soak: the nightly run repeats it for hours, and finds out here that it still works.
       - run: make soak SOAKTIME=10s
-      # The programs under examples/, built and run with their tests.
+      # The programs under examples/, built and run with their tests. Those with a metrics
+      # system are a module of their own, which is tested here and never released.
       - run: make examples
 
   # go-ci runs on amd64. The recorded traffic is decoded and replayed here too.

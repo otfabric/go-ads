@@ -1,6 +1,6 @@
 # Third-party notices
 
-go-ads contains no third-party source code. The nested module [adsmqtt](adsmqtt/README.md) uses [Eclipse Paho for Go](https://github.com/eclipse-paho/paho.mqtt.golang) (EPL 2.0 or EDL 1.0), and with it gorilla/websocket (BSD-2-Clause), golang.org/x/net and golang.org/x/sync (BSD-3-Clause). The nested module [adsserial](adsserial/README.md) uses [go-serial](https://github.com/otfabric/go-serial) (MIT); a program with go-ads alone has none of them. It has the following material as test data, which is not part of a program that uses the library.
+go-ads contains no third-party source code. The nested module [adsmqtt](adsmqtt/README.md) uses [Eclipse Paho for Go](https://github.com/eclipse-paho/paho.mqtt.golang) (EPL 2.0 or EDL 1.0), and with it gorilla/websocket (BSD-2-Clause), golang.org/x/net and golang.org/x/sync (BSD-3-Clause). The nested module [adsserial](adsserial/README.md) uses [go-serial](https://github.com/otfabric/go-serial) (MIT); a program with go-ads alone has none of them. The programs in [examples/metrics](examples/metrics/README.md) use the Go libraries of [Prometheus](https://github.com/prometheus/client_golang) and [OpenTelemetry](https://github.com/open-telemetry/opentelemetry-go) (both Apache License 2.0). They are a module of their own that is not released. It has the following material as test data, which is not part of a program that uses the library.
 
 ## Recorded traffic (testdata/captures)
 

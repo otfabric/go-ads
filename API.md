@@ -561,6 +561,17 @@ Two transports are Go modules of their own, each with its version, release notes
 - [adsmqtt](adsmqtt/README.md): ADS over an MQTT broker. Its events are in that README, and its `Logger`, `Counters` and `Stats` in [OBSERVABILITY.md](OBSERVABILITY.md#the-transports-in-modules-of-their-own).
 - [adsserial](adsserial/README.md): ADS over a serial line. Its errors are in [ERRORS.md](ERRORS.md#serial-lines), and its `Logger`, `Counters` and `Stats` in [OBSERVABILITY.md](OBSERVABILITY.md#the-transports-in-modules-of-their-own).
 
+## Package `metrics`
+
+What the counters are, for a metrics system. It has types only. [OBSERVABILITY.md](OBSERVABILITY.md#in-a-metrics-system) has the names and how to use them, and [ADR 0022](docs/adr/0022-metrics.md) the reasons.
+
+| Identifier | Purpose |
+|---|---|
+| `Metric` | A name, help, unit and `Kind`, with a value or a `Distribution` |
+| `Kind`: `Counter`, `Gauge`, `Histogram` | How the value behaves over time |
+| `Distribution` | A histogram: count, sum, bounds and buckets that are not cumulative |
+| `Metrics` of `client.Stats`, `client.SessionStats`, `client.SessionSubscriptionStats`, `server.Stats`, `discovery.ResponderStats` | The counters as a list, which belongs to the caller |
+
 ## Package `capture`
 
 Says what a recording of ADS traffic has in it, from a pcap, pcapng or Network Monitor file. It opens no connection. [ADR 0019](docs/adr/0019-analysis-of-captures.md) has the rules and the reasons.

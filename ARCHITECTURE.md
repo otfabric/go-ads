@@ -13,6 +13,7 @@ go-ads/
 ├── snapshot/             values of a device in a file: taken, compared, restored
 ├── bootproject/          the boot directory of a device in a ZIP: taken, compared, restored
 ├── capture/              a recording of ADS traffic explained: exchanges, names, times, errors
+├── metrics/              what the counters are: names, units and kinds for a metrics system
 ├── discovery/            UDP: finds devices, adds routes; the responder for both
 ├── connect/              a device by its address alone: discovery, route, connection
 ├── internal/
@@ -30,12 +31,13 @@ go-ads/
 │   └── leakcheck/        finds goroutines a test left behind
 ├── adsmqtt/              a module of its own: connections and a listener over an MQTT broker
 ├── adsserial/            a module of its own: connections and a listener over a serial line
+├── examples/metrics/     a module of its own that is never released: Prometheus and OpenTelemetry
 ├── e2e/                  client against server on loopback TCP
 └── interop/              against other implementations (build tag)
     └── testserver/       the server that the reference clients are run against
 ```
 
-`client`, `server` and `discovery` do not import each other. `connect` uses `client` and `discovery`, and `snapshot` and `bootproject` use `client`. `capture` uses none of them: it reads a file, or what `client` gives to its recorder. The decisions behind this are in [docs/adr/](docs/adr/README.md).
+`client`, `server` and `discovery` do not import each other. `connect` uses `client` and `discovery`, and `snapshot` and `bootproject` use `client`. `capture` uses none of them: it reads a file, or what `client` gives to its recorder. `metrics` has types only, which `client`, `server` and `discovery` return. The decisions behind this are in [docs/adr/](docs/adr/README.md).
 
 ## Client
 

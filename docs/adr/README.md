@@ -25,3 +25,4 @@ One file per decision that is hard to reverse, numbered in order. The maintainer
 | [0019](0019-analysis-of-captures.md) | What a recording of ADS traffic says: exchanges with names, times and errors, what is missing in it, and no logins | Accepted |
 | [0020](0020-live-tracing.md) | The traffic of a running client: a recorder in memory that gives the same report, and a file for Wireshark, without a callback | Accepted, 2026-12-28 |
 | [0021](0021-digital-twins-and-generated-code.md) | A device from a TwinCAT project: with its start values, values that change, and faults on demand, the same in each run. Go code from the same file, which the device still checks. A container for the CI of others | Accepted |
+| [0022](0022-metrics.md) | The counters for a metrics system: a list that the program asks for, with names, units and kinds. No hook, no labels, no adapter | Accepted |

@@ -24,7 +24,7 @@ From 1 to 5, where 5 is best: for effort and upkeep it means little of it. Judge
 | O3 | **Connect with an address**, and `adsctl doctor`, which tries each step and says what is wrong and who can repair it | 5 | 4 | 5 | 3 | 4 | **21** | Released in v0.18.0: package `connect`. `adsctl doctor` is work in adsctl |
 | O2 | **Go code from a `.tmc` file**: structs, enumerations and names, checked by the compiler. No generator for Go, Rust or TypeScript was found | 5 | 5 | 4 | 3 | 4 | **21** | Done in v0.30.0, package `tmcgen` |
 | O8 | **Guides** for those who come from pyads, AdsLib and .NET, and a cookbook, all as code that CI runs | 4 | 3 | 5 | 4 | 4 | **20** | Open (P5) |
-| O4 | **A simulator from a `.tmc` file**, as a container for the CI of others | 4 | 5 | 4 | 3 | 3 | **19** | In part: a server from a `.tmc` file since v0.21.0; values that change and faults on demand in v0.30.0. Open (P2): a container |
+| O4 | **A simulator from a `.tmc` file**, as a container for the CI of others | 4 | 5 | 4 | 3 | 3 | **19** | Done: package `twin` in v0.30.0, and the container of adsctl v0.24.0 |
 | O15 | **Snapshots of persistent variables** (W1): save, compare, check and restore, for commissioning, a new controller, recipes and audits | 5 | 4 | 5 | 3 | 4 | **21** | Released in v0.22.0 |
 | O16 | **Backup of the boot project** (W2), with checksums, a comparison and a restore that says what it did | 5 | 4 | 4 | 3 | 3 | **19** | Released in v0.24.0 |
 | O17 | **A recording explained** (W4): `adsctl capture`, on the code of O7 | 4 | 4 | 4 | 3 | 4 | **19** | Released in v0.26.0 |
@@ -34,7 +34,7 @@ From 1 to 5, where 5 is best: for effort and upkeep it means little of it. Judge
 | O7 | **Record and replay**: a pcap becomes a server that gives the same answers each time | 3 | 5 | 3 | 3 | 4 | **18** | Open. The reader of recordings is there since v0.26.0, a server that replays is not |
 | O13 | **Published benchmarks** against AdsLib, ads-rs and pyads, with the code | 3 | 3 | 4 | 4 | 3 | **17** | Dropped by the maintainer, 2026-12-30 |
 | O14 | **OT Fabric**: go-otfp recognises ADS devices with it, the values go to the other stacks of OT Fabric | 3 | 4 | 3 | 4 | 3 | **17** | Any time |
-| O9 | **A hook for metrics**. What exports them is the choice of the program: no module for OpenTelemetry or another system | 3 | 3 | 3 | 4 | 3 | **16** | Open (P4) |
+| O9 | **The counters for a metrics system**. What exports them is the choice of the program: no module for OpenTelemetry or another system | 3 | 3 | 3 | 4 | 3 | **16** | Done, in the next release: package `metrics` |
 | O11 | **Gateway and plugins**: Telegraf (written in Go, no ADS plugin was found), Redpanda Connect, OPC UA | 4 | 3 | 4 | 2 | 2 | **15** | After v1.0.0 |
 | O12 | **One connection for many programs**: a router that forwards to devices. Three separate tools exist for this | 3 | 4 | 3 | 2 | 3 | **15** | Released in v0.23.0: `Router.Forward` |
 | O10 | **ADS over MQTT** (G14) | 3 | 5 | 3 | 1 | 2 | **14** | Released: `adsmqtt` v0.1.0, on go-ads v0.23.0 |

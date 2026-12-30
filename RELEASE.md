@@ -2,6 +2,23 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Until v1.0.0 a minor version may change the API; its notes then say how to migrate.
 
+## v0.31.0
+
+**Status:** draft
+
+**Previous release:** v0.30.0
+
+The counters of go-ads in the metrics system of your choice. [ADR 0022](docs/adr/0022-metrics.md) has the design.
+
+### Added
+
+- **Package `metrics`, and a method `Metrics` on every `Stats`**: of a client, a session, a subscription of a session, a server, a router and a responder. It returns the counters that were there already with a fixed name, a unit, a kind and one sentence, and the answer times as a histogram in seconds. The program asks when its metrics system does. Nothing is called, nothing runs in the background, and there is no new dependency.
+- **Two programs to copy from**, for [Prometheus and OpenTelemetry](examples/metrics/README.md). They are a module of their own that is not released.
+
+Nothing changes for a program that does not use this.
+
+---
+
 ## v0.30.0
 
 **Date:** 2026-12-30
