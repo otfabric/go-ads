@@ -8,7 +8,7 @@ Each release gets a section here before it is made. The Release workflow publish
 
 **Previous release:** v0.31.0
 
-The API of go-ads as it stays. There is no new function, and a program on v0.31.0 needs no change.
+The API of go-ads as it stays. There is no new function, and a program that uses the packages of the library needs no change from v0.31.0.
 
 **v1.0.0 is a promise about the API, and not about devices.** Nothing was tested with a TwinCAT runtime or a Beckhoff controller. [FEATURE-STATUS.md](docs/FEATURE-STATUS.md) says for each feature what it was tested with, and [LIMITATIONS.md](LIMITATIONS.md) what is not known. For 25 features of the client and 35 of the server there are tests of our own only, although another implementation has at least a part of the other side.
 
@@ -22,9 +22,10 @@ The API of go-ads as it stays. There is no new function, and a program on v0.31.
 
 The feature set is frozen. Repairs, security fixes and newer dependencies go on, and new features come when somebody needs them: [how to ask](CONTRIBUTING.md#features).
 
-### Changed
+### Breaking
 
-- Code of tests and examples is in `internal` packages, so that it is no part of the API: `e2e/generated`, `examples/recovery`, `examples/typed/tank`, and the helpers in `interop`. They were never documented as something to import. Copy the code if you did.
+- Code of tests and examples is in `internal` packages, so that it is no part of the API: `e2e/generated`, `examples/recovery`, `examples/typed/tank`, and the helpers in `interop`. They were never documented as something to import. Copy the code if you did. Nothing in the packages of the library changed.
+- Who is affected: of adsctl, `adsmqtt` and `adsserial`, only a test of `adsmqtt`, which stays on v0.29.0 until its next release.
 
 ---
 
