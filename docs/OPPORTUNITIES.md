@@ -34,7 +34,7 @@ From 1 to 5, where 5 is best: for effort and upkeep it means little of it. Judge
 | O7 | **Record and replay**: a pcap becomes a server that gives the same answers each time | 3 | 5 | 3 | 3 | 4 | **18** | Open. The reader of recordings is there since v0.26.0, a server that replays is not |
 | O13 | **Published benchmarks** against AdsLib, ads-rs and pyads, with the code | 3 | 3 | 4 | 4 | 3 | **17** | Dropped by the maintainer, 2026-12-30 |
 | O14 | **OT Fabric**: go-otfp recognises ADS devices with it, the values go to the other stacks of OT Fabric | 3 | 4 | 3 | 4 | 3 | **17** | Any time |
-| O9 | **The counters for a metrics system**. What exports them is the choice of the program: no module for OpenTelemetry or another system | 3 | 3 | 3 | 4 | 3 | **16** | Done, in the next release: package `metrics` |
+| O9 | **The counters for a metrics system**. What exports them is the choice of the program: no module for OpenTelemetry or another system | 3 | 3 | 3 | 4 | 3 | **16** | Done in v0.31.0: package `metrics` |
 | O11 | **Gateway and plugins**: Telegraf (written in Go, no ADS plugin was found), Redpanda Connect, OPC UA | 4 | 3 | 4 | 2 | 2 | **15** | After v1.0.0 |
 | O12 | **One connection for many programs**: a router that forwards to devices. Three separate tools exist for this | 3 | 4 | 3 | 2 | 3 | **15** | Released in v0.23.0: `Router.Forward` |
 | O10 | **ADS over MQTT** (G14) | 3 | 5 | 3 | 1 | 2 | **14** | Released: `adsmqtt` v0.1.0, on go-ads v0.23.0 |
