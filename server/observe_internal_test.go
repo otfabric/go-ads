@@ -33,7 +33,7 @@ func TestCauseOf(t *testing.T) {
 		CauseHandshake:     secure.ErrNoCommonTLS,
 		CauseMalformed:     transport.ErrFraming,
 		CauseTransport:     errors.New("reset"),
-		CauseForeignSource: caused{CauseForeignSource, errors.New("x")},
+		CauseForeignSource: caused{cause: CauseForeignSource, error: errors.New("x")},
 	} {
 		if got := causeOf(err); got != want {
 			t.Errorf("%v: %v, want %v", err, got, want)
@@ -42,7 +42,7 @@ func TestCauseOf(t *testing.T) {
 	if causeOf(fmt.Errorf("%w: %w", secure.ErrRefused, secure.RefusedName)) != CauseCertificate || causeOf(secure.ErrUntrusted) != CauseCertificate || causeOf(secure.ErrMalformed) != CauseHandshake {
 		t.Error("the causes of a handshake")
 	}
-	if err := (caused{CauseNoRoute, errNoRoute}); err.Error() != errNoRoute.Error() || !errors.Is(err, errNoRoute) {
+	if err := (caused{cause: CauseNoRoute, error: errNoRoute}); err.Error() != errNoRoute.Error() || !errors.Is(err, errNoRoute) {
 		t.Error(err)
 	}
 }

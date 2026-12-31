@@ -38,6 +38,7 @@ Levels: **tested** (in this repository), **independently verified** (against an 
 | Start values and callable methods from a `.tmc` file | tested; the start values of two projects of Beckhoff agree with their PLC sources | n/a |
 | A simulated device with tasks and scenarios (`twin`) | n/a | tested: the same values in 100 runs in simulated time, and whole steps for reads, sums and subscriptions under contention |
 | Faults, restarts and online changes on demand (`server.SetFaults`, `Server.Restart`, `Server.OnlineChange`, `twin`) | n/a | tested, with our client against our server: each kind for each operation, and what survives each change |
+| Writes that the application accepts first (`Server.HandleWrite`), and symbols that cannot be read for a time (`Server.SetUnreadable`) | n/a | tested, with our client against our server: each way to write and to read, sums and subscriptions. What other clients do with the sample without data was not tried |
 | Go code from a `.tmc` file (`tmcgen`) | tested: every symbol of three projects read and written back, against the server of this module | n/a |
 | Subscriptions to an address in an index group of the application | independently verified, as any other | tested |
 | Search for symbols, members and elements by pattern | independently verified for a member | n/a |

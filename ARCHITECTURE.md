@@ -112,6 +112,8 @@ A `MethodHandle` is what is below a `Variable`, on `instance#method` with an `ad
 
 In the server a handle stands for the bytes of a symbol or for a method. A call goes to the handler of the application, in a handler slot and outside the locks, as a change does. The inputs are converted in that slot too, after the memory for them was counted against `Limits.Memory`.
 
+A Write to a symbol ends in `table.write`, or in `table.writeStream` for a `VARIANT`. With `Server.HandleWrite` the application is asked before that, in a handler slot too. While it is asked, the table knows the question, and what the application sets at the same place goes over what the client sent. The codes of `Server.SetUnreadable` are spans of the memory, beside the bytes of the program. `table.readTo` looks at both under one lock, and every read of a client goes through it ([ADR 0024](docs/adr/0024-values-of-another-device.md)).
+
 `adscodec/signature.go` is the one place that decides from the descriptions whether a value may be made, on every level. `Types.Encode` and `EncodeSymbol` use it to refuse addresses. `Types.MethodCodec` uses its strict form: each type is in the table, nothing contradicts itself, and there is no flag that is not known to be harmless. `DataType.Append` fails for what it cannot pass on, so an entry does not look safer after it than before. The server gives a member the address flags of everything on its path. So types that are added later cannot change what a registered method takes. `AddTypes` and `AddSymbol` check every method with a handler again before they change anything.
 
 ## Transactions

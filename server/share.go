@@ -202,11 +202,11 @@ func (t *table) addLocked(list []Symbol) error {
 			}
 			empty, _ := t.types.EncodeVariant(adscodec.Variant{})
 			longer(&t.longest.symbol, adscodec.VariantName(e.Name))
-			t.streams[strings.ToLower(e.Name)] = &stream{value: empty, refusal: refusalOf(sym.Writable, e.refusal)}
+			t.streams[strings.ToLower(e.Name)] = &stream{name: e.Name, value: empty, refusal: refusalOf(sym.Writable, e.refusal)}
 			e.writable = false // the address, not the value
 		}
 		if sym.Data != nil {
-			t.setLocked(e.region(), sym.Data)
+			t.giveLocked(e.region(), sym.Data)
 		}
 	}
 	return nil

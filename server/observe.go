@@ -539,6 +539,7 @@ var (
 type caused struct {
 	cause Cause
 	error
+	source ams.Addr // that a request claimed, when the connection ended for it
 }
 
 func (c caused) Unwrap() error { return c.error }

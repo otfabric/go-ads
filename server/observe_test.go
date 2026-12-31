@@ -460,6 +460,26 @@ func TestFirstFrameTimeout(t *testing.T) {
 	}
 }
 
+// The end of a connection says which address had no route, so that a person can add it. One
+// that ended for another reason has no address.
+func TestClosedForItsAddress(t *testing.T) {
+	run(t, nil, func(t *testing.T, b *bench) {
+		stranger := ams.Addr{NetID: ams.NetID{192, 0, 2, 77, 1, 1}, Port: 40001}
+		if _, err := dial(t, b, client.WithLocalAddr(stranger)).State(t.Context()); err == nil {
+			t.Error("a client without a route was answered")
+		}
+		c, err := client.Dial(t.Context(), "plc", client.WithDialer(b.ln.Dialer("192.0.2.20:5001")))
+		must(t, err)
+		_, err = c.Device(plc).State(t.Context())
+		must(t, err, c.Close())
+		synctest.Wait()
+		closed := b.of(server.ConnectionClosed)
+		if len(closed) != 2 || closed[0].Cause != server.CauseNoRoute || closed[0].Source != stranger || closed[0].Remote.Addr() != clientIP || closed[1].Source != (ams.Addr{}) {
+			t.Errorf("%+v", closed)
+		}
+	})
+}
+
 // Requests that are refused have room of their own among the events, and so many of one
 // connection in a second have one event: a client that was let in cannot push out the
 // events of connections and routes, however many requests it sends.

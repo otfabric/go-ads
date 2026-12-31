@@ -2,6 +2,19 @@
 
 Each release gets a section here before it is made. The Release workflow publishes that section as the notes of the GitHub release, and stops when it is missing. Before v1.0.0 a minor version could change the API; its notes say how to migrate.
 
+## Unreleased
+
+For a server that shows the values of another device, such as a gateway. [ADR 0024](docs/adr/0024-values-of-another-device.md) has the design. A program that uses neither function sees no change but one field of an event.
+
+### Added
+
+- `server.Server.HandleWrite` sets a function that is asked before the memory takes what a client writes to symbols: by address, by handle, a bit, a part, and each item of a sum. It gets the name of the symbol, the place in it and the bytes, and refuses with a return code. What the application sets itself never asks it. `server.WriteHandler` and `server.WrittenPart` are its types.
+- `server.Server.SetUnreadable` gives symbols a return code for reads, until it is called with `adscodec.CodeOK`. A subscription stays: it gets one sample without data, and later the value, also when it is the one of before. **Not every client goes on with a subscription after such a sample**: see [LIMITATIONS.md](LIMITATIONS.md).
+- `server.Program.Unreadable` says the same for a program of `Server.OnlineChange` and `Server.Restart`, in the same moment. So no client reads the start value of a new symbol whose value is not known yet.
+- `Event.Source` of a `ConnectionClosed` is the AMS address that had no route, with `CauseNoRoute`, or that did not belong on the connection, with `CauseForeignSource`. It was empty, and only the text of `Reason` had the NetID.
+
+---
+
 ## v1.0.0
 
 **Date:** 2026-12-30

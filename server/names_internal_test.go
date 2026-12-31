@@ -178,7 +178,8 @@ func TestMemoryOfMethodHandles(t *testing.T) {
 		if o.code != adscodec.CodeOK {
 			return 0, o.code
 		}
-		return binary.LittleEndian.Uint32(o.add(nil)), o.code
+		b, _ := o.add(nil)
+		return binary.LittleEndian.Uint32(b), o.code
 	}
 	held := func(want int) {
 		t.Helper()

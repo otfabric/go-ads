@@ -460,8 +460,8 @@ func (c *conn) sendDue(now time.Time) time.Duration {
 	return wait
 }
 
-// takeDue is sendDue without the samples that tell the end of a subscription: over has one
-// for each that ended, to send when nothing is locked.
+// takeDue is sendDue without the samples that have no data: over has one for each subscription
+// that ended, and for each whose value cannot be read any more, to send when nothing is locked.
 func (c *conn) takeDue(now time.Time) (wait time.Duration, over []adscodec.Sample) {
 	next := now.Add(time.Hour)
 	hold := c.s.holding.Load()
@@ -478,6 +478,12 @@ func (c *conn) takeDue(now time.Time) (wait time.Duration, over []adscodec.Sampl
 			sub.due = now.Add(sub.cycle)
 			if held && !sub.gone {
 				// It is late, and not left out.
+			} else if !sub.gone && sub.own == nil && sub.log == nil && !c.s.table.readable(sub.reg) {
+				if len(over) == batchSize/adscodec.NotificationOverhead {
+					sub.due = now // in the next frame
+				} else if c.withdraw(sub) {
+					over = append(over, adscodec.Sample{Handle: sub.handle, Time: now})
+				}
 			} else if sub.log == nil {
 				if !c.sample(sub, now) && len(over) < batchSize/adscodec.NotificationOverhead {
 					delete(c.subs, sub.handle)
@@ -502,6 +508,17 @@ func (c *conn) takeDue(now time.Time) (wait time.Duration, over []adscodec.Sampl
 		}
 	}
 	return max(time.Until(next), 0), over
+}
+
+// withdraw takes back the value that a client has, because it cannot be read now. It returns
+// false when the client has none, or was told already. The next value is sent whatever it is.
+func (c *conn) withdraw(sub *subscription) bool {
+	if sub.last != nil {
+		c.flush() // it can have the first value, or be left out: then the client has the one before
+	}
+	had := sub.last != nil
+	sub.last = nil
+	return had
 }
 
 // size returns what h adds to a frame. It needs less when it shares its time with

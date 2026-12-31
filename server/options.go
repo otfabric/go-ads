@@ -256,7 +256,9 @@ const (
 	ConnectionAccepted EventKind = iota + 1
 	// ConnectionRefused: closed at once, for Reason.
 	ConnectionRefused
-	// ConnectionClosed: an accepted connection ended, for Reason.
+	// ConnectionClosed: an accepted connection ended, for Reason. When a request ended it
+	// because of its address, with [CauseNoRoute] or [CauseForeignSource], Source is that
+	// address. Nobody has verified it, also not with TLS.
 	ConnectionClosed
 	// ChangeDone: a write, a ReadWrite to a changing index group or a
 	// WriteControl was carried out, by the server or by a handler that
@@ -334,7 +336,7 @@ type Event struct {
 	Suppressed uint64
 
 	// Of a request.
-	Source        ams.Addr // claimed by the client; with TLS, its NetID was verified
+	Source        ams.Addr // claimed by the client; with TLS, its NetID was verified, but see [ConnectionClosed]
 	Target        ams.Addr // the device
 	InvokeID      uint32
 	Command       uint16 // see [adscodec.CommandName]

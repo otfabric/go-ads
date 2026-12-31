@@ -13,8 +13,11 @@ import (
 // stream is the value of a VARIANT, in the form that clients read and write under the name
 // of the symbol with a "$". The mutex of the table guards the value.
 type stream struct {
-	value   []byte
-	refusal adscodec.ReturnCode // for a write; CodeOK when clients may write
+	name       string // of the symbol
+	value      []byte
+	refusal    adscodec.ReturnCode // for a write; CodeOK when clients may write
+	unreadable adscodec.ReturnCode // for a read; CodeOK when clients can read it
+	set        uint64              // how often the application has set the value
 }
 
 // refusalOf returns the code for a write to a symbol.
@@ -43,7 +46,7 @@ func (s *Server) SetVariant(name string, value adscodec.Variant) error {
 		if !found || !t.types.IsVariant(e.Type) {
 			return fmt.Errorf("%w %q: no VARIANT with that name", ErrSymbol, name)
 		}
-		v = &stream{refusal: t.mayWrite(e.region())}
+		v = &stream{name: name, refusal: t.mayWrite(e.region()), unreadable: t.refusesRead(e.region())}
 	}
 	b, err := t.types.EncodeVariant(value)
 	if err == nil && len(b) > t.frame/2 {
@@ -53,6 +56,7 @@ func (s *Server) SetVariant(name string, value adscodec.Variant) error {
 		return fmt.Errorf("%w %q: %w", ErrSymbol, name, err)
 	}
 	v.value = b
+	v.set++
 	if !ok {
 		if t.streams == nil {
 			t.streams = map[string]*stream{}
@@ -88,14 +92,30 @@ func (t *table) stream(lower string) (*stream, bool) {
 func (t *table) readStream(v *stream, length uint32) outcome {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return bytesOutcome(v.value[:min(uint64(len(v.value)), uint64(length))]) // replaced, and never changed
+	value, code := v.value[:min(uint64(len(v.value)), uint64(length))], v.unreadable // replaced, and never changed
+	return outcome{size: len(value), add: func(b []byte) ([]byte, adscodec.ReturnCode) {
+		if code != adscodec.CodeOK {
+			return b, code
+		}
+		return append(b, value...), code
+	}}
 }
 
 // writeStream takes what a client sent, when it has the size of a type that there is. It
-// does not convert the value, which can take many times the memory.
-func (t *table) writeStream(v *stream, data []byte) adscodec.ReturnCode {
+// does not convert the value, which can take many times the memory. asked is the count of the
+// values of the application when it was asked, or nil: a newer one of its own stays.
+func (t *table) writeStream(v *stream, data []byte, asked *uint64) adscodec.ReturnCode {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	code := t.streamTakes(v, data)
+	if code == adscodec.CodeOK && (asked == nil || *asked == v.set) {
+		v.value = slices.Clone(data)
+	}
+	return code
+}
+
+// streamTakes returns CodeOK when a client may write data to the value of a VARIANT.
+func (t *table) streamTakes(v *stream, data []byte) adscodec.ReturnCode {
 	if v.refusal != adscodec.CodeOK {
 		return v.refusal
 	}
@@ -105,6 +125,5 @@ func (t *table) writeStream(v *stream, data []byte) adscodec.ReturnCode {
 	if err := t.types.CheckVariant(data); err != nil {
 		return adscodec.CodeInvalidData
 	}
-	v.value = slices.Clone(data)
 	return adscodec.CodeOK
 }

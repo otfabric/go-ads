@@ -294,7 +294,7 @@ func TestSecureNetID(t *testing.T) {
 				synctest.Wait()
 				b.mu.Lock()
 				defer b.mu.Unlock()
-				if e := b.events[len(b.events)-1]; e.Kind != server.ConnectionClosed || !strings.Contains(e.Reason, other.String()) {
+				if e := b.events[len(b.events)-1]; e.Kind != server.ConnectionClosed || e.Cause != server.CauseForeignSource || e.Source != (ams.Addr{NetID: other, Port: 1}) || !strings.Contains(e.Reason, other.String()) {
 					t.Errorf("%+v", e)
 				}
 			})

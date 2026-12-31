@@ -16,6 +16,7 @@ type sumItem struct {
 	adscodec.ReadWriteRequest
 	fn   Handler             // of the application, for its index groups
 	none adscodec.ReturnCode // without one
+	asks bool                // fn asks the application about a write to the memory
 }
 
 // readsOnly reports whether a sum command has nothing but Read requests.
@@ -33,8 +34,14 @@ func (c *conn) sumItems(r adscodec.ReadWriteRequest) (cmd uint16, items []sumIte
 		return 0, nil, 0, errSumItems
 	}
 	add := func(i adscodec.ReadWriteRequest) {
+		if cmd == adscodec.CmdWrite {
+			if ask := c.asking(i.Group, i.Offset); ask != nil {
+				items = append(items, sumItem{i, ask, 0, true})
+				return
+			}
+		}
 		fn, none := c.external(cmd, i.Group, i.Offset, i.Data)
-		items = append(items, sumItem{i, fn, none})
+		items = append(items, sumItem{i, fn, none, false})
 	}
 	switch r.Group {
 	case adscodec.GroupSumRead, adscodec.GroupSumReadEx, adscodec.GroupSumReadEx2:
@@ -141,12 +148,15 @@ func (c *conn) sumRequest(h ams.Header, r adscodec.ReadWriteRequest, verdicts []
 		return true
 	}
 	if !external {
-		data := func() []byte {
+		code, data := func() (adscodec.ReturnCode, []byte) {
 			c.s.table.together.RLock()
 			defer c.s.table.together.RUnlock()
-			_, data := c.sum(c.ctx, r.Group, head, item, items, int(length), verdicts)
-			return data
+			return c.sum(c.ctx, r.Group, head, item, items, int(length), verdicts)
 		}()
+		if code != adscodec.CodeOK {
+			c.answer(h, code, nil)
+			return false
+		}
 		c.counted(h, data, r.ReadLength)
 	}
 	return false
@@ -155,7 +165,8 @@ func (c *conn) sumRequest(h ams.Header, r adscodec.ReadWriteRequest, verdicts []
 // sum carries out the items and returns the answer. h is the header of the
 // request with the command of the items, group that of the sum command, and head the bytes in front of all data for each item. When ctx ends, the items that have not
 // begun are left out: nobody waits for the answer. An item that the authorizer refused
-// is not carried out, and has the code of the refusal.
+// is not carried out, and has the code of the refusal. Without a head there is no place for
+// the code of a value that cannot be read now: the sum has it then, and no value.
 func (c *conn) sum(ctx context.Context, group uint32, head int, h ams.Header, items []sumItem, length int, verdicts []adscodec.ReturnCode) (adscodec.ReturnCode, []byte) {
 	b := make([]byte, head*len(items), length)
 	for n, i := range items {
@@ -165,7 +176,10 @@ func (c *conn) sum(ctx context.Context, group uint32, head int, h ams.Header, it
 		start := len(b)
 		code := c.verdict(verdicts, n, len(items))
 		if code == adscodec.CodeOK {
-			code, b = c.sumItem(ctx, h, i, b)
+			var unreadable bool
+			if code, b, unreadable = c.sumItem(ctx, h, i, b); unreadable && head == 0 {
+				return code, nil
+			}
 		}
 		if head > 0 {
 			binary.LittleEndian.PutUint32(b[n*head:], uint32(code))
@@ -197,14 +211,17 @@ func (c *conn) verdict(verdicts []adscodec.ReturnCode, n, items int) adscodec.Re
 }
 
 // sumItem carries out one item and appends the bytes it read to b, at most
-// ReadLength.
-func (c *conn) sumItem(ctx context.Context, h ams.Header, i sumItem, b []byte) (adscodec.ReturnCode, []byte) {
+// ReadLength. unreadable says that code is that of [Server.SetUnreadable].
+func (c *conn) sumItem(ctx context.Context, h ams.Header, i sumItem, b []byte) (code adscodec.ReturnCode, _ []byte, unreadable bool) {
 	var o outcome
 	var own bool
 	switch h.Command {
 	case adscodec.CmdRead:
 		o, own = c.readOwn(adscodec.ReadRequest{Group: i.Group, Offset: i.Offset, Length: i.ReadLength})
 	case adscodec.CmdWrite:
+		if i.asks {
+			break
+		}
 		o.code, own = c.writeOwn(h, adscodec.WriteRequest{Group: i.Group, Offset: i.Offset, Data: i.Data})
 	default:
 		o, own = c.readWriteOwn(i.ReadWriteRequest)
@@ -212,13 +229,14 @@ func (c *conn) sumItem(ctx context.Context, h ams.Header, i sumItem, b []byte) (
 	switch {
 	case !own:
 		code, data := c.sumHandler(ctx, h, i)
-		return code, append(b, data...)
+		return code, append(b, data...), false
 	case o.code != adscodec.CodeOK || o.add == nil:
-		return o.code, b
+		return o.code, b, false
 	case int64(o.size) > int64(i.ReadLength):
-		return adscodec.CodeInvalidSize, b
+		return adscodec.CodeInvalidSize, b, false
 	}
-	return adscodec.CodeOK, o.add(b)
+	b, code = o.add(b)
+	return code, b, code != adscodec.CodeOK
 }
 
 // sumHandler runs the handler of one item. A panic fails the item only. A handler that ends

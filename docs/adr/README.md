@@ -27,3 +27,4 @@ One file per decision that is hard to reverse, numbered in order. The maintainer
 | [0021](0021-digital-twins-and-generated-code.md) | A device from a TwinCAT project: with its start values, values that change, and faults on demand, the same in each run. Go code from the same file, which the device still checks. A container for the CI of others | Accepted |
 | [0022](0022-metrics.md) | The counters for a metrics system: a list that the program asks for, with names, units and kinds. No hook, no labels, no adapter | Accepted |
 | [0023](0023-api-freeze.md) | The feature set and the API are frozen since v0.31.0. What v1.0.0 promises, and the conditions for it | Accepted |
+| [0024](0024-values-of-another-device.md) | A server whose values belong to another device: it is asked before the memory takes a write, and can say that a value cannot be read now | Proposed |

@@ -61,7 +61,7 @@ func (t *table) pointLocked(name, target string) error {
 			address = pointerBase + uint64(r.offset)
 		}
 	}
-	t.setLocked(at.region(), binary.LittleEndian.AppendUint64(nil, address)[:at.Size])
+	t.giveLocked(at.region(), binary.LittleEndian.AppendUint64(nil, address)[:at.Size])
 	t.points = true
 	if t.targets == nil {
 		t.targets = map[string]string{}

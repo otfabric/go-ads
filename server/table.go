@@ -91,7 +91,9 @@ type table struct {
 	utf8     bool                 // every STRING is
 	page     adscodec.CodePage
 	version  uint8
-	*plc     // what [Server.Restart] and [Server.OnlineChange] replace
+	// questions are the writes of clients that the application is asked about.
+	questions map[*question]struct{}
+	*plc      // what [Server.Restart] and [Server.OnlineChange] replace
 }
 
 // plc is the program of a PLC: the symbols, the types and the values of a table. A region, and with it a
@@ -106,7 +108,9 @@ type plc struct {
 	mem      []byte
 	streams  map[string]*stream   // of each VARIANT; by its name in lower case
 	supplied map[string]*supplied // symbols of the application; by name in lower case
-	longest  lengths
+	// unreadable is what SetUnreadable said, in the order of the memory and without overlap.
+	unreadable []unreadable
+	longest    lengths
 
 	types      *adscodec.Types
 	shapes     shapes // of types: see setTypes
@@ -233,7 +237,7 @@ func (t *table) entry(sym Symbol) (entry, error) {
 	}
 	refusal := adscodec.CodeInvalidAccess
 	if sym.Refusal != 0 {
-		if sym.Writable || sym.Refusal <= 0x700 || sym.Refusal >= 0x740 || !sym.Refusal.Documented() {
+		if sym.Writable || !deviceError(sym.Refusal) {
 			return entry{}, fmt.Errorf("the refusal %#x: want a documented error of a device, for a symbol that is not writable", uint32(sym.Refusal))
 		}
 		refusal = sym.Refusal
@@ -558,7 +562,7 @@ func (t *table) setValuesLocked(values []Value) error {
 		to[i] = e.region()
 	}
 	for i, v := range values {
-		t.setLocked(to[i], v.Data)
+		t.giveLocked(to[i], v.Data)
 	}
 	return nil
 }
@@ -612,37 +616,57 @@ func (t *table) lookUp(a named) (entry, bool) {
 
 // write is the only way a client changes the memory: every path ends here. All
 // symbols the bytes touch must be writable, or nothing is written. r exists, and data has
-// at most its size.
-func (t *table) write(r region, data []byte) adscodec.ReturnCode {
-	if len(data) == 0 {
-		return adscodec.CodeInvalidSize
-	}
+// at most its size. q is the question that the application has answered, or nil: what it has
+// set itself since then stays.
+func (t *table) write(r region, data []byte, q *question) adscodec.ReturnCode {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if r.area != 0 {
-		if !t.areas[r.area].writable {
-			return adscodec.CodeInvalidAccess
-		}
-		t.setLocked(r, data)
-		return adscodec.CodeOK
-	}
-	if r.of != t.plc { // it was looked up before the program was replaced
-		return adscodec.CodeSymbolVersionInvalid
-	}
-	r.size = count32(len(data))
-	if code := t.mayWrite(r); code != adscodec.CodeOK {
+	r, code := t.takes(r, data)
+	if code != adscodec.CodeOK {
 		return code
 	}
+	var given [][]byte
+	if q != nil {
+		for _, g := range q.given {
+			given = append(given, t.appendLocked(nil, g))
+		}
+	}
 	t.setLocked(r, data)
+	for i, value := range given {
+		t.setLocked(q.given[i], value)
+	}
 	return adscodec.CodeOK
+}
+
+// takes returns CodeOK when a client may write data to a region, which then has its size.
+func (t *table) takes(r region, data []byte) (region, adscodec.ReturnCode) {
+	switch {
+	case len(data) == 0:
+		return r, adscodec.CodeInvalidSize
+	case r.area != 0:
+		if !t.areas[r.area].writable {
+			return r, adscodec.CodeInvalidAccess
+		}
+		return r, adscodec.CodeOK
+	case r.of != t.plc: // it was looked up before the program was replaced
+		return r, adscodec.CodeSymbolVersionInvalid
+	}
+	r.size = count32(len(data))
+	return r, t.mayWrite(r)
+}
+
+// ownersFrom returns the entries with bytes of their own from the first one that has a byte
+// of the region. These entries follow each other without a gap.
+func (t *table) ownersFrom(r region) []int {
+	first := sort.Search(len(t.owners), func(i int) bool { return t.entries[t.owners[i]].Offset > r.offset }) - 1
+	return t.owners[max(first, 0):] // an owner is at offset 0 whenever there is one
 }
 
 // mayWrite returns CodeOK when clients may write to a region of the symbols, and
 // otherwise the code of the first symbol there that refuses it.
 func (t *table) mayWrite(r region) adscodec.ReturnCode {
 	from, to := r.span()
-	first := sort.Search(len(t.owners), func(i int) bool { return t.entries[t.owners[i]].Offset > r.offset }) - 1
-	for _, i := range t.owners[max(first, 0):] { // an owner is at offset 0 whenever there is one
+	for _, i := range t.ownersFrom(r) {
 		a, b := t.entries[i].bits()
 		if a >= to {
 			break

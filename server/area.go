@@ -155,7 +155,7 @@ func (t *table) setAt(r region, data []byte) bool {
 	if r.of != nil && r.of != t.plc {
 		return false
 	}
-	t.setLocked(r, data)
+	t.giveLocked(r, data)
 	return true
 }
 
@@ -221,6 +221,10 @@ func (t *table) areaSize(group uint32) (uint32, bool) {
 func (t *table) appendTo(b []byte, r region) []byte {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
+	return t.appendLocked(b, r)
+}
+
+func (t *table) appendLocked(b []byte, r region) []byte {
 	mem := t.memLocked(r.area)
 	if r.of != nil {
 		mem = r.of.mem // also of a program that was replaced since

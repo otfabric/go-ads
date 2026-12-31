@@ -20,7 +20,7 @@ func TestWriteToReplacedProgram(t *testing.T) {
 	if _, err := s.OnlineChange(p); err != nil {
 		t.Fatal(err)
 	}
-	if code := s.table.write(e.region(), []byte{1, 0}); code != adscodec.CodeSymbolVersionInvalid {
+	if code := s.table.write(e.region(), []byte{1, 0}, nil); code != adscodec.CodeSymbolVersionInvalid {
 		t.Error(code)
 	}
 	if s.table.setAt(e.region(), []byte{1, 0}) {

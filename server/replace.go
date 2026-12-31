@@ -24,6 +24,11 @@ type Program struct {
 	Values []Value
 	// Set are values that go over those that were kept.
 	Set []Value
+	// Unreadable are symbols that clients cannot read from the first moment on, as with
+	// [Server.SetUnreadable]: new ones whose values are not known yet, for one. They go over
+	// the codes that were kept with a value, in this order, so a kept symbol that is here with
+	// [adscodec.CodeOK] can be read again.
+	Unreadable []Unreadable
 }
 
 // Replaced says what ended with the program that was replaced.
@@ -53,7 +58,7 @@ type Replaced struct {
 // see [Server.SetState].
 func (s *Server) Restart(p Program) (Replaced, error) {
 	r, on, err := s.replace(p, false)
-	each(on, func(c *conn) { c.lose(caused{CauseApplication, errors.New("the device restarted")}) })
+	each(on, func(c *conn) { c.lose(caused{cause: CauseApplication, error: errors.New("the device restarted")}) })
 	return r, err
 }
 
@@ -120,7 +125,15 @@ func (s *Server) replace(p Program, online bool) (Replaced, []*conn, error) {
 	if err := fresh.setValuesLocked(p.Set); err != nil {
 		return Replaced{}, nil, err
 	}
+	for _, u := range p.Unreadable { // before streams, which changes the VARIANTs that stay
+		if _, err := fresh.spansOf(u); err != nil {
+			return Replaced{}, nil, err
+		}
+	}
 	m.streams()
+	for _, u := range p.Unreadable {
+		_ = fresh.setUnreadableLocked(u) // it was checked
+	}
 	for _, c := range clients {
 		r.Handles += m.handles(c)
 		r.Subscriptions += m.subscriptions(c)
@@ -228,7 +241,7 @@ func (m *move) entry(i int) int {
 	return at
 }
 
-// values copies what stays.
+// values copies what stays, with the codes of [Server.SetUnreadable].
 func (m *move) values() {
 	for i := range m.from.entries {
 		e := &m.from.entries[i]
@@ -240,7 +253,9 @@ func (m *move) values() {
 		r.of = nil
 		old := table{plc: m.from}
 		m.to.setLocked(n.region(), old.appendTo(nil, r))
+		m.to.unreadable = m.from.appendUnreadable(m.to.unreadable, e, &n)
 	}
+	inOrder(m.to.unreadable)
 }
 
 // stays reports whether a symbol of the old program keeps its value.

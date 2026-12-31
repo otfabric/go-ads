@@ -42,6 +42,7 @@ type Server struct {
 	faults  atomic.Pointer[func(FaultRequest) (Fault, bool)]
 	holding atomic.Pointer[func() bool] // see HoldSamples
 	delayed atomic.Int32                // answers of [FaultDelay]
+	asks    atomic.Pointer[WriteHandler]
 
 	state atomic.Uint32 // ADS state in the low half, device state in the high one
 
